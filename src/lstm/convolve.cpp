@@ -78,6 +78,17 @@ bool Convolve::DeSerialize(TFile *fp) {
   return true;
 }
 
+// Copies n features. Most networks use a convolution for a single feature
+// (the gray value of the image), which does not need a call of memcpy.
+template <typename T>
+static inline void CopyFeatures(T *dest, const T *src, int n) {
+  if (n == 1) {
+    *dest = *src;
+  } else {
+    std::memcpy(dest, src, n * sizeof(T));
+  }
+}
+
 // Runs forward propagation of activations on the input line.
 // See NetworkCpp for a detailed discussion of the arguments.
 void Convolve::Forward(bool debug, const NetworkIO &input,
@@ -113,8 +124,12 @@ void Convolve::CopyPatch(const NetworkIO &input,
   // The size of the image can be different for each batch.
   const int max_x = dest_index.MaxIndexOfDim(FD_WIDTH);
   const int max_y = dest_index.MaxIndexOfDim(FD_HEIGHT);
+  // The output has the same mode as the input.
+  const bool int_mode = input.int_mode();
   // Stack x_scale groups of y_scale * ni_ inputs together.
   int t = dest_index.t();
+  int8_t *out_i = int_mode ? output->mutable_i(t) : nullptr;
+  float *out_f = int_mode ? nullptr : output->f(t);
   int dest_x = dest_index.index(FD_WIDTH);
   int dest_y = dest_index.index(FD_HEIGHT);
   int out_ix = 0;
@@ -130,8 +145,10 @@ void Convolve::CopyPatch(const NetworkIO &input,
         if (src_y < 0 || src_y > max_y) {
           // This y is outside the image.
           output->Randomize(t, out_iy, ni_, randomizer_);
+        } else if (int_mode) {
+          CopyFeatures(out_i + out_iy, input.i(t + x + y * t_step_y), ni_);
         } else {
-          output->CopyTimeStepGeneral(t, out_iy, ni_, input, t + x + y * t_step_y, 0);
+          CopyFeatures(out_f + out_iy, input.f(t + x + y * t_step_y), ni_);
         }
       }
     }
