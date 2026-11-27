@@ -19,12 +19,17 @@ winpath.exe: winpath.cpp winpath_rc.o
 	$(CXX) -Os -o $@ $< winpath_rc.o
 	$(STRIP) --strip-unneeded $@
 
+# Pass SIGNCODE to makensis only when it is set. An empty definition
+# would still be defined for tesseract.nsi, which would then run
+# !finalize and !uninstfinalize with a command without a program.
+signcodeflags = $(if $(SIGNCODE),-DSIGNCODE=$(SIGNCODE),)
+
 winsetup: Plugins/x86-unicode/INetC.dll winpath.exe
 	case "$(host_cpu)" in \
 	aarch64) arch="-DW64 -DARM64";; \
 	x86_64) arch="-DW64";; \
 	*) arch="";; \
 	esac; \
-	makensis -DCROSSBUILD -DSHARED -DSIGNCODE=$(SIGNCODE) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
+	makensis -DCROSSBUILD -DSHARED $(signcodeflags) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
 
 endif
