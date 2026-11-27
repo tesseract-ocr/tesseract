@@ -68,8 +68,8 @@ bool ValidateJavanese::ConsumeGraphemeIfValid() {
 // A linking virama (with either type of pre-virama joiner, post-virama ZWJ, or
 // no joiner at all) must be followed by a consonant.
 // A non-linking (explicit) virama is indicated by a ZWNJ after it, or a non
-// consonant, space, or character from a different script. We clean up the
-// representation to make it consistent by adding a ZWNJ if missing from a
+// consonant, space, or character from a different script. Unlike
+// validate_indic.cpp, we do not add a ZWNJ if it is missing from a
 // non-linking virama. Returns false with an invalid sequence.
 bool ValidateJavanese::ConsumeViramaIfValid(IndicPair joiner, bool post_matra) {
   const unsigned num_codes = codes_.size();
@@ -110,14 +110,14 @@ bool ValidateJavanese::ConsumeViramaIfValid(IndicPair joiner, bool post_matra) {
       }
     } else if (codes_used_ == num_codes || codes_[codes_used_].first != CharClass::kConsonant ||
                post_matra) {
-      if (codes_used_ == num_codes || codes_[codes_used_].second != kZeroWidthNonJoiner) {
-        // It is valid to have an unterminated virama at the end of a word, but
-        // for consistency, we will always add ZWNJ if not present.
-        CodeOnlyToOutput();
-      } else {
+      // It is valid to have an unterminated virama at the end of a word or
+      // before a code which is not a consonant. Unlike validate_indic.cpp,
+      // no ZWNJ is added then, and the following code is not part of the
+      // virama.
+      if (codes_used_ < num_codes && codes_[codes_used_].second == kZeroWidthNonJoiner) {
         CodeOnlyToOutput();
       }
-      // Explicit virama [H z]
+      // Explicit virama [H z], or an unterminated virama with its consonant.
       MultiCodePart(2);
     }
   } else {
