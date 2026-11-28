@@ -30,7 +30,7 @@ sudo apt-get install --assume-yes --no-install-recommends --quiet \
   asciidoctor ruby-asciidoctor-pdf curl \
   automake dpkg-dev libtool pkg-config default-jdk-headless \
   mingw-w64-tools nsis g++-"$PKG_ARCH" \
-  makepkg pacman-package-manager python3-venv unzip
+  makepkg pacman-package-manager python3-venv unzip zip
 
 # Configure pacman.
 
@@ -107,3 +107,23 @@ ln -sv $("$ROOTDIR/nsis/find_deps.py" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL
 ln -svf /usr/lib/gcc/x86_64-w64-mingw32/*-win32/libstdc++-6.dll dll/
 ln -svf /usr/lib/gcc/x86_64-w64-mingw32/*-win32/libgcc_s_seh-1.dll dll/
 make winsetup prefix="$MINGW_INSTALL"
+
+# Create a portable ZIP archive with the files of the installer.
+# Like the installer, it includes no language data.
+if [ "$ARCH" = "i686" ]; then
+  PORTABLE=tesseract-ocr-w32-portable-$TAG
+else
+  PORTABLE=tesseract-ocr-w64-portable-$TAG
+fi
+PORTABLE_DIR=nsis/$PORTABLE
+rm -rf "$PORTABLE_DIR" "$PORTABLE_DIR.zip"
+mkdir -p "$PORTABLE_DIR/doc" "$PORTABLE_DIR/tessdata/configs" \
+  "$PORTABLE_DIR/tessdata/script" "$PORTABLE_DIR/tessdata/tessconfigs"
+cp "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/libtesseract-*.dll "$PORTABLE_DIR/"
+cp -L dll/*.dll "$PORTABLE_DIR/"
+cp doc/*.html "$PORTABLE_DIR/"
+cp "$MINGW_INSTALL"/share/tessdata/pdf.ttf "$MINGW_INSTALL"/share/tessdata/*.jar "$PORTABLE_DIR/tessdata/"
+cp "$MINGW_INSTALL"/share/tessdata/configs/* "$PORTABLE_DIR/tessdata/configs/"
+cp "$MINGW_INSTALL"/share/tessdata/tessconfigs/* "$PORTABLE_DIR/tessdata/tessconfigs/"
+cp "$ROOTDIR/AUTHORS" "$ROOTDIR/LICENSE" "$ROOTDIR/README.md" "$PORTABLE_DIR/doc/"
+(cd nsis && zip -9 -r "$PORTABLE.zip" "$PORTABLE")
