@@ -172,7 +172,7 @@ build_binaries() {
   $SUDO apt-get install --assume-yes --no-install-recommends --quiet \
     asciidoctor ruby-asciidoctor-pdf curl \
     automake libtool make pkg-config default-jdk-headless \
-    nsis python3-venv unzip
+    nsis python3-venv unzip zip
 
   create_tag_and_autogen
 
@@ -235,6 +235,30 @@ build_installer() {
   make -C nsis winsetup prefix="$MINGW_INSTALL"
 }
 
+# Create a portable ZIP archive with the files of the installer, for programs
+# and users which cannot run the installer. It is created after the installer,
+# so that it gets the same (signed or unsigned) binaries. Like the installer,
+# it includes no language data.
+build_portable() {
+  case "$HOST" in
+    aarch64-*) PORTABLE=tesseract-ocr-arm64-portable-$TAG;;
+    x86_64-*) PORTABLE=tesseract-ocr-w64-portable-$TAG;;
+    *) PORTABLE=tesseract-ocr-w32-portable-$TAG;;
+  esac
+  PORTABLE_DIR=nsis/$PORTABLE
+  rm -rf "$PORTABLE_DIR" "$PORTABLE_DIR.zip"
+  mkdir -p "$PORTABLE_DIR/doc" "$PORTABLE_DIR/tessdata/configs" \
+    "$PORTABLE_DIR/tessdata/tessconfigs"
+  cp "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/libtesseract-*.dll "$PORTABLE_DIR/"
+  cp -L dll/*.dll "$PORTABLE_DIR/"
+  cp doc/*.html "$PORTABLE_DIR/"
+  cp "$MINGW_INSTALL"/share/tessdata/pdf.ttf "$MINGW_INSTALL"/share/tessdata/*.jar "$PORTABLE_DIR/tessdata/"
+  cp "$MINGW_INSTALL"/share/tessdata/configs/* "$PORTABLE_DIR/tessdata/configs/"
+  cp "$MINGW_INSTALL"/share/tessdata/tessconfigs/* "$PORTABLE_DIR/tessdata/tessconfigs/"
+  cp "$ROOTDIR/AUTHORS" "$ROOTDIR/LICENSE" "$ROOTDIR/README.md" "$PORTABLE_DIR/doc/"
+  (cd nsis && zip -9 -r "$PORTABLE.zip" "$PORTABLE")
+}
+
 # First pass of the two-pass uninstaller-signing build: build the installer
 # fast (NOSOLID) so that the !uninstfinalize hook copies the raw uninstaller
 # into SIGN_DIR, where it is signed together with the Tesseract binaries. The
@@ -260,7 +284,9 @@ case "$MODE" in
     ;;
   installer)
     cd "$BUILDDIR"
+    resolve_tag
     build_installer
+    build_portable
     ;;
   installer-capture)
     cd "$BUILDDIR"
@@ -268,12 +294,15 @@ case "$MODE" in
     ;;
   installer-embed)
     cd "$BUILDDIR"
+    resolve_tag
     build_installer_embed
+    build_portable
     ;;
   all)
     build_binaries # leaves the working directory in $BUILDDIR
     install_and_stage
     build_installer
+    build_portable
     ;;
   *)
     echo "Unknown MODE: $MODE (expected binaries, installer, installer-capture, installer-embed, or all)" >&2
