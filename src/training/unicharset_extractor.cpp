@@ -30,8 +30,10 @@
 #include "unicharset.h"
 #include "unicharset_training_utils.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
+#include <vector>
 
 using namespace tesseract;
 
@@ -50,7 +52,7 @@ static BOOL_PARAM_FLAG(sort, false,
 namespace tesseract {
 
 // Helper normalizes and segments the given strings according to norm_mode, and
-// adds the segmented parts to unicharset.
+// adds the segmented parts to unicharset, or to sorted if that is not nullptr.
 static void AddStringsToUnicharset(const std::vector<std::string> &strings, int norm_mode,
                                    bool decompose, std::set<std::string> *sorted,
                                    UNICHARSET *unicharset) {
@@ -66,7 +68,11 @@ static void AddStringsToUnicharset(const std::vector<std::string> &strings, int 
           continue;
         }
         if (sorted != nullptr) {
-          sorted->insert(normed);
+          // Sort the unichars as they are stored in the unicharset.
+          std::string cleaned = UNICHARSET::CleanupString(normed.c_str());
+          if (!cleaned.empty()) {
+            sorted->insert(cleaned);
+          }
         } else {
           unicharset->unichar_insert(normed.c_str());
         }
@@ -106,10 +112,27 @@ static int Main(int argc, char **argv) {
     AddStringsToUnicharset(texts, FLAGS_norm_mode, FLAGS_decompose,
                            FLAGS_sort ? &sorted : nullptr, &unicharset);
   }
-  for (const std::string &unichar : sorted) {
-    unicharset.unichar_insert(unichar.c_str());
+  if (FLAGS_sort) {
+    // A unichar which other unichars can encode is not added, for example "fi"
+    // (from the ligature) if there are "f" and "i". Find those unichars with a
+    // unicharset which gets the shortest unichars first, because the parts of
+    // a unichar are shorter than the unichar. Adding them in the order of the
+    // code points would skip a unichar only if all its parts precede it.
+    std::vector<std::string> shortest_first(sorted.begin(), sorted.end());
+    std::stable_sort(
+        shortest_first.begin(), shortest_first.end(),
+        [](const std::string &a, const std::string &b) { return a.size() < b.size(); });
+    UNICHARSET not_encodable;
+    for (const std::string &unichar : shortest_first) {
+      not_encodable.unichar_insert(unichar.c_str());
+    }
+    for (const std::string &unichar : sorted) {
+      if (not_encodable.contains_unichar(unichar.c_str())) {
+        unicharset.unichar_insert(unichar.c_str());
+      }
+    }
   }
-  SetupBasicProperties(/*report_errors*/ true, /*decompose*/ false, &unicharset);
+  SetupBasicProperties(/*report_errors*/ true, FLAGS_decompose, &unicharset);
   // Write unicharset file.
   if (unicharset.save_to_file(FLAGS_output_unicharset.c_str())) {
     tprintf("Wrote unicharset file %s\n", FLAGS_output_unicharset.c_str());
