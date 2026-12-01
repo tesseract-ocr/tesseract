@@ -103,7 +103,10 @@ QSPLINE::QSPLINE(               // constructor
     qlsq.clear();
     /*first blob */
     pointindex = ptcounts[segment];
-    if (pointindex > 0 && xpts[pointindex] != xpts[pointindex - 1] &&
+    // A segment which starts after the last point has no point to
+    // interpolate with.
+    if (pointindex > 0 && pointindex < pointcount &&
+        xpts[pointindex] != xpts[pointindex - 1] &&
         xpts[pointindex] != xstarts[segment]) {
       qlsq.add(xstarts[segment],
                ypts[pointindex - 1] + (ypts[pointindex] - ypts[pointindex - 1]) *
