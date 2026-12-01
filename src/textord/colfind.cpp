@@ -1272,6 +1272,9 @@ void ColumnFinder::GridRemoveUnderlinePartitions() {
     }
     if (line_part != nullptr && !touched_table && touched_text) {
       part_grid_.RemoveBBox(line_part);
+      // The blobs of the partition are still in the lists of the block.
+      // Without an owner they are deleted by ReleaseBlobsAndCleanupUnused.
+      line_part->DisownBoxes();
       delete line_part;
     }
   }
