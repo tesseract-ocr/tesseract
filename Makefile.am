@@ -1261,6 +1261,7 @@ check_PROGRAMS += params_model_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += progress_test
 check_PROGRAMS += qrsequence_test
+check_PROGRAMS += quspline_test
 check_PROGRAMS += ratngs_test
 check_PROGRAMS += points_test
 check_PROGRAMS += recodebeam_test
@@ -1587,6 +1588,10 @@ points_test_LDADD = $(TESS_LIBS)
 qrsequence_test_SOURCES = unittest/qrsequence_test.cc
 qrsequence_test_CPPFLAGS = $(unittest_CPPFLAGS)
 qrsequence_test_LDADD = $(TESS_LIBS)
+
+quspline_test_SOURCES = unittest/quspline_test.cc
+quspline_test_CPPFLAGS = $(unittest_CPPFLAGS)
+quspline_test_LDADD = $(TESS_LIBS)
 
 ratngs_test_SOURCES = unittest/ratngs_test.cc
 ratngs_test_CPPFLAGS = $(unittest_CPPFLAGS)
