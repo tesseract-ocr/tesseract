@@ -1195,7 +1195,6 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
     if (best_end != nullptr && best_end->total_cost() < blob_count) {
       // Good enough. Call it a leader.
       result = true;
-      bool modified_blob_list = false;
       for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
         BLOBNBOX *blob = it.data();
         // If the first or last blob is spaced too much, don't mark it.
@@ -1204,7 +1203,6 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
                     blob->bounding_box().right();
           if (blob->bounding_box().width() + gap > max_step) {
             it.extract();
-            modified_blob_list = true;
             continue;
           }
         }
@@ -1213,16 +1211,15 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
                     it.data_relative(-1)->bounding_box().right();
           if (blob->bounding_box().width() + gap > max_step) {
             it.extract();
-            modified_blob_list = true;
             break;
           }
         }
         blob->set_region_type(BRT_TEXT);
         blob->set_flow(BTFT_LEADER);
       }
-      if (modified_blob_list) {
-        ComputeLimits();
-      }
+      // The caller made the partition with AddBox, which does not set the
+      // medians, so the limits are needed even if no blob was removed.
+      ComputeLimits();
       blob_type_ = BRT_TEXT;
       flow_ = BTFT_LEADER;
     } else if (textord_debug_tabfind) {
