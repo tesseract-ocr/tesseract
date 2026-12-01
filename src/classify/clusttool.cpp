@@ -24,6 +24,8 @@
 #include <cmath>   // for M_PI, std::isnan
 #include <locale>  // for std::locale::classic
 #include <sstream> // for std::stringstream
+#include <string>  // for std::string
+#include <vector>  // for std::vector
 
 namespace tesseract {
 
@@ -63,6 +65,42 @@ static bool ReadNFloats(TFile *fp, uint16_t N, float Buffer[]) {
       return false;
     }
     Buffer[i] = f;
+  }
+  return true;
+}
+
+/**
+ * This routine reads the names of N distributions (normal, uniform,
+ * random) from one line of the specified text file, as WritePrototype
+ * writes them for a prototype of the style mixed.
+ * @param fp open text file to read the names from
+ * @param N number of names to read
+ * @param Distrib vector to place the distributions into
+ * @return true if N valid names were read
+ */
+static bool ReadNDistributions(TFile *fp, uint16_t N, std::vector<DISTRIBUTION> &Distrib) {
+  const int kMaxLineSize = 1024;
+  char line[kMaxLineSize];
+  if (fp->FGets(line, kMaxLineSize) == nullptr) {
+    tprintf("Hit EOF in ReadNDistributions!\n");
+    return false;
+  }
+
+  std::stringstream stream(line);
+  Distrib.clear();
+  for (uint16_t i = 0; i < N; i++) {
+    std::string token;
+    stream >> token;
+    if (token == "normal") {
+      Distrib.push_back(DISTRIBUTION::normal);
+    } else if (token == "uniform") {
+      Distrib.push_back(DISTRIBUTION::uniform);
+    } else if (token == "random") {
+      Distrib.push_back(DISTRIBUTION::D_random);
+    } else {
+      tprintf("Read of %u distributions failed!\n", N);
+      return false;
+    }
   }
   return true;
 }
@@ -203,6 +241,9 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
     case 'a':
       Proto->Style = PROTOSTYLE::automatic;
       break;
+    case 'm':
+      Proto->Style = PROTOSTYLE::mixed;
+      break;
     default:
       tprintf("Invalid prototype style specification:%s\n", shape_token);
       Proto->Style = PROTOSTYLE::elliptical;
@@ -236,6 +277,35 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
       }
       Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
       Proto->Distrib.clear();
+      break;
+    case PROTOSTYLE::mixed:
+      // A mixed prototype is an elliptical one with a distribution for each
+      // dimension. For a dimension which is not normal, the variance is half
+      // of the range (see MakeDimUniform and MakeDimRandom in cluster.cpp).
+      if (!ReadNDistributions(fp, N, Proto->Distrib)) {
+        delete Proto;
+        return nullptr;
+      }
+      Proto->Variance.Elliptical = new float[N];
+      if (!ReadNFloats(fp, N, Proto->Variance.Elliptical)) {
+        delete[] Proto->Variance.Elliptical;
+        delete Proto;
+        return nullptr;
+      }
+      Proto->Magnitude.Elliptical = new float[N];
+      Proto->Weight.Elliptical = new float[N];
+      Proto->TotalMagnitude = 1.0;
+      for (i = 0; i < N; i++) {
+        if (Proto->Distrib[i] == DISTRIBUTION::normal) {
+          Proto->Magnitude.Elliptical[i] =
+              1.0f / sqrt(2.0f * M_PI * Proto->Variance.Elliptical[i]);
+        } else {
+          Proto->Magnitude.Elliptical[i] = 1.0f / (2.0f * Proto->Variance.Elliptical[i]);
+        }
+        Proto->Weight.Elliptical[i] = 1.0f / Proto->Variance.Elliptical[i];
+        Proto->TotalMagnitude *= Proto->Magnitude.Elliptical[i];
+      }
+      Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
       break;
     default:
       delete Proto;
