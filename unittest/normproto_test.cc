@@ -123,5 +123,58 @@ TEST(ParamDescTest, ToleratesHugeLimits) {
   }
 }
 
+// A prototype of the style mixed must be read by ReadPrototype. It used to be
+// read as an elliptical prototype, with the names of the distributions as
+// its variances. The text is what WritePrototype writes for such a prototype.
+TEST(PrototypeTest, ReadsMixedPrototype) {
+  const uint16_t kNumParams = 3;
+  const float kMean[kNumParams] = {0.25f, 0.5f, 0.75f};
+  const float kVariance[kNumParams] = {0.04f, 0.1f, 0.5f};
+  const std::vector<DISTRIBUTION> kDistrib = {DISTRIBUTION::normal, DISTRIBUTION::uniform,
+                                              DISTRIBUTION::D_random};
+  const std::string text =
+      "significant   mixed    12\n"
+      "\t  0.250000  0.500000  0.750000\n"
+      "\t    normal   uniform    random\n"
+      "\t  0.040000  0.100000  0.500000\n";
+
+  TFile fp;
+  ASSERT_TRUE(fp.Open(text.data(), text.size()));
+  PROTOTYPE *result = ReadPrototype(&fp, kNumParams);
+  ASSERT_NE(result, nullptr);
+  EXPECT_TRUE(result->Significant);
+  EXPECT_TRUE(result->Style == PROTOSTYLE::mixed);
+  EXPECT_EQ(result->NumSamples, 12u);
+  EXPECT_EQ(result->Distrib, kDistrib);
+  ASSERT_EQ(result->Mean.size(), kNumParams);
+  for (unsigned i = 0; i < kNumParams; ++i) {
+    EXPECT_FLOAT_EQ(result->Mean[i], kMean[i]);
+    EXPECT_FLOAT_EQ(result->Variance.Elliptical[i], kVariance[i]);
+  }
+  // Normal: 1 / sqrt(2 * pi * variance). Uniform and random: 1 / range.
+  EXPECT_NEAR(result->Magnitude.Elliptical[0], 1.9947114f, 1e-5);
+  EXPECT_FLOAT_EQ(result->Magnitude.Elliptical[1], 5.0f);
+  EXPECT_FLOAT_EQ(result->Magnitude.Elliptical[2], 1.0f);
+  delete[] result->Variance.Elliptical;
+  delete[] result->Magnitude.Elliptical;
+  delete[] result->Weight.Elliptical;
+  delete result;
+}
+
+// A prototype of the style mixed which ends before its distributions or
+// before its variances must be rejected.
+TEST(PrototypeTest, RejectsTruncatedMixedPrototype) {
+  const uint16_t kNumParams = 3;
+  const std::string head =
+      "significant   mixed    12\n"
+      "\t  0.250000  0.500000  0.750000\n";
+  for (const char *tail : {"", "\t    normal   uniform\n", "\t    normal   uniform    random\n"}) {
+    const std::string text = head + tail;
+    TFile fp;
+    ASSERT_TRUE(fp.Open(text.data(), text.size()));
+    EXPECT_EQ(ReadPrototype(&fp, kNumParams), nullptr) << tail;
+  }
+}
+
 } // namespace
 } // namespace tesseract
