@@ -4,7 +4,25 @@
 
 # Author: Stefan Weil (2010-2026)
 
-# Usage: nsis/build.sh [HOST [PREFIX]]
+# Usage: nsis/build.sh MODE [HOST [PREFIX [TAG]]]
+#
+#   MODE     binaries          build and install the Windows binaries (no installer)
+#           installer         build the NSIS installer from the installed binaries
+#                             (manual build, unsigned uninstaller)
+#           installer-capture first pass of the signing build: build the NSIS
+#                             installer once (fast, NOSOLID) so that the raw,
+#                             unsigned uninstaller (which makensis generates and
+#                             embeds during the build) is copied out into the
+#                             signing directory
+#           installer-embed   second pass of the signing build: build the NSIS
+#                             installer again, embedding the signed binaries and
+#                             replacing the uninstaller with the signed one
+#             all             build the binaries and the installer (default)
+#
+# The "installer-capture" and "installer-embed" modes are only used by the
+# GitHub workflow when code signing is enabled; together they implement the
+# two-pass makensis build that signs the uninstaller (see the "Signing" section
+# below).
 #
 # The cross compiler for HOST and the libraries for Windows in PREFIX
 # must be installed before this script is run. The GitHub workflow uses
@@ -23,19 +41,58 @@
 #     x86_64-w64-mingw32   /clang64      (default)
 #     x86_64-w64-mingw32   /ucrt64
 #     aarch64-w64-mingw32  /clangarm64   (Windows on ARM)
+#
+# Signing
+#
+# When code signing is enabled, the GitHub workflow runs four steps so that
+# every PE file that is built from the source code in this repository -
+# including the uninstaller - is signed:
+#
+#   1. "binaries" builds the Tesseract programs, the library and winpath.exe,
+#      installs them (stripped) into the installation directory, and collects
+#      them in a signing directory. It does not build the installer.
+#   2. "installer-capture" runs makensis once (with unsigned binaries) and,
+#      through the !uninstfinalize hook, copies the raw uninstaller that
+#      makensis generated into the signing directory. The installer produced
+#      here is discarded. The uninstaller cannot be signed as a separate
+#      artifact after the fact, because stock makensis has no option to embed
+#      a pre-built uninstaller: it is generated and embedded into the installer
+#      in a single step, and the !uninstfinalize hook runs a local command on
+#      the build machine during that step.
+#   3. The workflow signs everything in the signing directory (the binaries
+#      and the uninstaller) with SignPath and copies the signed files back:
+#      the Tesseract programs and library into the installation directory,
+#      winpath.exe into the nsis directory, and the uninstaller stays in the
+#      signing directory.
+#   4. "installer-embed" runs makensis again. This time the binaries in the
+#      installation directory are the signed ones, and the !uninstfinalize
+#      hook overwrites the freshly generated uninstaller with the signed one
+#      (from SIGN_DIR) before it is embedded. The uninstaller is identical in
+#      both passes (it does not embed the Tesseract binaries), so the signature
+#      from step 3 is valid in the final installer.
+#
+# The "all" mode (and "installer", for manual builds without signing) runs a
+# single makensis pass that does not recompile the binaries, so that any signed
+# binaries that were copied back in the meantime are not overwritten. The
+# installer itself is signed in a second signing request after the embed pass.
+# The DLL files of the other open source projects, and the ScrollView jars, are
+# not signed.
 
 set -e
 set -x
 
 LANG=C.UTF-8
 
+# What to build: binaries, installer, or both.
+MODE=${1:-all}
 # Host triplet of the cross compiler.
-HOST=${1:-x86_64-w64-mingw32}
-# Installation directory of the MSYS2 packages.
-MINGW=${2:-/clang64}
+HOST=${2:-x86_64-w64-mingw32}
+# Installation directory of the MSYS2 packages (used as sysroot).
+MINGW=${3:-/clang64}
+# Version tag. When not given, a date-based tag is created.
+TAG=${4:-}
 
 ROOTDIR=$PWD
-TAG=$(cat VERSION).$(date +%Y%m%d)
 BUILDDIR=bin/ndebug/$HOST
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -44,48 +101,182 @@ else
   SUDO=sudo
 fi
 
-# Install packages.
-$SUDO apt-get update --quiet
-$SUDO apt-get install --assume-yes --no-install-recommends --quiet \
-  asciidoctor ruby-asciidoctor-pdf curl \
-  automake libtool make pkg-config default-jdk-headless \
-  nsis python3-venv unzip
+# The installation directory. The Tesseract programs and library, the
+# ScrollView jars, the tessdata files and the HTML documentation are
+# installed here. The NSIS installer embeds the files from this directory.
+MINGW_INSTALL=$PWD/$BUILDDIR$MINGW
+# The directory with the Tesseract binaries that are staged for signing.
+SIGN_DIR=$PWD/$BUILDDIR/sign
 
-# configure gets the version from git describe, which only uses annotated
-# tags. Such a tag needs a tagger. Set it for this command only, so that
-# the git configuration is not changed and no personal data is needed.
-GIT_COMMITTER_NAME="github-actions[bot]" \
-GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
-git tag -a "v$TAG" -m "Tesseract $TAG"
+# Publish the directories to the workflow (absolute paths).
+if [ -n "$GITHUB_OUTPUT" ]; then
+  echo "install_dir=${MINGW_INSTALL}" >> "$GITHUB_OUTPUT"
+  echo "bin_dir=${MINGW_INSTALL}/bin" >> "$GITHUB_OUTPUT"
+  echo "sign_dir=${SIGN_DIR}" >> "$GITHUB_OUTPUT"
+  echo "nsis_dir=${PWD}/$BUILDDIR/nsis" >> "$GITHUB_OUTPUT"
+fi
 
-# Run autogen.
-./autogen.sh
+# Resolve the version tag that was created in the "binaries" mode (or, when
+# the tag is passed as an argument, use that one). Both the "binaries" and the
+# "installer" mode resolve the tag this way, so that both the embedded binary
+# version and the installer use the same version string.
+resolve_tag() {
+  if [ -z "$TAG" ]; then
+    TAG=$(git describe --always --tags | sed s/^v//)
+  fi
+  if [ -n "$GITHUB_OUTPUT" ]; then
+    echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+    echo "version=$(cat "$ROOTDIR/VERSION")" >> "$GITHUB_OUTPUT"
+  fi
+}
 
-# Build Tesseract installer.
-mkdir -p "$BUILDDIR" && cd "$BUILDDIR"
+# Create the version tag and run autogen. autogen generates the build system
+# and include/tesseract/version.h, which both embed the version tag.
+create_tag_and_autogen() {
+  if [ -z "$TAG" ]; then
+    TAG=$(cat VERSION).$(date +%Y%m%d)
+  fi
+  # Create the tag if it does not exist yet. An existing tag is only used
+  # when it is an annotated tag of HEAD: configure and nsis/Makefile.am get
+  # the version from git describe, which would not be $TAG for a tag of an
+  # earlier commit.
+  if git rev-parse --quiet --verify "refs/tags/v$TAG" >/dev/null; then
+    if [ "$(git cat-file -t "refs/tags/v$TAG")" != tag ] ||
+       [ "$(git rev-parse "refs/tags/v$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+      echo "The tag v$TAG exists and is not an annotated tag of HEAD." >&2
+      echo "Remove it (git tag -d v$TAG) or pass another tag as argument." >&2
+      exit 1
+    fi
+  else
+    # configure gets the version from git describe, which only uses
+    # annotated tags. Such a tag needs a tagger. Set it for this command
+    # only, so that the git configuration is not changed and no personal
+    # data is needed.
+    GIT_COMMITTER_NAME="github-actions[bot]" \
+    GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
+    git tag -a "v$TAG" -m "Tesseract $TAG"
+  fi
+  resolve_tag
+  # Run autogen (generates the build system and include/tesseract/version.h).
+  ./autogen.sh
+}
 
-# Run configure.
-# The compiler uses $MINGW as sysroot, and $HOST-pkg-config only finds
-# the packages which are installed there, so no search paths are needed.
-# Disable OpenMP (see https://github.com/tesseract-ocr/tesseract/issues/1662).
-../../../configure --disable-openmp --host="$HOST" --prefix="/usr/$HOST" \
-  CXX="$HOST-clang++" \
-  CXXFLAGS="-fno-math-errno -Wall -Wextra -Wpedantic -g -O2"
+# Compile the Tesseract programs, the library and the training tools. This is
+# only needed for the "binaries" mode (and "all"); the "installer" mode reuses
+# the binaries that were already built, so that the signed binaries that were
+# copied back in the meantime are not rebuilt. Leaves the working directory in
+# $BUILDDIR.
+build_binaries() {
+  # Install packages.
+  $SUDO apt-get update --quiet
+  $SUDO apt-get install --assume-yes --no-install-recommends --quiet \
+    asciidoctor ruby-asciidoctor-pdf curl \
+    automake libtool make pkg-config default-jdk-headless \
+    nsis python3-venv unzip
 
-make all -j$(nproc)
-make training -j$(nproc)
+  create_tag_and_autogen
 
-MINGW_INSTALL=${PWD}${MINGW}
-# Strip the installed files with the cross tool. The strip program of the
-# build machine does not always support Windows executables.
-make install-jars install training-install html prefix="$MINGW_INSTALL" \
-  INSTALL_STRIP_FLAG="-s --strip-program=$HOST-strip"
-test -d venv || python3 -m venv venv
-source venv/bin/activate
-pip install pefile
-# Get the DLL files which are needed for the installer. This includes the
-# DLL files of the compiler (C++ standard library, unwinder, threads).
-# They are part of the MSYS2 environment which was used as sysroot.
-mkdir -p dll
-ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
-make winsetup prefix="$MINGW_INSTALL"
+  # Build the Tesseract programs, the library and the training tools.
+  mkdir -p "$BUILDDIR" && cd "$BUILDDIR"
+
+  # Run configure.
+  # The compiler uses $MINGW as sysroot, and $HOST-pkg-config only finds
+  # the packages which are installed there, so no search paths are needed.
+  # Disable OpenMP (see https://github.com/tesseract-ocr/tesseract/issues/1662).
+  ../../../configure --disable-openmp --host="$HOST" --prefix="/usr/$HOST" \
+    CXX="$HOST-clang++" \
+    CXXFLAGS="-fno-math-errno -Wall -Wextra -Wpedantic -g -O2"
+
+  make all -j$(nproc)
+  make training -j$(nproc)
+
+  # winpath.exe is a program built from this repository (in the nsis build
+  # directory). It is signed together with the other Tesseract programs. The
+  # INetC plugin used by the installer is downloaded by "make winsetup".
+  make -C nsis winpath.exe
+}
+
+# Install the Tesseract programs, library, jars, tessdata and HTML into the
+# installation directory, and stage the Tesseract programs and library for
+# signing. The installed files are stripped, because they are signed after
+# they have been installed (stripping after signing would invalidate the
+# signature).
+install_and_stage() {
+  make install-jars install training-install html prefix="$MINGW_INSTALL" \
+    INSTALL_STRIP_FLAG="-s --strip-program=$HOST-strip"
+  # Collect the Tesseract programs and library that are staged for signing
+  # (only the files that are built from the source code in this
+  # repository). The DLL files of the other open source projects and the
+  # ScrollView jars are not staged and are not signed.
+  rm -rf "$SIGN_DIR"
+  mkdir -p "$SIGN_DIR"
+  cp "${MINGW_INSTALL}"/bin/*.exe "${MINGW_INSTALL}"/bin/*.dll "$SIGN_DIR"/
+  cp nsis/winpath.exe "$SIGN_DIR"/
+}
+
+# Create the symbolic links for the DLL files that are needed by the
+# installer. This includes the DLL files of the compiler (C++ standard
+# library, unwinder, threads). They are part of the MSYS2 environment which
+# was used as sysroot. They are not signed.
+make_dll_links() {
+  test -d venv || python3 -m venv venv
+  source venv/bin/activate
+  pip install pefile
+  mkdir -p dll
+  ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
+}
+
+# Build the NSIS installer from the installed binaries: a single makensis pass
+# that does not recompile the binaries, so that signed binaries that were
+# copied back in the meantime are preserved. No SIGN_DIR is passed, so the
+# uninstaller is embedded unsigned (the manual build).
+build_installer() {
+  make_dll_links
+  make -C nsis winsetup prefix="$MINGW_INSTALL"
+}
+
+# First pass of the two-pass uninstaller-signing build: build the installer
+# fast (NOSOLID) so that the !uninstfinalize hook copies the raw uninstaller
+# into SIGN_DIR, where it is signed together with the Tesseract binaries. The
+# installer built here is discarded; only the captured uninstaller is kept.
+build_installer_capture() {
+  make_dll_links
+  make -C nsis winsetup-capture prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+}
+
+# Embed pass of the two-pass uninstaller-signing build: the binaries in the
+# installation directory are the signed ones, and the !uninstfinalize hook
+# overwrites the freshly generated uninstaller with the signed one (from
+# SIGN_DIR) before it is embedded.
+build_installer_embed() {
+  make_dll_links
+  make -C nsis winsetup prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+}
+
+case "$MODE" in
+  binaries)
+    build_binaries # leaves the working directory in $BUILDDIR
+    install_and_stage
+    ;;
+  installer)
+    cd "$BUILDDIR"
+    build_installer
+    ;;
+  installer-capture)
+    cd "$BUILDDIR"
+    build_installer_capture
+    ;;
+  installer-embed)
+    cd "$BUILDDIR"
+    build_installer_embed
+    ;;
+  all)
+    build_binaries # leaves the working directory in $BUILDDIR
+    install_and_stage
+    build_installer
+    ;;
+  *)
+    echo "Unknown MODE: $MODE (expected binaries, installer, installer-capture, installer-embed, or all)" >&2
+    exit 1
+    ;;
+esac
