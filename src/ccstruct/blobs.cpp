@@ -378,7 +378,9 @@ static void fix2(  // polygonal approx
     area = 450;
   }
 
-  gapmin = area * fixed_dist * fixed_dist / 44000;
+  // The product needs 64 bits for outlines which are larger than 2317 pixels.
+  gapmin = static_cast<int>(static_cast<int64_t>(area) * fixed_dist *
+                            fixed_dist / 44000);
 
   edgept = start;
   fixed_count = 0;
