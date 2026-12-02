@@ -1186,7 +1186,7 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
       int right = blob->bounding_box().right();
       int height = blob->bounding_box().height();
       for (int x = left; x < right; ++x) {
-        projection[left - part_left].AddLocalCost(height);
+        projection[x - part_left].AddLocalCost(height);
       }
     }
     DPPoint *best_end =

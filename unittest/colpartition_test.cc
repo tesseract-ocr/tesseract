@@ -16,6 +16,8 @@
 
 #include "include_gunit.h"
 
+#include <vector> // for std::vector
+
 namespace tesseract {
 
 class TestableColPartition : public ColPartition {
@@ -34,6 +36,30 @@ protected:
 
   void TearDown() override {}
 };
+
+// Makes a partition from a row of blobs with the given widths, which are 20
+// pixels high and 3 pixels apart, and returns whether it is a leader.
+static bool IsLeader(const std::vector<int> &widths) {
+  ColPartition part(BRT_UNKNOWN, ICOORD(0, 1));
+  int left = 100;
+  for (int width : widths) {
+    part.AddBox(
+        new BLOBNBOX(C_BLOB::FakeBlob(TBOX(left, 50, left + width, 70))));
+    left += width + 3;
+  }
+  const bool result = part.MarkAsLeaderIfMonospaced();
+  part.DeleteBoxes();
+  return result;
+}
+
+// A leader is a row of blobs with the same width and the same gaps. The test
+// for the same width used only the left pixel column of each blob, so any
+// row of blobs with the same gaps was a leader.
+TEST_F(ColPartitionTest, LeaderNeedsBlobsOfSameWidth) {
+  EXPECT_TRUE(IsLeader({12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12}));
+  // Blobs like the characters of a word with a regular spacing.
+  EXPECT_FALSE(IsLeader({12, 14, 9, 13, 11, 15, 10, 12, 14, 9, 13, 11, 15, 10}));
+}
 
 TEST_F(ColPartitionTest, IsInSameColumnAsReflexive) {
   TestableColPartition a, b;
