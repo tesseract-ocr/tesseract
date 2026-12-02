@@ -22,6 +22,7 @@
 #include <memory>
 #include <vector>
 #include "include_gunit.h"
+#include "intsimdmatrixi8mm.h"
 #include "matrix.h"
 #include "simddetect.h"
 
@@ -230,5 +231,124 @@ TEST_F(IntSimdMatrixTest, NEONDotProdExtremeValues) {
   GTEST_SKIP();
 #endif
 }
+
+// The weights of the NEON kernels (shaped by intSimdMatrixNEONDotProd) are
+// also used by the aarch64 helpers which split a product into the int32 sums
+// of the first blocks of 16 inputs (InputSumsI8MM, for many vectors at once)
+// and the rest (MatrixDotVectorWithSumsNEON). Tests that both give the same
+// results as the generic product, for random and extreme values.
+#if defined(__aarch64__)
+class IntSimdMatrixSplitTest : public IntSimdMatrixTest {
+protected:
+  // Compares the split product of num_t random (or constant) vectors with
+  // the generic product for all possible splits.
+  void ExpectEqualSplitResults(int num_out, int num_in, int num_t,
+                               bool use_i8mm, const int8_t *weight = nullptr,
+                               const int8_t *input = nullptr) {
+    const IntSimdMatrix &matrix = IntSimdMatrix::intSimdMatrixNEONDotProd;
+    GENERIC_2D_ARRAY<int8_t> w =
+        weight ? GENERIC_2D_ARRAY<int8_t>(num_out, num_in + 1, *weight)
+               : InitRandom(num_out, num_in + 1);
+    const int stride = matrix.RoundInputs(num_in);
+    std::vector<int8_t> u(static_cast<size_t>(stride) * num_t, 0);
+    for (int t = 0; t < num_t; ++t) {
+      for (int i = 0; i < num_in; ++i) {
+        u[t * stride + i] =
+            input ? *input : static_cast<int8_t>(random_.SignedRand(INT8_MAX));
+      }
+    }
+    std::vector<TFloat> scales =
+        weight ? std::vector<TFloat>(num_out, 1) : RandomScales(num_out);
+    std::vector<TFloat> base_result(num_out);
+    std::vector<int8_t> shaped_wi;
+    int32_t rounded_num_out;
+    std::vector<TFloat> base_scales = scales;
+    matrix.Init(w, shaped_wi, rounded_num_out);
+    scales.resize(rounded_num_out);
+    const int ro = rounded_num_out;
+    const int num_blocks = stride / kI8MMInputsPerBlock;
+    for (int in_blocks = 0; in_blocks <= num_blocks; ++in_blocks) {
+      std::vector<int32_t> sums(static_cast<size_t>(ro) * num_t, 0);
+      if (use_i8mm) {
+        InputSumsI8MM(w.dim1(), w.dim2(), &shaped_wi[0], in_blocks, u.data(),
+                      stride, num_t, sums.data(), ro);
+      }
+      for (int t = 0; t < num_t; ++t) {
+        const int8_t *ut = &u[t * stride];
+        IntSimdMatrix::MatrixDotVector(w, base_scales, ut, base_result.data());
+        // The generic int32 sums of the first in_blocks blocks.
+        std::vector<int32_t> expected_sums(ro, 0);
+        for (int o = 0; o < num_out; ++o) {
+          for (int i = 0; i < std::min(num_in, in_blocks * kI8MMInputsPerBlock);
+               ++i) {
+            expected_sums[o] += w(o, i) * ut[i];
+          }
+        }
+        const int32_t *pre = &expected_sums[0];
+        if (use_i8mm) {
+          for (int o = 0; o < num_out; ++o) {
+            EXPECT_EQ(expected_sums[o], sums[t * ro + o])
+                << "num_out=" << num_out << ", num_in=" << num_in << ", t=" << t
+                << ", in_blocks=" << in_blocks << ", o=" << o;
+          }
+          pre = &sums[t * ro];
+        }
+        std::vector<TFloat> test_result(ro);
+        MatrixDotVectorWithSumsNEON(w.dim1(), w.dim2(), &shaped_wi[0],
+                                    &scales[0], in_blocks, pre, ut,
+                                    &test_result[0]);
+        for (int o = 0; o < num_out; ++o) {
+          EXPECT_EQ(base_result[o], test_result[o])
+              << "num_out=" << num_out << ", num_in=" << num_in << ", t=" << t
+              << ", in_blocks=" << in_blocks << ", o=" << o;
+        }
+      }
+    }
+  }
+
+  void ExpectEqualSplitResultsForAllSizes(bool use_i8mm) {
+    // Partial and complete groups of 8 outputs and 8 vectors, and inputs
+    // around the block boundaries.
+    for (int num_out : {1, 7, 8, 9, 16, 33}) {
+      for (int num_in : {1, 15, 16, 17, 32, 48, 100}) {
+        for (int num_t : {1, 2, 7, 8, 9, 17}) {
+          ExpectEqualSplitResults(num_out, num_in, num_t, use_i8mm);
+        }
+      }
+    }
+    const int8_t kExtremes[] = {INT8_MIN, INT8_MAX};
+    for (int8_t weight : kExtremes) {
+      for (int8_t input : kExtremes) {
+        for (int num_in : {16, 17, 100}) {
+          ExpectEqualSplitResults(9, num_in, 9, use_i8mm, &weight, &input);
+        }
+      }
+    }
+  }
+};
+
+// Tests the completion of a split product with the NEON (dot product) code.
+TEST_F(IntSimdMatrixSplitTest, NEONDotProdWithSums) {
+  if (!SIMDDetect::IsNEONDotProdAvailable()) {
+    GTEST_LOG_(INFO) << "No NEON dot product instructions found! Not tested!";
+    GTEST_SKIP();
+  }
+  ExpectEqualSplitResultsForAllSizes(false);
+}
+
+// Tests the int32 sums for many vectors with SMMLA and their completion.
+TEST_F(IntSimdMatrixSplitTest, I8MM) {
+#  if defined(HAVE_NEON_I8MM)
+  if (!SIMDDetect::IsI8MMAvailable()) {
+    GTEST_LOG_(INFO) << "No i8mm instructions found! Not tested!";
+    GTEST_SKIP();
+  }
+  ExpectEqualSplitResultsForAllSizes(true);
+#  else
+  GTEST_LOG_(INFO) << "i8mm unsupported! Not tested!";
+  GTEST_SKIP();
+#  endif
+}
+#endif // __aarch64__
 
 } // namespace tesseract

@@ -10,8 +10,12 @@
 // limitations under the License.
 
 #include "networkio.h"
+#include "helpers.h" // for TRand
 #include "include_gunit.h"
 #include "stridemap.h"
+
+#include <cstdint>
+#include <vector>
 #ifdef INCLUDE_TENSORFLOW
 #  include <tensorflow/compiler/xla/array2d.h> // for xla::Array2D
 #endif
@@ -210,6 +214,45 @@ TEST_F(NetworkioTest, CopyWithXYTranspose) {
   LOG(INFO) << "Skip test because of missing xla::Array2D";
   GTEST_SKIP();
 #endif
+}
+
+// Tests MaxpoolTimeStep for int8 values (with NEON code for aarch64) against
+// the rule of the generic code: a value replaces the maximum only if it is
+// greater, and then the timestep is recorded. Small values give many ties.
+TEST_F(NetworkioTest, MaxpoolInt8) {
+  TRand random;
+  const int kNumTimesteps = 5;
+  for (int dim : {1, 7, 15, 16, 17, 31, 32, 33, 100}) {
+    StrideMap stride_map;
+    stride_map.SetStride({{1, kNumTimesteps}});
+    NetworkIO nio;
+    nio.ResizeToMap(true, stride_map, dim);
+    for (int t = 0; t < kNumTimesteps; ++t) {
+      int8_t *line = nio.mutable_i(t);
+      for (int i = 0; i < dim; ++i) {
+        const int r = random.IntRand();
+        line[i] = r % 8 == 0 ? (r % 16 == 0 ? INT8_MIN : INT8_MAX) : r % 7 - 3;
+      }
+    }
+    std::vector<int8_t> expected(nio.i(0), nio.i(0) + dim);
+    std::vector<int> expected_max_line(dim, -1);
+    std::vector<int> max_line(dim, -1);
+    for (int t = 1; t < kNumTimesteps; ++t) {
+      for (int i = 0; i < dim; ++i) {
+        if (expected[i] < nio.i(t)[i]) {
+          expected[i] = nio.i(t)[i];
+          expected_max_line[i] = t;
+        }
+      }
+      nio.MaxpoolTimeStep(0, nio, t, max_line.data());
+      for (int i = 0; i < dim; ++i) {
+        EXPECT_EQ(expected[i], nio.i(0)[i])
+            << "dim=" << dim << " t=" << t << " i=" << i;
+        EXPECT_EQ(expected_max_line[i], max_line[i])
+            << "dim=" << dim << " t=" << t << " i=" << i;
+      }
+    }
+  }
 }
 
 } // namespace tesseract
