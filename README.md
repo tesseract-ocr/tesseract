@@ -123,10 +123,11 @@ uses a [BSD 2-clause license](http://www.leptonica.org/about-the-license.html).
 Free code signing provided by [SignPath.io](https://about.signpath.io/),
 certificate by [SignPath Foundation](https://signpath.org/).
 
-The signature covers the Tesseract installer for Windows and the programs
-and libraries in it which are built from the code in this repository.
-Libraries from other open source projects which are part of the installer
-are not signed.
+The signature covers the Tesseract installer for Windows and the
+Windows executables and libraries (PE files) in it which are built
+from the code in this repository, including the uninstaller that the
+installer writes to the target system. DLLs from other open source
+projects, the trained data and the Java ScrollView jar are not signed.
 
 Team roles and their members:
 
