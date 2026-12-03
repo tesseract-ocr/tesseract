@@ -202,13 +202,22 @@ NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
       unichar_id = unicharset.unichar_to_id(unichar);
       Protos = NormProtos->Protos[unichar_id];
       for (int i = 0; i < NumProtos; i++) {
-        Protos = push_last(Protos, ReadPrototype(fp, NormProtos->NumParams));
+        PROTOTYPE *Proto = ReadPrototype(fp, NormProtos->NumParams);
+        if (Proto == nullptr) {
+          // ReadPrototype reported it. The rest cannot be trusted.
+          break;
+        }
+        Protos = push_last(Protos, Proto);
       }
       NormProtos->Protos[unichar_id] = Protos;
     } else {
       tprintf("Error: unichar %s in normproto file is not in unichar set.\n", unichar);
       for (int i = 0; i < NumProtos; i++) {
-        FreePrototype(ReadPrototype(fp, NormProtos->NumParams));
+        PROTOTYPE *Proto = ReadPrototype(fp, NormProtos->NumParams);
+        if (Proto == nullptr) {
+          break;
+        }
+        FreePrototype(Proto);
       }
     }
   }
