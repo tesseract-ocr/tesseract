@@ -51,8 +51,11 @@ $SUDO apt-get install --assume-yes --no-install-recommends --quiet \
   automake libtool make pkg-config default-jdk-headless \
   nsis python3-venv unzip
 
-git config --global user.email "sw@weilnetz.de"
-git config --global user.name "Stefan Weil"
+# configure gets the version from git describe, which only uses annotated
+# tags. Such a tag needs a tagger. Set it for this command only, so that
+# the git configuration is not changed and no personal data is needed.
+GIT_COMMITTER_NAME="github-actions[bot]" \
+GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" \
 git tag -a "v$TAG" -m "Tesseract $TAG"
 
 # Run autogen.
