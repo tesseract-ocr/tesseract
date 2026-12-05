@@ -1,0 +1,35 @@
+<!--
+SignPath artifact configuration: Tesseract Windows installer
+
+This signs the NSIS installer .exe produced by the cross build. The GitHub
+workflow uploads the installer as a ZIP archive (the default of
+actions/upload-artifact), so the root element here is a <zip-file> and the
+installer is matched by name inside it.
+
+The installer is a PE file, but it is not a deep-signing format for
+SignPath, so it is signed as a whole after the binaries inside it have
+already been signed in a separate signing request (see
+.github/signpath/tesseract-binaries.xml).
+
+Only an installer with the product name of Tesseract and the product
+version of the build is accepted. The workflow passes that version as the
+parameter "version" of the signing request.
+
+This file is a reference copy. SignPath does not read it from the
+repository: the configuration in effect is the one which is stored in the
+SignPath project as the artifact configuration with the slug
+"tesseract-installer" (SIGNPATH_ARTIFACT_CONFIG_INSTALLER in
+.github/workflows/installer-for-windows.yml). When this file is changed,
+the stored configuration must be replaced by hand with the XML below.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="tesseract-ocr-*-setup-${version}.exe"
+             product-name="Tesseract-OCR" product-version="${version}">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>
