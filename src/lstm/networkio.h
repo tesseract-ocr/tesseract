@@ -70,7 +70,7 @@ public:
   // Sets up the array from the given set of images, using the currently set
   // int_mode_. If the image width doesn't match the shape, the images are
   // truncated or padded with noise to match.
-  void FromPixes(const StaticShape &shape, const std::vector<Image> &pixes,
+  void FromPixes(const StaticShape &shape, const std::vector<Image> &pixels,
                  TRand *randomizer);
   // Copies the given pix to *this at the given batch index, stretching and
   // clipping the pixel values so that [black, black + 2*contrast] maps to the
