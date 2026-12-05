@@ -161,19 +161,19 @@ static void ComputeBlackWhite(Image pix, float *black, float *white) {
 // If the image width doesn't match the shape, the image is truncated or padded
 // with noise to match.
 void NetworkIO::FromPix(const StaticShape &shape, const Image pix, TRand *randomizer) {
-  std::vector<Image> pixes(1, pix);
-  FromPixes(shape, pixes, randomizer);
+  std::vector<Image> pixels(1, pix);
+  FromPixes(shape, pixels, randomizer);
 }
 
 // Sets up the array from the given set of images, using the currently set
 // int_mode_. If the image width doesn't match the shape, the images are
 // truncated or padded with noise to match.
-void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &pixes,
+void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &pixels,
                           TRand *randomizer) {
   int target_height = shape.height();
   int target_width = shape.width();
   std::vector<std::pair<int, int>> h_w_pairs;
-  for (auto &&pix : pixes) {
+  for (auto &&pix : pixels) {
     Image var_pix = pix;
     int width = pixGetWidth(var_pix);
     if (target_width != 0) {
@@ -188,8 +188,8 @@ void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &pi
   stride_map_.SetStride(h_w_pairs);
   ResizeToMap(int_mode(), stride_map_, shape.depth());
   // Iterate over the images again to copy the data.
-  for (size_t b = 0; b < pixes.size(); ++b) {
-    Image pix = pixes[b];
+  for (size_t b = 0; b < pixels.size(); ++b) {
+    Image pix = pixels[b];
     float black = 0.0f, white = 255.0f;
     if (shape.depth() != 3) {
       ComputeBlackWhite(pix, &black, &white);
