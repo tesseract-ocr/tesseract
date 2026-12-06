@@ -87,8 +87,13 @@ void TextlineProjection::ConstructProjection(TO_BLOCK *input_block, const FCOORD
   ProjectBlobs(&input_block->large_blobs, rotation, image_box, nontext_map);
   Image final_pix = pixBlockconv(pix_, 1, 1);
   //  Pix* final_pix = pixBlockconv(pix_, 2, 2);
-  pix_.destroy();
-  pix_ = final_pix;
+  // The smoothing can fail on a very large map, as it needs a 32 bit
+  // accumulator of the same size. Keep the unsmoothed map in that case:
+  // all users of the projection assume that pix_ is not null.
+  if (final_pix != nullptr) {
+    pix_.destroy();
+    pix_ = final_pix;
+  }
 }
 
 #ifndef GRAPHICS_DISABLED
