@@ -735,7 +735,10 @@ void FPRow::Pass1Analyze() {
 
 bool FPRow::Pass2Analyze() {
   bool changed = false;
-  if (num_chars() <= 1 || estimated_pitch_ == 0.0f) {
+  // The loops below skip whitespace in steps of estimated_pitch_.
+  // They only terminate if each step changes the float coordinate,
+  // so a pitch below one pixel is as unusable as no pitch at all.
+  if (num_chars() <= 1 || estimated_pitch_ < 1.0f) {
     return false;
   }
   for (size_t i = 0; i < num_chars(); i++) {
