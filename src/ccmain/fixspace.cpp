@@ -50,6 +50,10 @@ class ROW;
 // It must be greater than any score which is a count of characters.
 #define PERFECT_WERDS INT16_MAX
 
+// Max number of blobs which fix_noisy_space_list recognizes again while it
+// splits a word at noise blobs, as a multiple of the blobs in that word.
+const int kMaxNoiseSplitBlobRatio = 6;
+
 /**********************************************************************
  *  c_blob_comparator()
  *
@@ -594,9 +598,25 @@ void Tesseract::fix_noisy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
   current_perm_it.add_to_end(WERD_RES::deep_copy(old_word_res));
   old_word_res->combination = false; // Undo kludge
 
+  // Each split makes match_current_words() recognize the words on both sides
+  // of the deleted blob again. For a long word with many noise blobs that is
+  // quadratic in the length of the word, so the search gets a budget of blobs
+  // which is proportional to the size of the word.
+  int blob_budget = kMaxNoiseSplitBlobRatio * old_word_res->word->cblob_list()->length();
+
   break_noisiest_blob_word(current_perm);
 
   while (best_score != PERFECT_WERDS && !current_perm.empty()) {
+    // Charge the words which the last split left without a result.
+    WERD_RES_IT word_it(&current_perm);
+    for (word_it.mark_cycle_pt(); !word_it.cycled_list(); word_it.forward()) {
+      if (word_it.data()->box_word == nullptr) {
+        blob_budget -= word_it.data()->word->cblob_list()->length();
+      }
+    }
+    if (blob_budget < 0) {
+      break;
+    }
     match_current_words(current_perm, row, block);
     if (AllClassificationBudgetsExhausted()) {
       // The legacy engine might not have recognized all words of
