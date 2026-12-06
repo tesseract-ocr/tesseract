@@ -330,6 +330,8 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
   if (tesseract_ != nullptr &&
       (datapath_.empty() || language_.empty() || datapath_ != datapath ||
        last_oem_requested_ != oem || (language_ != language && tesseract_->lang != language))) {
+    // The results of the last page point into the old tesseract_ object.
+    ClearResults();
     delete tesseract_;
     tesseract_ = nullptr;
   }
