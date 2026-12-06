@@ -408,7 +408,8 @@ int32_t STATS::cluster(float lower, // thresholds
         }
         if (min_dist > upper // far enough for new
             && (best_cluster == 0 || entry + rangemin_ > centres[best_cluster] * multiple ||
-                entry + rangemin_ < centres[best_cluster] / multiple)) {
+                // Multiplied out instead of dividing as multiple may be 0.
+                (entry + rangemin_) * multiple < centres[best_cluster])) {
           if (count > new_mode) {
             new_mode = count;
             new_centre = entry + rangemin_;
