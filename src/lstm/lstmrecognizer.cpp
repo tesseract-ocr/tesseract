@@ -104,6 +104,10 @@ bool LSTMRecognizer::Load(const ParamsVectors *params, const std::string &lang,
             recoder_.code_range(), network_->NumOutputs());
     return false;
   }
+  // A recognizer never runs Backward, so make sure that no layer keeps the
+  // data that is only needed for it. The training state of each layer is
+  // stored in the model file, which may not be a recognition model.
+  network_->SetEnableTraining(TS_DISABLED);
   if (lang.empty()) {
     return true;
   }
