@@ -153,12 +153,13 @@ static void remove_nontext_regions(tesseract::Tesseract *tess, BLOCK_LIST *block
   int vertical_y = 1;
   tesseract::TabVector_LIST v_lines;
   tesseract::TabVector_LIST h_lines;
-  int resolution;
-  if (kMinCredibleResolution > pixGetXRes(pix)) {
+  // The resolution comes from the image file and sets the size of the
+  // morphological operations in the line finder, so make sure it is credible.
+  int resolution = pixGetXRes(pix);
+  if (resolution < kMinCredibleResolution || resolution > kMaxCredibleResolution) {
+    tprintf("Warning. Invalid resolution %d dpi. Using %d instead.\n", resolution,
+            kMinCredibleResolution);
     resolution = kMinCredibleResolution;
-    tprintf("Warning. Invalid resolution %d dpi. Using %d instead.\n", pixGetXRes(pix), resolution);
-  } else {
-    resolution = pixGetXRes(pix);
   }
 
   tesseract::LineFinder::FindAndRemoveLines(resolution, false, pix, &vertical_x, &vertical_y,
