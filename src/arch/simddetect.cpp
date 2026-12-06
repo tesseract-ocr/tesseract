@@ -23,6 +23,7 @@
 #include "dotproduct.h"
 #include "functions.h"     // for Tanh, Logistic
 #include "intsimdmatrix.h" // for IntSimdMatrix
+#include "intsimdmatrixi8mm.h" // for HAVE_NEON_I8MM
 #include "params.h"        // for STRING_VAR
 #include "simddetect.h"
 #include "tprintf.h" // for tprintf
@@ -67,12 +68,20 @@
 #  endif
 #endif
 
-#if defined(__aarch64__) && defined(__linux__) && \
-    !defined(__ARM_FEATURE_DOTPROD)
-// Needed for the detection of the NEON dot product instructions at runtime.
-#  include <sys/auxv.h>
+#if defined(__aarch64__)
+// Needed for the detection of the NEON dot product instructions and of i8mm
+// at runtime.
+#  if defined(__linux__) || defined(__FreeBSD__)
+#    include <sys/auxv.h>
+#  elif defined(__APPLE__)
+#    include <sys/sysctl.h>
+#  endif
+// Linux and FreeBSD use the same bits.
 #  if !defined(HWCAP_ASIMDDP)
 #    define HWCAP_ASIMDDP (1 << 20)
+#  endif
+#  if !defined(HWCAP2_I8MM)
+#    define HWCAP2_I8MM (1 << 13)
 #  endif
 #endif
 
@@ -143,7 +152,11 @@ static const SIMDDetect &detector_init = SIMDDetect::GetDetector();
 bool SIMDDetect::neon_available_ = true;
 // If true, then the NEON dot product instructions have been detected.
 bool SIMDDetect::neon_dotprod_available_;
+// If true, then i8mm has been detected.
+bool SIMDDetect::i8mm_available_;
 #elif defined(HAVE_NEON)
+// i8mm is only used for ARM64.
+bool SIMDDetect::i8mm_available_;
 // If true, then Neon has been detected.
 bool SIMDDetect::neon_available_;
 // The NEON dot product instructions are only used for ARMv8.
@@ -385,7 +398,36 @@ SIMDDetect::SIMDDetect() {
   neon_dotprod_available_ = true;
 #  elif defined(__linux__)
   neon_dotprod_available_ = (getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0;
+#  elif defined(__FreeBSD__)
+  unsigned long dotprod_hwcap;
+  if (elf_aux_info(AT_HWCAP, &dotprod_hwcap, sizeof dotprod_hwcap) != 0) {
+    dotprod_hwcap = 0;
+  }
+  neon_dotprod_available_ = (dotprod_hwcap & HWCAP_ASIMDDP) != 0;
 #  endif
+#endif
+
+#if defined(HAVE_NEON_I8MM)
+#  if defined(__ARM_FEATURE_MATMUL_INT8)
+  // The code was built for a CPU with i8mm.
+  i8mm_available_ = true;
+#  elif defined(__linux__)
+  i8mm_available_ = (getauxval(AT_HWCAP2) & HWCAP2_I8MM) != 0;
+#  elif defined(__FreeBSD__) && defined(AT_HWCAP2)
+  unsigned long i8mm_hwcap2;
+  if (elf_aux_info(AT_HWCAP2, &i8mm_hwcap2, sizeof i8mm_hwcap2) != 0) {
+    i8mm_hwcap2 = 0;
+  }
+  i8mm_available_ = (i8mm_hwcap2 & HWCAP2_I8MM) != 0;
+#  elif defined(__APPLE__)
+  int i8mm = 0;
+  size_t i8mm_size = sizeof i8mm;
+  i8mm_available_ = sysctlbyname("hw.optional.arm.FEAT_I8MM", &i8mm, &i8mm_size,
+                                 nullptr, 0) == 0 &&
+                    i8mm != 0;
+#  endif
+  // The i8mm code is used together with the NEON dot product kernel.
+  i8mm_available_ = i8mm_available_ && neon_dotprod_available_;
 #endif
 
 #if defined(HAVE_RVV)
