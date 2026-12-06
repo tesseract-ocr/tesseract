@@ -272,6 +272,12 @@ bool LSTM::DeSerialize(TFile *fp) {
     }
     if (w == CI) {
       ns_ = gate_weights_[CI].NumOutputs();
+      // An LSTM needs at least one state. Without states the gate matrices
+      // hold no weights, so nothing in the file would back na_, which sizes
+      // the buffers of the forward pass.
+      if (ns_ < 1) {
+        return false;
+      }
       is_2d_ = na_ - nf_ == ni_ + 2 * ns_;
     }
   }

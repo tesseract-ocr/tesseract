@@ -165,6 +165,26 @@ TEST(LstmLayerTest, RejectsGateDim2Mismatch) {
   FAIL() << "crafted LSTM layer with inconsistent gate dim2 was accepted";
 }
 
+// An LSTM layer needs at least one state; here every gate matrix has
+// dim1=0, so ns_=0 and the gates hold no weights. All the consistency
+// checks hold for such a layer (with ns_=0 it even passes for a 2-D
+// layer, hence the fifth gate GFS), so a few bytes could declare an
+// arbitrarily wide na_, and Forward would fill a source_ buffer of that
+// width for every time step.
+TEST(LstmLayerTest, RejectsZeroStates) {
+  const int32_t dim1[4] = {0, 0, 0, 0};
+  const int32_t dim2[4] = {5, 5, 5, 5};
+  std::vector<char> bytes = MakeLstmNetwork(4, 0, 4, dim1, dim2);
+  ByteWriter gfs;
+  PutGateMatrix(&gfs, 0, 5);
+  bytes.insert(bytes.end(), gfs.data().begin(), gfs.data().end());
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  EXPECT_EQ(net, nullptr);
+  delete net;
+}
+
 // A fully consistent 1-D LSTM layer must still be accepted and usable.
 TEST(LstmLayerTest, AcceptsConsistentLayer) {
   const int32_t dim1[4] = {5, 5, 5, 5};
