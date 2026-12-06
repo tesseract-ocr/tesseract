@@ -155,9 +155,24 @@ int UNICHAR::utf8_step(const char *utf8_str) {
   return utf8_bytes[static_cast<unsigned char>(*utf8_str)];
 }
 
+// Get the number of bytes in the first character of the given utf8 string,
+// or 0 if it is illegal. Unlike utf8_step(), which goes by the leading byte
+// alone, this also requires all the continuation bytes to be present. As a
+// continuation byte is never 0, a sequence that is truncated by the end of a
+// null terminated string is illegal and nothing beyond the terminator is read.
+static int utf8_char_len(const char *utf8_str) {
+  const int step = UNICHAR::utf8_step(utf8_str);
+  for (int i = 1; i < step; ++i) {
+    if ((utf8_str[i] & 0xc0) != 0x80) {
+      return 0;
+    }
+  }
+  return step;
+}
+
 UNICHAR::const_iterator &UNICHAR::const_iterator::operator++() {
   ASSERT_HOST(it_ != nullptr);
-  int step = utf8_step(it_);
+  int step = utf8_char_len(it_);
   if (step == 0) {
     tprintf("ERROR: Illegal UTF8 encountered.\n");
     for (int i = 0; i < 5 && it_[i] != '\0'; ++i) {
@@ -171,7 +186,7 @@ UNICHAR::const_iterator &UNICHAR::const_iterator::operator++() {
 
 int UNICHAR::const_iterator::operator*() const {
   ASSERT_HOST(it_ != nullptr);
-  const int len = utf8_step(it_);
+  const int len = utf8_char_len(it_);
   if (len == 0) {
     tprintf("WARNING: Illegal UTF8 encountered\n");
     return ' ';
@@ -182,7 +197,7 @@ int UNICHAR::const_iterator::operator*() const {
 
 int UNICHAR::const_iterator::get_utf8(char *utf8_output) const {
   ASSERT_HOST(it_ != nullptr);
-  const int len = utf8_step(it_);
+  const int len = utf8_char_len(it_);
   if (len == 0) {
     tprintf("WARNING: Illegal UTF8 encountered\n");
     utf8_output[0] = ' ';
@@ -194,7 +209,7 @@ int UNICHAR::const_iterator::get_utf8(char *utf8_output) const {
 
 int UNICHAR::const_iterator::utf8_len() const {
   ASSERT_HOST(it_ != nullptr);
-  const int len = utf8_step(it_);
+  const int len = utf8_char_len(it_);
   if (len == 0) {
     tprintf("WARNING: Illegal UTF8 encountered\n");
     return 1;
@@ -203,7 +218,7 @@ int UNICHAR::const_iterator::utf8_len() const {
 }
 
 bool UNICHAR::const_iterator::is_legal() const {
-  return utf8_step(it_) > 0;
+  return utf8_char_len(it_) > 0;
 }
 
 UNICHAR::const_iterator UNICHAR::begin(const char *utf8_str, int /*len*/) {
@@ -223,12 +238,9 @@ std::vector<char32> UNICHAR::UTF8ToUTF32(const char *utf8_str) {
   unicodes.reserve(utf8_length);
   const_iterator end_it(end(utf8_str, utf8_length));
   for (const_iterator it(begin(utf8_str, utf8_length)); it != end_it; ++it) {
-    // utf8_step() reports the width from the leading byte alone; reject a
-    // truncated trailing sequence rather than let the iterator run past the
-    // end of the string (issue #4495).
-    const int remaining = end_it.utf8_data() - it.utf8_data();
-    const int step = utf8_step(it.utf8_data());
-    if (step <= 0 || step > remaining) {
+    // Reject an illegal leading byte and a truncated or otherwise incomplete
+    // sequence (issue #4495) rather than convert it to a space.
+    if (!it.is_legal()) {
       unicodes.clear();
       return unicodes;
     }
