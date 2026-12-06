@@ -29,6 +29,7 @@
 #include "oldlist.h"  // for push
 #include "serialis.h" // for TFile
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -645,6 +646,35 @@ TEST_F(WriteAdaptedTemplatesTest, IgnoresSavedFontSetId) {
   ASSERT_NE(stream.get(), nullptr);
   other.WriteAdaptedTemplates(stream.get(), templates);
   EXPECT_GT(ftell(stream.get()), 0);
+  delete templates;
+}
+
+// Returns true if data contains the address which the pointer holds.
+bool ContainsAddress(const std::vector<char> &data, const void *pointer) {
+  const char *bytes = reinterpret_cast<const char *>(&pointer);
+  return std::search(data.begin(), data.end(), bytes, bytes + sizeof(pointer)) != data.end();
+}
+
+// The reader replaces all the pointers of the saved structs, so the file
+// must not disclose where they were in the memory of the writing process.
+TEST_F(WriteAdaptedTemplatesTest, SavedTemplatesHoldNoAddresses) {
+  ADAPT_TEMPLATES_STRUCT *templates = classifier_.NewAdaptedTemplates();
+  ASSERT_NE(templates, nullptr);
+  Adapt(templates, /*class_id=*/1, /*fontinfo_id=*/1);
+  std::vector<char> data = Write(templates);
+  ASSERT_FALSE(data.empty());
+
+  EXPECT_FALSE(ContainsAddress(data, templates->Templates));
+  for (unsigned i = 0; i < templates->Templates->NumClasses; i++) {
+    const ADAPT_CLASS_STRUCT *adapted_class = templates->Class[i];
+    EXPECT_FALSE(ContainsAddress(data, adapted_class));
+    EXPECT_FALSE(ContainsAddress(data, adapted_class->PermProtos));
+    EXPECT_FALSE(ContainsAddress(data, adapted_class->PermConfigs));
+  }
+  const ADAPT_CLASS_STRUCT *adapted_class = templates->Class[1];
+  EXPECT_FALSE(ContainsAddress(data, adapted_class->TempProtos));
+  EXPECT_FALSE(ContainsAddress(data, TempConfigFor(adapted_class, 0)));
+  EXPECT_FALSE(ContainsAddress(data, TempConfigFor(adapted_class, 0)->Protos));
   delete templates;
 }
 

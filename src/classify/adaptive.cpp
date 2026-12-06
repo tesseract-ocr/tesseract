@@ -21,9 +21,24 @@
 #include "tesserrstream.h" // for tesserr
 
 #include <cassert>
+#include <cstddef> // for offsetof
 #include <cstdio>
+#include <cstring> // for memcpy
+#include <vector>
 
 namespace tesseract {
+
+// The file of adapted templates holds the binary images of structs with
+// pointer members. The readers allocate whatever those members point to and
+// ignore the stored values, so the writers must not dump the structs as they
+// are in memory: that would put heap addresses of the running process into
+// the file. They start from an image of zeros instead (which also covers the
+// padding bytes) and use this helper to copy the plain members into it, so
+// the file format is unchanged.
+template <typename T>
+static void CopyToImage(std::vector<char> &Image, size_t Offset, const T &Member) {
+  memcpy(&Image[Offset], &Member, sizeof(Member));
+}
 
 /*----------------------------------------------------------------------------
               Public Code
@@ -477,8 +492,11 @@ TEMP_CONFIG_STRUCT *ReadTempConfig(TFile *fp) {
  * @note Globals: none
  */
 void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
-  /* first write high level adapted class structure */
-  fwrite(Class, sizeof(ADAPT_CLASS_STRUCT), 1, File);
+  /* first write high level adapted class structure (without its pointers) */
+  std::vector<char> Image(sizeof(ADAPT_CLASS_STRUCT));
+  CopyToImage(Image, offsetof(ADAPT_CLASS_STRUCT, NumPermConfigs), Class->NumPermConfigs);
+  CopyToImage(Image, offsetof(ADAPT_CLASS_STRUCT, MaxNumTimesSeen), Class->MaxNumTimesSeen);
+  fwrite(Image.data(), Image.size(), 1, File);
 
   /* then write out the definitions of the permanent protos and configs */
   fwrite(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS), File);
@@ -489,8 +507,11 @@ void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
   fwrite(&NumTempProtos, sizeof(NumTempProtos), 1, File);
   auto TempProtos = Class->TempProtos;
   iterate(TempProtos) {
-    void *proto = TempProtos->node;
-    fwrite(proto, sizeof(TEMP_PROTO_STRUCT), 1, File);
+    auto proto = reinterpret_cast<TEMP_PROTO_STRUCT *>(TempProtos->node);
+    std::vector<char> ProtoImage(sizeof(TEMP_PROTO_STRUCT));
+    CopyToImage(ProtoImage, offsetof(TEMP_PROTO_STRUCT, ProtoId), proto->ProtoId);
+    CopyToImage(ProtoImage, offsetof(TEMP_PROTO_STRUCT, Proto), proto->Proto);
+    fwrite(ProtoImage.data(), ProtoImage.size(), 1, File);
   }
 
   /* then write out the adapted configs */
@@ -515,8 +536,12 @@ void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
  * @note Globals: none
  */
 void Classify::WriteAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates) {
-  /* first write the high level adaptive template struct */
-  fwrite(Templates, sizeof(ADAPT_TEMPLATES_STRUCT), 1, File);
+  /* first write the high level adaptive template struct (without its pointers) */
+  std::vector<char> Image(sizeof(ADAPT_TEMPLATES_STRUCT));
+  CopyToImage(Image, offsetof(ADAPT_TEMPLATES_STRUCT, NumNonEmptyClasses),
+              Templates->NumNonEmptyClasses);
+  CopyToImage(Image, offsetof(ADAPT_TEMPLATES_STRUCT, NumPermClasses), Templates->NumPermClasses);
+  fwrite(Image.data(), Image.size(), 1, File);
 
   /* then write out the basic integer templates */
   WriteIntTemplates(File, Templates->Templates, unicharset);
@@ -563,7 +588,13 @@ void WritePermConfig(FILE *File, PERM_CONFIG_STRUCT *Config) {
 void WriteTempConfig(FILE *File, TEMP_CONFIG_STRUCT *Config) {
   assert(Config != nullptr);
 
-  fwrite(Config, sizeof(TEMP_CONFIG_STRUCT), 1, File);
+  /* write the struct without its pointer to the protos, which follow it */
+  std::vector<char> Image(sizeof(TEMP_CONFIG_STRUCT));
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, NumTimesSeen), Config->NumTimesSeen);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, ProtoVectorSize), Config->ProtoVectorSize);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, MaxProtoId), Config->MaxProtoId);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, FontinfoId), Config->FontinfoId);
+  fwrite(Image.data(), Image.size(), 1, File);
   fwrite(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize, File);
 
 } /* WriteTempConfig */
