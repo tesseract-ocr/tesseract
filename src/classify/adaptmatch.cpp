@@ -1397,9 +1397,32 @@ int Classify::CharNormTrainingSample(bool pruner_only, int keep_this, const Trai
   }
   if (pruner_only) {
     // Convert pruner results to output format.
+    // With a shape_table_ the pruner classes are not unichar_ids, so expand
+    // each class to the unichar_ids of its shapes, as MasterMatcher does in
+    // ExpandShapesAndApplyCorrections. The pruner results are sorted, so the
+    // first rating of a unichar_id is its best.
+    std::vector<bool> seen(unicharset.size());
     for (auto &it : adapt_results->CPResults) {
       int class_id = it.Class;
-      results->push_back(UnicharRating(class_id, 1.0f - it.Rating));
+      float rating = 1.0f - it.Rating;
+      if (shape_table_ == nullptr) {
+        results->push_back(UnicharRating(class_id, rating));
+        continue;
+      }
+      int font_set_id = PreTrainedTemplates->Class[class_id]->font_set_id;
+      const FontSet &fs = fontset_table_.at(font_set_id);
+      for (auto f : fs) {
+        const Shape &shape = shape_table_->GetShape(f);
+        for (int c = 0; c < shape.size(); ++c) {
+          int unichar_id = shape[c].unichar_id;
+          if (!unicharset.contains_unichar_id(unichar_id) || !unicharset.get_enabled(unichar_id) ||
+              seen[unichar_id]) {
+            continue;
+          }
+          seen[unichar_id] = true;
+          results->push_back(UnicharRating(unichar_id, rating));
+        }
+      }
     }
   } else {
     MasterMatcher(PreTrainedTemplates, num_features, sample.features(), &char_norm_array[0], nullptr,
