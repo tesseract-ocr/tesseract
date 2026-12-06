@@ -17,8 +17,10 @@
 
 #include "helpers.h" // for TRand
 
+#include <algorithm> // for std::max_element
 #include <cfenv>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace tesseract {
@@ -174,6 +176,52 @@ TEST(FunctionsTest, VectorFunctionsMatchScalar) {
     }
   }
   EXPECT_EQ(0, std::fetestexcept(FE_INVALID));
+}
+
+// SoftmaxInPlace() must clip before it subtracts the maximum: the activations
+// are only bounded by the model, and the difference of two finite values can
+// overflow (FE_OVERFLOW, which the tesseract CLI traps when built with g++).
+TEST(FunctionsTest, SoftmaxDoesNotOverflow) {
+  const TFloat kHuge = std::numeric_limits<TFloat>::max() * 0.75f;
+  const TFloat kHugeInputs[][3] = {{kHuge, -kHuge, kHuge},
+                                   {-kHuge, kHuge, 0},
+                                   {std::numeric_limits<TFloat>::max(),
+                                    std::numeric_limits<TFloat>::lowest(), 0}};
+  for (const auto &input : kHugeInputs) {
+    TFloat max_input = *std::max_element(input, input + 3);
+    TFloat inout[3] = {input[0], input[1], input[2]};
+    std::feclearexcept(FE_ALL_EXCEPT);
+    SoftmaxInPlace(3, inout);
+#if !defined(__clang__)
+    // clang creates code which causes some FP exceptions (see tesseract.cpp).
+    EXPECT_EQ(0, std::fetestexcept(FE_OVERFLOW | FE_INVALID));
+#endif
+    TFloat total = 0;
+    for (int i = 0; i < 3; ++i) {
+      // Only the maxima get a probability which is not tiny.
+      if (input[i] == max_input) {
+        EXPECT_GT(inout[i], 0.3f) << "i=" << i;
+      } else {
+        EXPECT_GT(inout[i], 0) << "i=" << i;
+        EXPECT_LT(inout[i], 1e-30f) << "i=" << i;
+      }
+      total += inout[i];
+    }
+    EXPECT_FLOAT_EQ(1, total);
+  }
+  // Ordinary activations still give the softmax function.
+  TFloat inout[] = {1.0f, -2.0f, 0.5f, 3.0f, -100.0f};
+  const int n = sizeof(inout) / sizeof(inout[0]);
+  std::vector<double> expected(inout, inout + n);
+  double expected_total = 0;
+  for (auto &e : expected) {
+    e = std::exp(std::max(e - 3.0, -86.0));
+    expected_total += e;
+  }
+  SoftmaxInPlace(n, inout);
+  for (int i = 0; i < n; ++i) {
+    EXPECT_NEAR(expected[i] / expected_total, inout[i], 1e-6) << "i=" << i;
+  }
 }
 
 } // namespace tesseract
