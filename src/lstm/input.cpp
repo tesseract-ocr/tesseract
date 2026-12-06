@@ -43,7 +43,19 @@ bool Input::Serialize(TFile *fp) const {
 
 // Reads from the given file. Returns false in case of error.
 bool Input::DeSerialize(TFile *fp) {
-  return shape_.DeSerialize(fp);
+  if (!shape_.DeSerialize(fp)) {
+    return false;
+  }
+  // NetworkIO::FromPixes fills all the features of a 1-d input (height 1),
+  // where depth is the image height, but only 1 (grey) or 3 (color) features
+  // of a 2-d input. Any other depth would leave the rest uninitialized.
+  if (shape_.depth() <= 0 ||
+      (shape_.height() != 1 && shape_.depth() != 1 && shape_.depth() != 3)) {
+    tprintf("Error: invalid Input parameters: height=%d depth=%d\n", shape_.height(),
+            shape_.depth());
+    return false;
+  }
+  return true;
 }
 
 // Returns an integer reduction factor that the network applies to the
