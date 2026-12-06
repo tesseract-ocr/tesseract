@@ -304,8 +304,9 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
     return nullptr;
   }
 
-  // then read in the basic integer templates
-  Templates->Templates = ReadIntTemplates(fp);
+  // then read in the basic integer templates, but keep the font tables of
+  // the pre-trained templates: the copy in the file is not needed
+  Templates->Templates = ReadIntTemplates(fp, false);
   if (Templates->Templates == nullptr) {
     delete Templates;
     return nullptr;

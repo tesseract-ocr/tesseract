@@ -18,6 +18,7 @@
 #include "adaptive.h" // for ADAPT_CLASS_STRUCT, ReadAdaptedClass
 #include "bitvec.h"   // for WordsInVectorOfSize
 #include "classify.h" // for Classify (ReadAdaptedTemplates)
+#include "fontinfo.h" // for FontSet
 #include "serialis.h" // for TFile
 
 #include <cstdint>
@@ -129,6 +130,38 @@ class ReadAdaptedTemplatesTest : public testing::Test {
     return data;
   }
 
+  // Pre-adapted templates as Classify::WriteAdaptedTemplates writes them for
+  // an empty unicharset: the raw ADAPT_TEMPLATES_STRUCT, then integer
+  // templates in the current (version -5) layout without class pruners and
+  // classes, followed by their font tables: one font "F" without spacing
+  // info and one font set which holds only font_id.
+  std::vector<char> MakeRecordWithFontTables(int32_t font_id) {
+    std::vector<char> data(sizeof(ADAPT_TEMPLATES_STRUCT), 0);
+    auto append = [&data](const void *p, size_t n) {
+      const char *b = static_cast<const char *>(p);
+      data.insert(data.end(), b, b + n);
+    };
+    // unicharset size, version id, NumClassPruners, NumClasses
+    const int32_t header[] = {0, -5, 0, 0};
+    // size_reserved_ and size_used_ of a table with one entry
+    const int32_t one_entry[] = {1, 1};
+    const int32_t name_size = 1;
+    const uint32_t properties = 0;
+    const uint32_t num_spacings = 0;
+    const uint32_t font_set_size = 1;
+    append(header, sizeof(header));
+    append(one_entry, sizeof(one_entry)); // the fonts
+    append(&name_size, sizeof(name_size));
+    append("F", name_size);
+    append(&properties, sizeof(properties));
+    append(one_entry, sizeof(one_entry)); // the spacing info of the fonts
+    append(&num_spacings, sizeof(num_spacings));
+    append(one_entry, sizeof(one_entry)); // the font sets
+    append(&font_set_size, sizeof(font_set_size));
+    append(&font_id, sizeof(font_id));
+    return data;
+  }
+
   Classify classifier_;
 };
 
@@ -139,6 +172,26 @@ TEST_F(ReadAdaptedTemplatesTest, RejectPathDoesNotReadFilePointer) {
   TFile fp;
   ASSERT_TRUE(fp.Open(record.data(), record.size()));
   EXPECT_EQ(classifier_.ReadAdaptedTemplates(&fp), nullptr);
+}
+
+// The integer templates in a pre-adapted templates file end with a copy of
+// the font tables. The classes of the pre-trained templates index the font
+// sets of the classifier, and the ids in those sets index its font table or
+// shape table without further checks (Classify::ComputeCharNormArrays), so
+// the tables from the file must be skipped and must not replace them.
+TEST_F(ReadAdaptedTemplatesTest, KeepsFontTablesOfClassifier) {
+  const FontSet font_set_of_model = {3};
+  classifier_.get_fontset_table().push_back(font_set_of_model);
+  auto record = MakeRecordWithFontTables(/*font_id=*/1000);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(record.data(), record.size()));
+  ADAPT_TEMPLATES_STRUCT *templates = classifier_.ReadAdaptedTemplates(&fp);
+  ASSERT_NE(templates, nullptr);
+  delete templates;
+  EXPECT_EQ(fp.RemainingBytes(), 0u);
+  EXPECT_EQ(classifier_.get_fontinfo_table().size(), 0);
+  ASSERT_EQ(classifier_.get_fontset_table().size(), 1);
+  EXPECT_EQ(classifier_.get_fontset_table().at(0), font_set_of_model);
 }
 
 } // namespace
