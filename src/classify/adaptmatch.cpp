@@ -919,7 +919,12 @@ void Classify::AdaptToChar(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, float 
   FEATURE_SET FloatFeatures;
   int NewTempConfigId;
 
-  if (!LegalClassId(ClassId)) {
+  // A legal class id need not have a class in adaptive_templates: they have a
+  // class for each unichar that was in the unicharset when they were created
+  // (or written to the file they were read from), and the unicharset can grow
+  // after that, e.g. when the user patterns are loaded.
+  if (!LegalClassId(ClassId) ||
+      static_cast<unsigned>(ClassId) >= adaptive_templates->Templates->NumClasses) {
     return;
   }
 
