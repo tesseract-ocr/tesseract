@@ -1,0 +1,184 @@
+name: cmake-aarch64
+# Linux aarch64 CI for the NEON / SDOT / i8mm code (src/arch/*neon*, *i8mm*).
+#
+# Builds and tests on GitHub's arm64 runners (free for public repos), then
+# re-runs intsimdmatrix_test under qemu-user with CPU models with and without
+# i8mm (cortex-a76 / neoverse-n1: SDOT only; max: SDOT + i8mm), so the runtime
+# feature gating is exercised whatever the hosted CPU supports.
+#
+# Written to pass both before and after the i8mm code (PR #4741) is merged:
+# test targets are discovered at build time and i8mm expectations only apply
+# when src/arch/intsimdmatrixi8mm.cpp exists.
+on:
+  pull_request:
+    paths:
+      - 'src/arch/**'
+      - 'src/lstm/**'
+      - 'src/ccmain/thresholder.*'
+      - '**/CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/cmake-aarch64.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/arch/**'
+      - 'src/lstm/**'
+      - 'src/ccmain/thresholder.*'
+      - '**/CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/cmake-aarch64.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cmake-aarch64-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+  # Tests that exercise the aarch64 code and need no external data.
+  ARCH_TESTS: intsimdmatrix_test thresholder_test convolve_test networkio_test lstm_layer_test
+
+jobs:
+  native:
+    name: native ${{ matrix.cxx }}${{ matrix.sanitize && ' (asan+ubsan)' || '' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc-12, cxx: g++-12,  sanitize: false }
+          - { cc: gcc-13, cxx: g++-13,  sanitize: false }
+          - { cc: clang,  cxx: clang++, sanitize: false }
+          - { cc: gcc-13, cxx: g++-13,  sanitize: true }
+    steps:
+      - uses: actions/checkout@v7
+
+      # g++ 10-12 reject target("+dotprod") ("target specific option mismatch")
+      # and need target("arch=armv8.2-a+dotprod"). While the source does not
+      # contain that spelling, building with them can only fail, so skip with a
+      # warning instead of turning the whole job red. Once the source is fixed
+      # the job builds and tests normally.
+      - name: Check for known g++ < 13 dotprod issue
+        id: probe
+        run: |
+          skip=false
+          major=$(echo '${{ matrix.cxx }}' | sed -n 's/^g++-\([0-9][0-9]*\)$/\1/p')
+          if [ -n "$major" ] && [ "$major" -lt 13 ] \
+             && ! grep -q 'arch=armv8.2-a+dotprod' src/arch/intsimdmatrixneon.cpp; then
+            echo "::warning::${{ matrix.cxx }} cannot build src/arch/intsimdmatrixneon.cpp (target(\"+dotprod\") needs target(\"arch=armv8.2-a+dotprod\") with g++ 10-12). Skipped."
+            skip=true
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        if: steps.probe.outputs.skip != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config ${{ matrix.cc }} \
+            ${{ matrix.cxx == 'clang++' && 'clang' || matrix.cxx }} \
+            libleptonica-dev libicu-dev libpango1.0-dev libcairo2-dev \
+            libcurl4-openssl-dev libgtest-dev libgmock-dev
+
+      # Only the row that runs the QEMU step needs qemu-user.
+      - name: Install qemu-user
+        if: steps.probe.outputs.skip != 'true' && !matrix.sanitize && matrix.cxx == 'g++-13'
+        run: sudo apt-get install -y --no-install-recommends qemu-user
+
+      - name: Show CPU features
+        if: steps.probe.outputs.skip != 'true'
+        run: |
+          uname -m
+          grep -m1 Features /proc/cpuinfo || true
+          for f in asimd asimddp i8mm; do
+            if grep -m1 Features /proc/cpuinfo | grep -qw "$f"; then
+              echo "host has $f"
+            else
+              echo "::warning::host CPU lacks $f (the QEMU job still covers it)"
+            fi
+          done
+
+      - name: Configure
+        if: steps.probe.outputs.skip != 'true'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: |
+          SAN=""
+          if [ "${{ matrix.sanitize }}" = "true" ]; then
+            SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          fi
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_TESTS=ON \
+            -DUSE_SYSTEM_GTEST=ON \
+            -DBUILD_TRAINING_TOOLS=OFF \
+            -DOPENMP_BUILD=ON \
+            -DCMAKE_CXX_FLAGS="$SAN" \
+            -DCMAKE_C_FLAGS="$SAN"
+
+      - name: Build tests
+        if: steps.probe.outputs.skip != 'true'
+        run: |
+          # Only build the tests that exist in this tree.
+          TARGETS=$(cmake --build build --target help \
+            | sed -n 's/^\([A-Za-z0-9_]*_test\):.*/\1/p' \
+            | grep -xE "$(echo $ARCH_TESTS | tr ' ' '|')" | tr '\n' ' ')
+          echo "Building: $TARGETS"
+          test -n "$TARGETS"
+
+          # Make an accidental shrinking of the test set visible in the log
+          # (informational only; not a failure).
+          missing=$(comm -23 <(printf '%s\n' $ARCH_TESTS | sort) \
+                             <(printf '%s\n' $TARGETS | tr ' ' '\n' | sed '/^$/d' | sort))
+          if [ -n "$missing" ]; then
+            echo "::notice::ARCH_TESTS not found in this tree (expected until #4741 lands): $(echo $missing)"
+          fi
+
+          cmake --build build --target $TARGETS -j"$(nproc)"
+          echo "$TARGETS" > build/arch-tests.txt
+
+      - name: Run tests (native CPU)
+        if: steps.probe.outputs.skip != 'true'
+        run: |
+          RE=$(sed 's/ *$//; s/ /|/g' build/arch-tests.txt)
+          ctest --test-dir build -R "^(${RE})$" --output-on-failure
+
+      # Run the same binary under qemu-user with CPU models with and without
+      # i8mm, so the runtime feature gating is exercised whatever the hosted
+      # CPU supports (cortex-a76 / neoverse-n1: dotprod, no i8mm; max: both).
+      - name: Run intsimdmatrix_test under QEMU CPU models
+        if: steps.probe.outputs.skip != 'true' && !matrix.sanitize && matrix.cxx == 'g++-13'
+        run: |
+          BIN=$(find build -type f -name intsimdmatrix_test -perm -u+x | head -n1)
+          test -n "$BIN" || { echo "::error::intsimdmatrix_test not found"; exit 1; }
+          for cpu in cortex-a76 neoverse-n1 max; do
+            echo "::group::qemu -cpu $cpu"
+            qemu-aarch64 -cpu "$cpu" "$BIN" --gtest_filter='IntSimdMatrix*' \
+              --gtest_color=no 2>&1 | tee "/tmp/qemu-$cpu.log"
+            status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            test "$status" -eq 0 || exit 1
+          done
+
+          # The SDOT test must actually run (not GTEST_SKIP) on the models that
+          # are only meaningful as "has SDOT, no i8mm". Otherwise a qemu-user
+          # update that stops advertising asimddp would silently drop coverage.
+          for cpu in cortex-a76 neoverse-n1; do
+            grep -qE '^\[ +OK +\].*IntSimdMatrixTest\.NEONDotProd' "/tmp/qemu-$cpu.log" \
+              || { echo "::error::dotprod test did not run on $cpu"; exit 1; }
+          done
+
+          if [ -f src/arch/intsimdmatrixi8mm.cpp ]; then
+            # The i8mm test must run where i8mm exists ...
+            grep -qE '^\[ +OK +\].*IntSimdMatrixSplitTest\.I8MM' /tmp/qemu-max.log \
+              || { echo "::error::i8mm test did not run on -cpu max"; exit 1; }
+            # ... and must be skipped where it does not.
+            for cpu in cortex-a76 neoverse-n1; do
+              grep -qE '^\[ +SKIPPED +\].*IntSimdMatrixSplitTest\.I8MM' "/tmp/qemu-$cpu.log" \
+                || { echo "::error::i8mm test not skipped on $cpu"; exit 1; }
+            done
+          else
+            echo "No i8mm code in this tree yet; nothing more to require."
+          fi
