@@ -20,6 +20,7 @@
 #include "ambigs.h"
 
 #include "helpers.h"
+#include "matchdefs.h" // for MAX_NUM_CLASSES
 #include "universalambigs.h"
 
 #include <algorithm> // for std::sort, std::unique
@@ -103,6 +104,16 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
     ambig_file->Rewind();
   }
   while (ambig_file->FGets(buffer, kBufferSize) != nullptr) {
+    // Each ambiguity can insert its correct ngram and the fragments of it into
+    // the unicharset. The caller rejects a unicharset with more than
+    // MAX_NUM_CLASSES entries, so stop reading as soon as that limit is
+    // exceeded instead of letting the rest of the file grow it without bound.
+    if (unicharset->size() > MAX_NUM_CLASSES) {
+      if (debug_level) {
+        tprintf("Too many unichars in unicharset after ambiguity on line %d\n", line_num);
+      }
+      break;
+    }
     chomp_string(buffer);
     if (debug_level > 2) {
       tprintf("read line %s\n", buffer);
