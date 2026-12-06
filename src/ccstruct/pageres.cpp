@@ -1412,6 +1412,11 @@ void PAGE_RES_IT::ReplaceCurrentWord(
   // WERD_RES::InitForRetryRecognition), which shares the input WERD. That
   // WERD is deleted below, so give such a word a WERD of its own, with a
   // fake blob at each blob of the input word, like the words from LSTM.
+  // Unlike the words from LSTM, it can be a result of the legacy engine, with
+  // a best_state which counts chopped pieces instead of fake blobs and with a
+  // box for each character already, so it gets its blobs back as a whole and
+  // keeps its boxes.
+  std::vector<bool> is_input_copy(words->size());
   for (size_t w = 0; w < words->size(); ++w) {
     WERD_RES *word_w = (*words)[w];
     if (word_w->word == input_word->word) {
@@ -1426,6 +1431,10 @@ void PAGE_RES_IT::ReplaceCurrentWord(
       }
       word_w->word = new_word;
       word_w->combination = true; // It owns its word.
+      // The word can get fake blobs below. They have no outlines, so the
+      // legacy engine must not chop and recognize the word again in pass 2.
+      word_w->done = true;
+      is_input_copy[w] = true;
     }
   }
   // Set the BOL/EOL flags on the words from the input word.
@@ -1476,7 +1485,12 @@ void PAGE_RES_IT::ReplaceCurrentWord(
     std::vector<int> blob_ends;
     C_BLOB_LIST *next_word_blobs =
         w + 1 < words->size() ? (*words)[w + 1]->word->cblob_list() : nullptr;
-    ComputeBlobEnds(*word_w, clip_box, next_word_blobs, &blob_ends);
+    if (is_input_copy[w]) {
+      // All the blobs up to the end of the word belong to it.
+      blob_ends.push_back(clip_box.right());
+    } else {
+      ComputeBlobEnds(*word_w, clip_box, next_word_blobs, &blob_ends);
+    }
     // Remove the fake blobs on the current word, but keep safe for back-up if
     // no blob can be found.
     C_BLOB_LIST fake_blobs;
@@ -1501,14 +1515,19 @@ void PAGE_RES_IT::ReplaceCurrentWord(
         blob_box += MoveAndClipBlob(&rej_b_it, &dest_it, clip_box);
         rej_b_it.forward();
       }
-      if (blob_box.null_box()) {
+      if (blob_box.null_box() && !fake_b_it.empty()) {
         // Use the original box as a back-up.
         blob_box = MoveAndClipBlob(&fake_b_it, &dest_it, clip_box);
       }
       box_word->InsertBox(i, blob_box);
     }
-    delete word_w->box_word;
-    word_w->box_word = box_word;
+    if (is_input_copy[w]) {
+      // It has a box for each character already.
+      delete box_word;
+    } else {
+      delete word_w->box_word;
+      word_w->box_word = box_word;
+    }
     if (!input_word->combination) {
       // Insert word_w->word into the ROW. It doesn't own its word, so the
       // ROW needs to own it.

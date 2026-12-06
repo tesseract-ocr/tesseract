@@ -104,6 +104,24 @@ WERD_RES *MakeWholeWord(const WERD_RES &input, const UNICHARSET &unicharset) {
   return word_res;
 }
 
+// Makes the word a language gives back when its legacy engine recognized the
+// input word: its copy of the input word, with a box for each character and
+// a best_state which counts the pieces that the blobs were chopped into.
+// Unlike a fake result, it is not necessarily done.
+WERD_RES *MakeLegacyWord(const WERD_RES &input, const UNICHARSET &unicharset,
+                         const std::vector<TBOX> &char_boxes,
+                         const std::vector<int> &best_state) {
+  WERD_RES *word_res = MakeWholeWord(input, unicharset);
+  delete word_res->box_word;
+  word_res->box_word = new BoxWord;
+  for (const auto &box : char_boxes) {
+    word_res->box_word->InsertBox(word_res->box_word->length(), box);
+  }
+  word_res->best_state = best_state;
+  word_res->done = false;
+  return word_res;
+}
+
 // Checks that each word of the row has one owner: a combination owns its
 // word, any other word is on the row's word list once, and no two words of
 // the row share a WERD.
@@ -427,6 +445,70 @@ TEST(RowResTest, WordOfRejectedBlobsKeepsItsBox) {
   AddRow(&blocks, {first, second});
   PAGE_RES page_res(true, &blocks, nullptr);
   EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// The whole input word can also be a result of the legacy engine, which
+// chops the blobs, so that its best_state counts more pieces than the input
+// word has blobs. ReplaceCurrentWord must give the word its blobs back and
+// keep its boxes, and the word must not be recognized again, as its blobs
+// can be fake.
+TEST(PageResTest, ReplaceCurrentWordKeepsBlobsOfChoppedWord) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  AddRow(&blocks, {MakeWord(kInputBlobs)});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+
+  WERD_RES *whole =
+      MakeLegacyWord(*it.word(), unicharset, kInputBlobs, {5, 5, 5});
+  WERD_RES *lstm = MakeLSTMWord({TBOX(60, 10, 70, 30)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(whole);
+  words.push_back(lstm);
+  it.ReplaceCurrentWord(&words);
+
+  ExpectEachWordOwnedOnce(it.row());
+  EXPECT_TRUE(whole->done);
+  // The word gets the input blobs back, and no fake blob is needed.
+  EXPECT_EQ(3, whole->word->cblob_list()->length());
+  EXPECT_EQ(TBOX(10, 10, 50, 30), whole->word->bounding_box());
+  ASSERT_EQ(3u, whole->box_word->length());
+  for (unsigned i = 0; i < kInputBlobs.size(); ++i) {
+    EXPECT_EQ(kInputBlobs[i], whole->box_word->BlobBox(i));
+  }
+  EXPECT_EQ(1, lstm->word->cblob_list()->length());
+  EXPECT_EQ(1u, lstm->box_word->length());
+}
+
+// The legacy engine can also make several characters from one blob, so that
+// the word has more characters than the input word has blobs. Without the
+// fix, ReplaceCurrentWord runs out of fake blobs for the characters which do
+// not get the blob, and writes through a null pointer.
+TEST(PageResTest, ReplaceCurrentWordKeepsBoxesOfSplitBlob) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  AddRow(&blocks, {MakeWord({TBOX(10, 10, 50, 30)})});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+
+  const std::vector<TBOX> char_boxes = {
+      TBOX(10, 10, 22, 30), TBOX(24, 10, 36, 30), TBOX(38, 10, 50, 30)};
+  WERD_RES *whole =
+      MakeLegacyWord(*it.word(), unicharset, char_boxes, {1, 1, 1});
+  WERD_RES *lstm = MakeLSTMWord({TBOX(60, 10, 70, 30)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(whole);
+  words.push_back(lstm);
+  it.ReplaceCurrentWord(&words);
+
+  ExpectEachWordOwnedOnce(it.row());
+  EXPECT_TRUE(whole->done);
+  EXPECT_EQ(1, whole->word->cblob_list()->length());
+  EXPECT_EQ(TBOX(10, 10, 50, 30), whole->word->bounding_box());
+  ASSERT_EQ(3u, whole->box_word->length());
+  for (unsigned i = 0; i < char_boxes.size(); ++i) {
+    EXPECT_EQ(char_boxes[i], whole->box_word->BlobBox(i));
+  }
 }
 
 } // namespace
