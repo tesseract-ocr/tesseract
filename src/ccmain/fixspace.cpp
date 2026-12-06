@@ -436,6 +436,9 @@ void transform_to_next_perm(WERD_RES_LIST &words) {
               auto *copy_word = new WERD;
               *copy_word = *(prev_word->word);
               // deep copy
+              // The combination is not a leader, even if its first word is
+              // one. It needs a reject map like any other word.
+              copy_word->set_flag(W_REP_CHAR, false);
               combo = new WERD_RES(copy_word);
               combo->combination = true;
               combo->x_height = prev_word->x_height;
