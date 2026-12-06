@@ -1,4 +1,4 @@
-name: aarch64
+name: cmake-aarch64
 # Linux aarch64 CI for the NEON / SDOT / i8mm code (src/arch/*neon*, *i8mm*).
 #
 # Builds and tests on GitHub's arm64 runners (free for public repos), then
@@ -15,24 +15,22 @@ on:
       - 'src/arch/**'
       - 'src/lstm/**'
       - 'src/ccmain/thresholder.*'
-      - 'unittest/**'
-      - 'CMakeLists.txt'
+      - '**/CMakeLists.txt'
       - 'cmake/**'
-      - '.github/workflows/aarch64.yml'
+      - '.github/workflows/cmake-aarch64.yml'
   push:
     branches: [main]
     paths:
       - 'src/arch/**'
       - 'src/lstm/**'
       - 'src/ccmain/thresholder.*'
-      - 'unittest/**'
-      - 'CMakeLists.txt'
+      - '**/CMakeLists.txt'
       - 'cmake/**'
-      - '.github/workflows/aarch64.yml'
+      - '.github/workflows/cmake-aarch64.yml'
   workflow_dispatch:
 
 concurrency:
-  group: aarch64-${{ github.ref }}
+  group: cmake-aarch64-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -81,7 +79,12 @@ jobs:
             cmake ninja-build pkg-config ${{ matrix.cc }} \
             ${{ matrix.cxx == 'clang++' && 'clang' || matrix.cxx }} \
             libleptonica-dev libicu-dev libpango1.0-dev libcairo2-dev \
-            libcurl4-openssl-dev libgtest-dev libgmock-dev qemu-user
+            libcurl4-openssl-dev libgtest-dev libgmock-dev
+
+      # Only the row that runs the QEMU step needs qemu-user.
+      - name: Install qemu-user
+        if: steps.probe.outputs.skip != 'true' && !matrix.sanitize && matrix.cxx == 'g++-13'
+        run: sudo apt-get install -y --no-install-recommends qemu-user
 
       - name: Show CPU features
         if: steps.probe.outputs.skip != 'true'
@@ -124,6 +127,15 @@ jobs:
             | grep -xE "$(echo $ARCH_TESTS | tr ' ' '|')" | tr '\n' ' ')
           echo "Building: $TARGETS"
           test -n "$TARGETS"
+
+          # Make an accidental shrinking of the test set visible in the log
+          # (informational only; not a failure).
+          missing=$(comm -23 <(printf '%s\n' $ARCH_TESTS | sort) \
+                             <(printf '%s\n' $TARGETS | tr ' ' '\n' | sed '/^$/d' | sort))
+          if [ -n "$missing" ]; then
+            echo "::notice::ARCH_TESTS not found in this tree (expected until #4741 lands): $(echo $missing)"
+          fi
+
           cmake --build build --target $TARGETS -j"$(nproc)"
           echo "$TARGETS" > build/arch-tests.txt
 
@@ -145,16 +157,26 @@ jobs:
             echo "::group::qemu -cpu $cpu"
             qemu-aarch64 -cpu "$cpu" "$BIN" --gtest_filter='IntSimdMatrix*' \
               --gtest_color=no 2>&1 | tee "/tmp/qemu-$cpu.log"
-            test "${PIPESTATUS[0]}" -eq 0 || exit 1
+            status=${PIPESTATUS[0]}
             echo "::endgroup::"
+            test "$status" -eq 0 || exit 1
           done
+
+          # The SDOT test must actually run (not GTEST_SKIP) on the models that
+          # are only meaningful as "has SDOT, no i8mm". Otherwise a qemu-user
+          # update that stops advertising asimddp would silently drop coverage.
+          for cpu in cortex-a76 neoverse-n1; do
+            grep -qE '^\[ +OK +\].*IntSimdMatrixTest\.NEONDotProd' "/tmp/qemu-$cpu.log" \
+              || { echo "::error::dotprod test did not run on $cpu"; exit 1; }
+          done
+
           if [ -f src/arch/intsimdmatrixi8mm.cpp ]; then
             # The i8mm test must run where i8mm exists ...
-            grep -qE '^\[ +OK +\].*I8MM' /tmp/qemu-max.log \
+            grep -qE '^\[ +OK +\].*IntSimdMatrixSplitTest\.I8MM' /tmp/qemu-max.log \
               || { echo "::error::i8mm test did not run on -cpu max"; exit 1; }
             # ... and must be skipped where it does not.
             for cpu in cortex-a76 neoverse-n1; do
-              grep -qE '^\[ +SKIPPED +\].*I8MM' "/tmp/qemu-$cpu.log" \
+              grep -qE '^\[ +SKIPPED +\].*IntSimdMatrixSplitTest\.I8MM' "/tmp/qemu-$cpu.log" \
                 || { echo "::error::i8mm test not skipped on $cpu"; exit 1; }
             done
           else
