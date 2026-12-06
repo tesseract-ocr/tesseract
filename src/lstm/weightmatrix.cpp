@@ -242,9 +242,10 @@ void WeightMatrix::ConvertToInt() {
   }
   wf_.Resize(1, 1, 0.0);
   int_mode_ = true;
-  if (IntSimdMatrix::intSimdMatrix) {
+  shaped_simd_ = IntSimdMatrix::intSimdMatrix;
+  if (shaped_simd_) {
     int32_t rounded_num_out;
-    IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+    shaped_simd_->Init(wi_, shaped_w_, rounded_num_out);
     scales_.resize(rounded_num_out);
   }
 }
@@ -385,9 +386,10 @@ bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
       scale /= INT8_MAX;
     }
 #endif
-    if (IntSimdMatrix::intSimdMatrix) {
+    shaped_simd_ = IntSimdMatrix::intSimdMatrix;
+    if (shaped_simd_) {
       int32_t rounded_num_out;
-      IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+      shaped_simd_->Init(wi_, shaped_w_, rounded_num_out);
       scales_.resize(rounded_num_out);
     }
   } else {
@@ -522,9 +524,12 @@ void WeightMatrix::InitFloatFromInt() {
 
 void WeightMatrix::MatrixDotVector(const int8_t *u, TFloat *v) const {
   assert(int_mode_);
-  if (IntSimdMatrix::intSimdMatrix) {
-    IntSimdMatrix::intSimdMatrix->matrixDotVectorFunction(wi_.dim1(), wi_.dim2(), &shaped_w_[0],
-                                                          &scales_[0], u, v);
+  // shaped_w_ and the size of scales_ only fit the implementation which
+  // reshaped the weights. SIMDDetect::Update() can select a different one
+  // after the weights were loaded, and then the generic code is used.
+  const IntSimdMatrix *simd = IntSimdMatrix::intSimdMatrix;
+  if (simd != nullptr && simd == shaped_simd_) {
+    simd->matrixDotVectorFunction(wi_.dim1(), wi_.dim2(), &shaped_w_[0], &scales_[0], u, v);
   } else {
     IntSimdMatrix::MatrixDotVector(wi_, scales_, u, v);
   }

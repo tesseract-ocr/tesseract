@@ -207,6 +207,9 @@ private:
   GENERIC_2D_ARRAY<TFloat> dw_sq_sum_;
   // The weights matrix reorganized in whatever way suits this instance.
   std::vector<int8_t> shaped_w_;
+  // The SIMD implementation which shaped_w_ was reorganized for (nullptr if
+  // none). shaped_w_ must not be used with any other implementation.
+  const IntSimdMatrix *shaped_simd_ = nullptr;
 };
 
 } // namespace tesseract.
