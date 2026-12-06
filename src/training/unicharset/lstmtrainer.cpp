@@ -147,6 +147,16 @@ bool LSTMTrainer::TryLoadingCheckpoint(const char *filename,
   SetNullChar();
   // Map the softmax(s) in the network.
   network_->RemapOutputs(old_recoder.code_range(), code_map);
+  // RemapOutputs only resizes softmaxes with the code range of the old
+  // traineddata. A network which still has another number of outputs (wrong
+  // old traineddata, or an output layer which cannot be remapped) cannot be
+  // trained: the targets are sized by the network, but indexed by the codes
+  // of the new recoder.
+  if (network_->NumOutputs() != recoder_.code_range()) {
+    tprintf("Error, network has %d outputs after code conversion, need %d\n",
+            network_->NumOutputs(), recoder_.code_range());
+    return false;
+  }
   tprintf("Previous null char=%d mapped to %d\n", old_null_char, null_char_);
   return true;
 }
