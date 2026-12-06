@@ -586,6 +586,41 @@ TEST_F(TesseractTest, RecognizeWithoutLanguage) {
   text_pix.destroy();
 }
 
+// Tests that Init drops the results of the last page when it replaces the
+// Tesseract object, which it does if the language, the engine mode or the
+// data path changes, and also if it fails then. The results point into the
+// old object, so GetUTF8Text has to recognize the image again.
+TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  // A white page with a row of hollow black boxes, so that layout analysis
+  // finds a text line to recognize.
+  Image text_pix = pixCreate(600, 120, 8);
+  CHECK(text_pix);
+  pixSetAll(text_pix);
+  for (int x = 20; x < 560; x += 36) {
+    Box *box = boxCreate(x, 30, 22, 44);
+    pixRenderBox(text_pix, box, 4, L_CLEAR_PIXELS);
+    boxDestroy(&box);
+  }
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_DEFAULT));
+  api.SetImage(text_pix);
+  EXPECT_EQ(0, api.Recognize(nullptr));
+  EXPECT_TRUE(api.recognition_done());
+  // Another engine mode.
+  EXPECT_EQ(0, api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY));
+  EXPECT_FALSE(api.recognition_done());
+  char *text = api.GetUTF8Text();
+  EXPECT_TRUE(text != nullptr);
+  delete[] text;
+  EXPECT_TRUE(api.recognition_done());
+  // Another language, which cannot be loaded.
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_language"));
+  EXPECT_FALSE(api.recognition_done());
+  EXPECT_EQ(nullptr, api.GetUTF8Text());
+  text_pix.destroy();
+}
+
 // Tests that creating training data (the lstm.train config) still works: it
 // sets tessedit_init_config_only, so no unicharset is loaded, but needs no
 // model to turn the line boxes into an .lstmf file.
