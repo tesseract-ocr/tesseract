@@ -260,6 +260,19 @@ bool Tesseract::RecogAllWordsPassN(int pass_n, ETEXT_DESC *monitor, PAGE_RES_IT 
   return true;
 }
 
+// Removes the words without symbols, as these mess up the result iterators.
+// This is for a recognition which stops early and keeps its partial result.
+// Words of spaces stay: these are the fake results of the words which were
+// not recognized, and they still have their boxes.
+static void RemoveWordsWithoutSymbols(PAGE_RES_IT *pr_it) {
+  for (pr_it->restart_page(); pr_it->word() != nullptr; pr_it->forward()) {
+    const WERD_RES *word = pr_it->word();
+    if (word->best_choice == nullptr || word->best_choice->empty()) {
+      pr_it->DeleteCurrentWord();
+    }
+  }
+}
+
 #ifndef DISABLED_LEGACY_ENGINE
 // Starts fresh per-page budgets for the legacy engine: the seam-evaluation
 // budget (see choose_best_seam() in findseam.cpp, OSS-Fuzz issue
@@ -374,6 +387,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 1 word recognition.
     if (!RecogAllWordsPassN(1, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
     // Pass 1 post-processing.
@@ -414,6 +429,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 2 word recognition.
     if (!RecogAllWordsPassN(2, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
   }

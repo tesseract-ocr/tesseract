@@ -50,7 +50,7 @@ static const char *gt_text[] = {"Hello Google", "\x74\x69\xe1\xba\xbf\x6e\x67",
 
 class FriendlyTessBaseAPI : public tesseract::TessBaseAPI {
   FRIEND_TEST(TesseractTest, LSTMGeometryTest);
-  FRIEND_TEST(TesseractTest, PAGEXMLWordWithoutSymbols);
+  FRIEND_TEST(TesseractTest, NoWordWithoutSymbolsAfterCancel);
 
 public:
   int FindLines() {
@@ -1244,11 +1244,11 @@ TEST_F(TesseractTest, PAGEXMLNoReadingOrderWithoutText) {
 
 // A word which loses all its blobs as noise in the layout analysis gets a
 // result without symbols. A complete recognition removes such words, but they
-// stay on the page when the recognition is cancelled or runs out of time.
-// The PAGE renderer has no points for the polygon of such a word. It accessed
-// the heap out of bounds in RecalcPolygonline (reported by AddressSanitizer),
-// and the coordinates of the text line and of the region started at 0,0.
-TEST_F(TesseractTest, PAGEXMLWordWithoutSymbols) {
+// stayed on the page when the recognition was cancelled or ran out of time.
+// The PAGE renderer then accessed the heap out of bounds in RecalcPolygonline
+// (reported by AddressSanitizer), and the coordinates of the text line and of
+// the region started at 0,0.
+TEST_F(TesseractTest, NoWordWithoutSymbolsAfterCancel) {
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
   FriendlyTessBaseAPI api;
   ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
@@ -1277,6 +1277,19 @@ TEST_F(TesseractTest, PAGEXMLWordWithoutSymbols) {
   ETEXT_DESC monitor;
   monitor.cancel = [](void *, int) { return true; };
   EXPECT_EQ(-1, api.Recognize(&monitor));
+
+  // All words of the partial result have symbols.
+  std::unique_ptr<ResultIterator> it(api.GetIterator());
+  ASSERT_NE(it, nullptr);
+  int num_words = 0;
+  do {
+    if (!it->Empty(RIL_WORD)) {
+      std::unique_ptr<const char[]> symbol(it->GetUTF8Text(RIL_SYMBOL));
+      EXPECT_TRUE(symbol != nullptr);
+      ++num_words;
+    }
+  } while (it->Next(RIL_WORD));
+  EXPECT_GT(num_words, 2);
 
   for (const char *level : {"0", "1"}) {
     api.SetVariable("page_xml_level", level);
