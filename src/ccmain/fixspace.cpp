@@ -843,8 +843,10 @@ void fixspace_dbg(WERD_RES *word) {
   tprintf("\n");
   if (show_map_detail) {
     tprintf("\"%s\"\n", word->best_choice->unichar_string().c_str());
-    for (unsigned i = 0; word->best_choice->unichar_string()[i] != '\0'; i++) {
-      tprintf("**** \"%c\" ****\n", word->best_choice->unichar_string()[i]);
+    // The reject map has one entry per unichar, not per byte of the UTF-8 string.
+    for (unsigned i = 0; i < word->best_choice->length() && i < word->reject_map.length(); i++) {
+      tprintf("**** \"%s\" ****\n",
+              word->best_choice->unicharset()->id_to_unichar(word->best_choice->unichar_id(i)));
       word->reject_map[i].full_print(debug_fp);
     }
   }
