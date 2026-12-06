@@ -74,6 +74,15 @@ void Dict::go_deeper_dawg_fxn(const char *debug, const BLOB_CHOICE_LIST_VECTOR &
     DawgArgs unigram_dawg_args(&unigram_active_dawgs, &unigram_updated_dawgs, more_args->permuter);
     // Check unigrams in the ngram with letter_is_okay().
     for (size_t i = 0; unigrams_ok && i < encoding.size(); ++i) {
+      // Each unigram costs a dawg lookup, just like a character choice in
+      // permute_choices(), so it counts against max_permuter_attempts too.
+      if (--(*attempts_left) <= 0) {
+        if (dawg_debug_level) {
+          tprintf("go_deeper_dawg_fxn(): attempts_left is 0\n");
+        }
+        unigrams_ok = false;
+        break;
+      }
       UNICHAR_ID uch_id = encoding[i];
       ASSERT_HOST(uch_id != INVALID_UNICHAR_ID);
       ++num_unigrams;
