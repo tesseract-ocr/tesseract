@@ -38,6 +38,7 @@
 #include "statistc.h"
 #include "tprintf.h"
 
+#include <stdexcept> // for std::length_error
 #include <unordered_set>
 #include <vector>
 
@@ -422,8 +423,18 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
   *scale_factor = min_width / *scale_factor;
   inputs->set_int_mode(IntInput());
   SetRandomSeed();
-  Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
-  network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
+  try {
+    Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
+    network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
+  } catch (const std::length_error &) {
+    // A layer needs an array with more elements than GENERIC_2D_ARRAY can
+    // hold (number of timesteps of the line x number of features of the
+    // layer). The sizes depend only on the network and on the size of the
+    // image, so the runs on the inverted image below cannot fail this way.
+    tprintf("Image too large to recognize!! Size = %dx%d\n", pixGetWidth(pix), pixGetHeight(pix));
+    pix.destroy();
+    return false;
+  }
   // Check for auto inversion.
   if (invert_threshold > 0.0f) {
     float pos_min, pos_mean, pos_sd;

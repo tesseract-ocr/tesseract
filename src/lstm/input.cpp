@@ -140,7 +140,13 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     normed_pix.destroy();
     normed_pix = scaled_pix;
   }
-  input->FromPix(shape, normed_pix, randomizer);
+  try {
+    input->FromPix(shape, normed_pix, randomizer);
+  } catch (...) {
+    // The input array would be too large. Don't leak the pix.
+    normed_pix.destroy();
+    throw;
+  }
   normed_pix.destroy();
 }
 

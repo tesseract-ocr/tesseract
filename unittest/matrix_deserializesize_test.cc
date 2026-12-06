@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -155,10 +156,12 @@ TEST_F(MatrixDeserializeSizeTest, ResizeNoInitAcceptsSizeAboveFormerDoSCap) {
   EXPECT_EQ(10000, m.dim2());
 }
 
-// A negative size must be rejected (no allocation, no state change).
+// A negative size must be rejected (no allocation, no state change). The
+// rejection must not be silent, as the caller would go on to use the array
+// with the size it asked for.
 TEST_F(MatrixDeserializeSizeTest, ResizeNoInitRejectsNegative) {
   GENERIC_2D_ARRAY<int8_t> m;
-  m.ResizeNoInit(-1, -1);
+  EXPECT_THROW(m.ResizeNoInit(-1, -1), std::length_error);
   EXPECT_EQ(0, m.dim1());
   EXPECT_EQ(0, m.dim2());
 }
@@ -166,9 +169,20 @@ TEST_F(MatrixDeserializeSizeTest, ResizeNoInitRejectsNegative) {
 // The 65535 x 65535 overflow case must be rejected as well.
 TEST_F(MatrixDeserializeSizeTest, ResizeNoInitRejectsOverflowingProduct) {
   GENERIC_2D_ARRAY<int8_t> m;
-  m.ResizeNoInit(65535, 65535);
+  EXPECT_THROW(m.ResizeNoInit(65535, 65535), std::length_error);
   EXPECT_EQ(0, m.dim1());
   EXPECT_EQ(0, m.dim2());
+}
+
+// An array which is refused when it is resized again (as the scratch buffers
+// of the LSTM layers are for each text line) must keep its former size.
+TEST_F(MatrixDeserializeSizeTest, ResizeNoInitRejectsOverflowingRegrow) {
+  GENERIC_2D_ARRAY<int8_t> m;
+  m.ResizeNoInit(3, 5);
+  EXPECT_THROW(m.ResizeNoInit(65536, 32768), std::length_error); // INT32_MAX + 1
+  EXPECT_THROW(m.ResizeNoInit(65535, 32768, 32768), std::length_error); // with padding
+  EXPECT_EQ(3, m.dim1());
+  EXPECT_EQ(5, m.dim2());
 }
 
 // Deserializes a matrix from the given FILE*, like the TFile* helper above.
