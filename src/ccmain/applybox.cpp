@@ -776,7 +776,9 @@ void Tesseract::CorrectClassifyWords(PAGE_RES *page_res) {
       // The part before the first space is the real ground truth, and the
       // rest is the bounding box location and page number.
       std::vector<std::string> tokens = split(correct_text, ' ');
-      UNICHAR_ID char_id = unicharset.unichar_to_id(tokens[0].c_str());
+      // split() returns no tokens for the empty text of an unlabelled blob.
+      UNICHAR_ID char_id =
+          tokens.empty() ? INVALID_UNICHAR_ID : unicharset.unichar_to_id(tokens[0].c_str());
       choice->append_unichar_id_space_allocated(char_id, word_res->best_state[&correct_text - &word_res->correct_text[0]], 0.0f, 0.0f);
     }
     word_res->ClearWordChoices();

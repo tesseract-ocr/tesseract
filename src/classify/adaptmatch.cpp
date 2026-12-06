@@ -328,6 +328,11 @@ void Classify::LearnWord(const char *fontname, WERD_RES *word) {
           if (pieces_all_natural || !prioritize_division) {
             for (frag = 0; frag < word->best_state[ch]; ++frag) {
               std::vector<std::string> tokens = split(word->correct_text[ch], ' ');
+              if (tokens.empty()) {
+                // split() returns no tokens for a text which only consists of
+                // spaces (e.g. a unichar " "), so there is nothing to fragment.
+                break;
+              }
 
               tokens[0] = CHAR_FRAGMENT::to_string(tokens[0].c_str(), frag, word->best_state[ch],
                                                    pieces_all_natural);
