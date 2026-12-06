@@ -23,6 +23,7 @@
 #include "blread.h"
 #include "colfind.h"
 #include "fontinfo.h"
+#include "helpers.h" // for ClipToRange
 #include "imagefind.h"
 #include "linefind.h"
 #include "oldlist.h"
@@ -427,7 +428,10 @@ bool OrientationDetector::detect_blob(BLOB_CHOICE_LIST *scores) {
       if (choice != nullptr) {
         // The certainty score ranges between [-20,0]. This is converted here to
         // [0,1], with 1 indicating best match.
-        blob_o_score[i] = 1 + 0.05 * choice->certainty();
+        // The range of the certainty depends on certainty_scale, which a model
+        // can change, so clip the score: a negative or infinite score would
+        // end up as log(0) below.
+        blob_o_score[i] = ClipToRange(1 + 0.05 * choice->certainty(), 0.0, 1.0);
         total_blob_o_score += blob_o_score[i];
       }
     }
