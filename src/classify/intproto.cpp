@@ -328,7 +328,12 @@ void AddProtoToClassPruner(PROTO_STRUCT *Proto, CLASS_ID ClassId, INT_TEMPLATES_
   WordIndex = CPrunerWordIndexFor(ClassId);
   ClassMask = CPrunerMaskFor(MAX_LEVEL, ClassId);
 
-  for (Level = classify_num_cp_levels - 1; Level >= 0; Level--) {
+  // Only the levels 0..MAX_LEVEL exist. A higher level has the pads and the
+  // (saturated) count of MAX_LEVEL, so it would only repeat that fill, and
+  // classify_num_cp_levels can be set to any int by a config file.
+  const int NumLevels = ClipToRange<int>(classify_num_cp_levels, 0, MAX_LEVEL + 1);
+
+  for (Level = NumLevels - 1; Level >= 0; Level--) {
     GetCPPadsForLevel(Level, &EndPad, &SidePad, &AnglePad);
     ClassCount = CPrunerMaskFor(Level, ClassId);
     InitTableFiller(EndPad, SidePad, AnglePad, Proto, &TableFiller);
