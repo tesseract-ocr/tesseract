@@ -555,6 +555,8 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
         tprintf("Error loading shape table!\n");
         delete shape_table_;
         shape_table_ = nullptr;
+      } else {
+        shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
       }
     }
 
@@ -1447,7 +1449,7 @@ void Classify::ConvertMatchesToChoices(const DENORM &denorm, const TBOX &box,
   // if that is more than the default.
   int max_matches = MAX_MATCHES;
   if (shape_table_ != nullptr) {
-    max_matches = shape_table_->MaxNumUnichars() * 2;
+    max_matches = shape_table_max_unichars_ * 2;
     if (max_matches < MAX_MATCHES) {
       max_matches = MAX_MATCHES;
     }
