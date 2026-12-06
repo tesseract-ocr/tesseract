@@ -225,7 +225,8 @@ bool write_spacing_info(FILE *f, const FontInfo &fi) {
     int32_t kern_size = (fs == nullptr) ? -1 : fs->kerned_x_gaps.size();
     if (fs == nullptr) {
       // Writing two invalid x-gaps.
-      if (!tesseract::Serialize(f, &x_gap_invalid, 2) || !tesseract::Serialize(f, &kern_size)) {
+      if (!tesseract::Serialize(f, &x_gap_invalid) || !tesseract::Serialize(f, &x_gap_invalid) ||
+          !tesseract::Serialize(f, &kern_size)) {
         return false;
       }
     } else {
