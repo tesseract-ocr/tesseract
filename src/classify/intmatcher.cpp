@@ -30,6 +30,7 @@
 
 #include "helpers.h"
 
+#include <algorithm> // for std::max
 #include <cassert>
 #include <cmath>
 
@@ -228,11 +229,17 @@ for (int bit = 0; bit < BITS_PER_WERD/NUM_BITS_PER_CLASS; bit++) {
   /// than e, even though almost all the features match e as well as c, because
   /// e expects more features to be present.
   void AdjustForExpectedNumFeatures(const uint16_t *expected_num_features, int cutoff_strength) {
+    // cutoff_strength is a parameter which can be set to any value by a config
+    // file. A negative value is handled like 0 and the product is calculated
+    // with 64 bits, so the divisor below is never less than the (positive)
+    // deficit. This avoids an integer division by zero.
+    const int64_t weighted_features =
+        static_cast<int64_t>(num_features_) * std::max(cutoff_strength, 0);
     for (int class_id = 0; class_id < max_classes_; ++class_id) {
       if (num_features_ < expected_num_features[class_id]) {
         int deficit = expected_num_features[class_id] - num_features_;
-        class_count_[class_id] -=
-            class_count_[class_id] * deficit / (num_features_ * cutoff_strength + deficit);
+        class_count_[class_id] -= static_cast<int>(class_count_[class_id] * deficit /
+                                                   (weighted_features + deficit));
       }
     }
   }
