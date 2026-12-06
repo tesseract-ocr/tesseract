@@ -19,6 +19,7 @@
 #include "tesseractclass.h" // for Tesseract
 
 #include <tesseract/baseapi.h>
+#include <tesseract/ocrclass.h> // for ETEXT_DESC
 #include <tesseract/renderer.h>
 
 #include "gmock/gmock-matchers.h"
@@ -49,6 +50,7 @@ static const char *gt_text[] = {"Hello Google", "\x74\x69\xe1\xba\xbf\x6e\x67",
 
 class FriendlyTessBaseAPI : public tesseract::TessBaseAPI {
   FRIEND_TEST(TesseractTest, LSTMGeometryTest);
+  FRIEND_TEST(TesseractTest, PAGEXMLWordWithoutSymbols);
 
 public:
   int FindLines() {
@@ -1238,6 +1240,52 @@ TEST_F(TesseractTest, PAGEXMLNoReadingOrderWithoutText) {
   EXPECT_EQ(count(page_str, "<RegionRefIndexed "), count(page_str, "<TextRegion "));
   // The reading order comes before the regions.
   EXPECT_LT(page_str.find("</ReadingOrder>"), page_str.find("<TextRegion "));
+}
+
+// A word which loses all its blobs as noise in the layout analysis gets a
+// result without symbols. A complete recognition removes such words, but they
+// stay on the page when the recognition is cancelled or runs out of time.
+// The PAGE renderer has no points for the polygon of such a word. It accessed
+// the heap out of bounds in RecalcPolygonline (reported by AddressSanitizer),
+// and the coordinates of the text line and of the region started at 0,0.
+TEST_F(TesseractTest, PAGEXMLWordWithoutSymbols) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  ASSERT_TRUE(src_pix) << "Could not read phototest.tif";
+  api.SetImage(src_pix);
+  src_pix.destroy();
+
+  // Take the blobs of the second word of a text line away.
+  ASSERT_EQ(0, api.FindLines());
+  WERD *word = nullptr;
+  BLOCK_IT block_it(api.block_list_);
+  for (block_it.mark_cycle_pt(); word == nullptr && !block_it.cycled_list(); block_it.forward()) {
+    ROW_IT row_it(block_it.data()->row_list());
+    for (row_it.mark_cycle_pt(); word == nullptr && !row_it.cycled_list(); row_it.forward()) {
+      WERD_IT word_it(row_it.data()->word_list());
+      if (word_it.length() > 2) {
+        word = word_it.data_relative(1);
+      }
+    }
+  }
+  ASSERT_NE(word, nullptr);
+  word->cblob_list()->clear();
+
+  // Cancel the recognition at its first word.
+  ETEXT_DESC monitor;
+  monitor.cancel = [](void *, int) { return true; };
+  EXPECT_EQ(-1, api.Recognize(&monitor));
+
+  for (const char *level : {"0", "1"}) {
+    api.SetVariable("page_xml_level", level);
+    std::unique_ptr<const char[]> page(api.GetPAGEText(0));
+    ASSERT_TRUE(page != nullptr);
+    const std::string page_str(page.get());
+    EXPECT_NE(page_str.find("<TextLine "), std::string::npos);
+    EXPECT_EQ(page_str.find("<Coords points=\"0,0"), std::string::npos) << page_str;
+  }
 }
 
 // The hOCR lang attribute carries the name the model was loaded under, which

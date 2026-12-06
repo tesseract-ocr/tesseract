@@ -135,6 +135,13 @@ static Pta *RecalcPolygonline(Pta *pts, bool upper) {
   NUMA *bin_line;
   Pta *pts_recalc;
 
+  num_pts = ptaGetCount(pts);
+  if (num_pts < 2) {
+    // A word without symbols has no points. There is nothing to recalculate,
+    // and the loop below needs at least one pair of points.
+    return pts;
+  }
+
   ptaGetMinMax(pts, &x_min, &y_min, &x_max, &y_max);
   num_bin = x_max - x_min;
   bin_line = numaCreate(num_bin + 1);
@@ -142,8 +149,6 @@ static Pta *RecalcPolygonline(Pta *pts, bool upper) {
   for (int p = 0; p <= num_bin; ++p) {
     bin_line->array[p] = -1.0f;
   }
-
-  num_pts = ptaGetCount(pts);
 
   if (num_pts == 2) {
     pts_recalc = ptaCopy(pts);
