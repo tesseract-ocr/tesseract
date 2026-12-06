@@ -38,7 +38,7 @@
 #include <tesseract/ocrclass.h> // for ETEXT_DESC
 #include <tesseract/unichar.h>  // for UNICHAR_ID
 
-#include <algorithm> // for std::min
+#include <algorithm> // for std::max, std::min
 #include <cstdint>   // for INT16_MAX, int16_t, int32_t
 
 namespace tesseract {
@@ -760,26 +760,31 @@ int16_t Tesseract::worst_noise_blob(WERD_RES *word_res, float *worst_noise_score
 
   /* Now find the worst one which is far enough away from the end of the word */
 
+  // The word is split at the blob returned, so that blob must never be the
+  // first or the last one: require at least one non-noise blob on either side,
+  // even if fixsp_non_noise_limit is set to less than that.
+  const int min_non_noise_count = std::max<int>(fixsp_non_noise_limit, 1);
+
   non_noise_count = 0;
   int i;
-  for (i = 0; static_cast<unsigned>(i) < blob_count && non_noise_count < fixsp_non_noise_limit; i++) {
+  for (i = 0; static_cast<unsigned>(i) < blob_count && non_noise_count < min_non_noise_count; i++) {
     if (noise_score[i] >= non_noise_limit) {
       non_noise_count++;
     }
   }
-  if (non_noise_count < fixsp_non_noise_limit) {
+  if (non_noise_count < min_non_noise_count) {
     return -1;
   }
 
   min_noise_blob = i;
 
   non_noise_count = 0;
-  for (i = blob_count - 1; i >= 0 && non_noise_count < fixsp_non_noise_limit; i--) {
+  for (i = blob_count - 1; i >= 0 && non_noise_count < min_non_noise_count; i--) {
     if (noise_score[i] >= non_noise_limit) {
       non_noise_count++;
     }
   }
-  if (non_noise_count < fixsp_non_noise_limit) {
+  if (non_noise_count < min_non_noise_count) {
     return -1;
   }
 
