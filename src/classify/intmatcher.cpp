@@ -938,7 +938,9 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
           temp += data;
         }
 
-        tprintf(" = %6.4f%%\n", temp / 256.0 / ClassTemplate->ProtoLengths[ActualProtoNum]);
+        // ConvertProto never stores a length below 1, but a templates file can.
+        const int proto_length = ClassTemplate->ProtoLengths[ActualProtoNum];
+        tprintf(" = %6.4f%%\n", proto_length > 0 ? temp / 256.0 / proto_length : 0.0);
 
         uint32_t ConfigWord = ProtoSet->Protos[ProtoNum].Configs[0];
         ConfigNum = 0;
@@ -958,8 +960,11 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
   if (PrintMatchSummaryOn(Debug)) {
     tprintf("Proto Error for Configurations:\n");
     for (ConfigNum = 0; ConfigNum < ClassTemplate->NumConfigs; ConfigNum++) {
-      tprintf(" %5.1f", 100.0 * (1.0 - ProtoConfigs[ConfigNum] /
-                                           ClassTemplate->ConfigLengths[ConfigNum] / 256.0));
+      // ConvertConfig stores 0 for a config without protos, and so can a templates file.
+      const int config_length = ClassTemplate->ConfigLengths[ConfigNum];
+      const double match =
+          config_length > 0 ? ProtoConfigs[ConfigNum] / config_length / 256.0 : 0.0;
+      tprintf(" %5.1f", 100.0 * (1.0 - match));
     }
     tprintf("\n\n");
   }
