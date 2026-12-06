@@ -838,11 +838,15 @@ int TessBaseAPI::Recognize(ETEXT_DESC *monitor) {
   }
 
   if (page_res_ == nullptr) {
+    // ApplyBoxes failed (no box file), so there is no result.
+    recognition_done_ = false;
     return -1;
   }
 
   if (tesseract_->tessedit_train_line_recognizer) {
     if (!tesseract_->TrainLineRecognizer(input_file_.c_str(), output_file_, block_list_)) {
+      // The words in page_res_ have no choices.
+      recognition_done_ = false;
       return -1;
     }
     tesseract_->CorrectClassifyWords(page_res_);
@@ -864,6 +868,7 @@ int TessBaseAPI::Recognize(ETEXT_DESC *monitor) {
        // in a way that lets us continue to the next page without crashing.
     delete page_res_;
     page_res_ = nullptr;
+    recognition_done_ = false;
     return -1;
 #ifndef DISABLED_LEGACY_ENGINE
   } else if (tesseract_->tessedit_train_from_boxes) {

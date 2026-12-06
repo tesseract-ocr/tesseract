@@ -327,6 +327,46 @@ TEST_F(TesseractTest, EmptyPageOutputConsistency) {
   blank_pix.destroy();
 }
 
+// Tests that a failed Recognize() is not marked as done, so that the functions
+// which call Recognize() if needed fail too instead of using a missing result.
+TEST_F(TesseractTest, FailedRecognizeNotMarkedDone) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because tessedit_resegment_from_boxes is ignored.
+  GTEST_SKIP();
+#else
+  FriendlyTessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  // A white page with a row of hollow black boxes, so that layout analysis
+  // finds a text line to recognize.
+  Image text_pix = pixCreate(600, 120, 8);
+  CHECK(text_pix);
+  pixSetAll(text_pix);
+  for (int x = 20; x < 560; x += 36) {
+    Box *box = boxCreate(x, 30, 22, 44);
+    pixRenderBox(text_pix, box, 4, L_CLEAR_PIXELS);
+    boxDestroy(&box);
+  }
+  // Resegmenting from boxes fails because there is no box file.
+  EXPECT_TRUE(api.SetVariable("tessedit_resegment_from_boxes", "1"));
+  api.SetImage(text_pix);
+  api.SetInputName("no_such_box_file.tif");
+  EXPECT_EQ(-1, api.Recognize(nullptr));
+  EXPECT_FALSE(api.recognition_done());
+
+  EXPECT_EQ(nullptr, api.GetUTF8Text());
+  EXPECT_EQ(0, api.MeanTextConf());
+  EXPECT_EQ(nullptr, api.AllWordConfidences());
+  EXPECT_EQ(nullptr, api.GetBoxText(0));
+  EXPECT_EQ(nullptr, api.GetUNLVText());
+
+  text_pix.destroy();
+#endif
+}
+
 // Tests that Tesseract gets exactly the right answer on some page numbers.
 TEST_F(TesseractTest, AdaptToWordStrTest) {
 #ifdef DISABLED_LEGACY_ENGINE
