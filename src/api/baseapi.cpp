@@ -330,6 +330,8 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
   if (tesseract_ != nullptr &&
       (datapath_.empty() || language_.empty() || datapath_ != datapath ||
        last_oem_requested_ != oem || (language_ != language && tesseract_->lang != language))) {
+    // The results of the last page point into the old tesseract_ object.
+    ClearResults();
     delete tesseract_;
     tesseract_ = nullptr;
   }
@@ -533,12 +535,18 @@ void TessBaseAPI::SetImage(Pix *pix) {
   if (InternalSetImage()) {
     if (pixGetSpp(pix) == 4 && pixGetInputFormat(pix) == IFF_PNG) {
       // remove alpha channel from png
-      Pix *p1 = pixRemoveAlpha(pix);
-      pixSetSpp(p1, 3);
-      static_cast<void>(pixCopy(pix, p1));
+      // The image belongs to the caller and may be in use by other threads,
+      // so work on a private copy: the result must not be written back, and
+      // pixRemoveAlpha temporarily changes the reference count of its input.
+      Pix *p1 = pixCopy(nullptr, pix);
+      Pix *p2 = pixRemoveAlpha(p1);
       pixDestroy(&p1);
+      pixSetSpp(p2, 3);
+      thresholder_->SetImage(p2);
+      pixDestroy(&p2);
+    } else {
+      thresholder_->SetImage(pix);
     }
-    thresholder_->SetImage(pix);
     SetInputImage(thresholder_->GetPixRect());
   }
 }
@@ -1875,6 +1883,10 @@ bool TessBaseAPI::AdaptToWordStr(PageSegMode mode, const char *wordstr) {
         } else {
           word_res = pr_it.word();
         }
+      } else if (word_res->chopped_word == nullptr) {
+        // Can't adapt to a word which was recognized by LSTM, as it has no
+        // blobs for the adaptive classifier to learn from.
+        success = false;
       } else {
         word_res->BestChoiceToCorrectText();
       }
