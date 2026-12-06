@@ -1877,6 +1877,10 @@ bool TessBaseAPI::AdaptToWordStr(PageSegMode mode, const char *wordstr) {
         } else {
           word_res = pr_it.word();
         }
+      } else if (word_res->chopped_word == nullptr) {
+        // Can't adapt to a word which was recognized by LSTM, as it has no
+        // blobs for the adaptive classifier to learn from.
+        success = false;
       } else {
         word_res->BestChoiceToCorrectText();
       }

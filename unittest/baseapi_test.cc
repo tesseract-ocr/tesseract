@@ -330,6 +330,48 @@ TEST_F(TesseractTest, AdaptToWordStrTest) {
 #endif
 }
 
+// Tests that AdaptToWordStr fails cleanly (instead of crashing) when LSTM
+// recognized the word as the given text. Such a word has no blobs for the
+// adaptive classifier of the legacy engine to learn from.
+TEST_F(TesseractTest, AdaptToWordStrFailsForLSTMWord) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because TessBaseAPI::AdaptToWordStr is missing.
+  GTEST_SKIP();
+#else
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  CHECK(src_pix);
+  api.SetPageSegMode(tesseract::PSM_SINGLE_WORD);
+  // Teach the text which LSTM reads, as space-delimited UTF-8 characters.
+  std::string ocr_text = GetCleanedTextResult(&api, src_pix);
+  ASSERT_FALSE(ocr_text.empty());
+  std::string word_str;
+  for (char ch : ocr_text) {
+    if (ch == ' ' || ch == '\n') {
+      continue;
+    }
+    if (!word_str.empty() && (ch & 0xc0) != 0x80) {
+      word_str += ' ';
+    }
+    word_str += ch;
+  }
+  EXPECT_FALSE(api.AdaptToWordStr(tesseract::PSM_SINGLE_WORD, word_str.c_str()));
+  // The recognition results are still those of LSTM.
+  char *result = api.GetUTF8Text();
+  ASSERT_TRUE(result != nullptr);
+  std::string text_after = result;
+  delete[] result;
+  trim(text_after);
+  EXPECT_EQ(ocr_text, text_after);
+  src_pix.destroy();
+#endif
+}
+
 // A rectangle that extends beyond the image must be clipped to the image.
 // Thresholding reads rect_width_ x rect_height_ pixels from the source image
 // and used to read past its end.
