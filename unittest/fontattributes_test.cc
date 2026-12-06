@@ -24,6 +24,7 @@
 #include <tesseract/baseapi.h>
 #include <tesseract/resultiterator.h>
 
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -336,5 +337,51 @@ TEST_F(FontAttributesTest, NoAttributes) {
     EXPECT_EQ(std::string(page.get()).find("TextStyle"), std::string::npos);
   }
 }
+
+#ifndef DISABLED_LEGACY_ENGINE
+// A character without spacing information is written as two invalid gaps and
+// an invalid number of kerned characters. The second gap used to be read from
+// beyond the variable which holds the first one.
+TEST(FontInfoTableTest, SerializesMissingSpacing) {
+  FontInfoTable table;
+  FontInfo font;
+  font.name = new char[2]{'f', '\0'};
+  font.init_spacing(2);
+  auto *spacing = new FontSpacingInfo;
+  spacing->x_gap_before = 3;
+  spacing->x_gap_after = 4;
+  // The character 0 gets no spacing information.
+  font.add_spacing(1, spacing);
+  // The table takes the ownership of the name and of the spacing information.
+  table.push_back(font);
+  // Only this test reads the data back, so a temporary file is enough. It is
+  // removed again when the stream is closed.
+  FILE *fp = tmpfile();
+  ASSERT_NE(nullptr, fp);
+  // The assertions below return on failure, so the stream must be closed by a
+  // destructor rather than by an explicit fclose().
+  std::unique_ptr<FILE, int (*)(FILE *)> stream(fp, &fclose);
+  ASSERT_TRUE(table.Serialize(fp));
+  // The spacing information is at the end of the data.
+  const int32_t expected_size[] = {2};
+  const int16_t expected_missing[] = {-1, -1};
+  const int32_t expected_missing_kerned[] = {-1};
+  const int16_t expected_gaps[] = {3, 4};
+  const int32_t expected_kerned[] = {0};
+  std::string expected;
+  expected.append(reinterpret_cast<const char *>(expected_size), sizeof(expected_size));
+  expected.append(reinterpret_cast<const char *>(expected_missing), sizeof(expected_missing));
+  expected.append(reinterpret_cast<const char *>(expected_missing_kerned),
+                  sizeof(expected_missing_kerned));
+  expected.append(reinterpret_cast<const char *>(expected_gaps), sizeof(expected_gaps));
+  expected.append(reinterpret_cast<const char *>(expected_kerned), sizeof(expected_kerned));
+  const long size = ftell(fp);
+  ASSERT_GE(size, static_cast<long>(expected.size()));
+  ASSERT_EQ(0, fseek(fp, size - static_cast<long>(expected.size()), SEEK_SET));
+  std::string written(expected.size(), '\0');
+  ASSERT_EQ(written.size(), fread(&written[0], 1, written.size(), fp));
+  EXPECT_EQ(expected, written);
+}
+#endif // ndef DISABLED_LEGACY_ENGINE
 
 } // namespace tesseract
