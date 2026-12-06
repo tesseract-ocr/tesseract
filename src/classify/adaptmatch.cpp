@@ -1684,7 +1684,6 @@ bool Classify::LooksLikeGarbage(TBLOB *blob) {
   auto *ratings = new BLOB_CHOICE_LIST();
   AdaptiveClassifier(blob, ratings);
   BLOB_CHOICE_IT ratings_it(ratings);
-  const UNICHARSET &unicharset = getDict().getUnicharset();
   if (classify_debug_character_fragments) {
     print_ratings_list("======================\nLooksLikeGarbage() got ", ratings, unicharset);
   }
@@ -1998,7 +1997,7 @@ void Classify::MakePermanent(ADAPT_TEMPLATES_STRUCT *Templates, CLASS_ID ClassId
     tprintf(
         "Making config %d for %s (ClassId %d) permanent:"
         " fontinfo id %d, ambiguities '",
-        ConfigId, getDict().getUnicharset().debug_str(ClassId).c_str(), ClassId,
+        ConfigId, unicharset.debug_str(ClassId).c_str(), ClassId,
         PermConfigFor(Class, ConfigId)->FontinfoId);
     for (UNICHAR_ID *AmbigsPointer = Ambigs; *AmbigsPointer >= 0; ++AmbigsPointer) {
       tprintf("%s", unicharset.id_to_unichar(*AmbigsPointer));
@@ -2265,7 +2264,7 @@ int Classify::ShapeIDToClassID(int shape_id) const {
 bool Classify::TempConfigReliable(CLASS_ID class_id, const TEMP_CONFIG_STRUCT *config) {
   if (classify_learning_debug_level >= 1) {
     tprintf("NumTimesSeen for config of %s is %d\n",
-            getDict().getUnicharset().debug_str(class_id).c_str(), config->NumTimesSeen);
+            unicharset.debug_str(class_id).c_str(), config->NumTimesSeen);
   }
   if (config->NumTimesSeen >= matcher_sufficient_examples_for_prototyping) {
     return true;
@@ -2285,8 +2284,8 @@ bool Classify::TempConfigReliable(CLASS_ID class_id, const TEMP_CONFIG_STRUCT *c
           tprintf(
               "Ambig %s has not been seen enough times,"
               " not making config for %s permanent\n",
-              getDict().getUnicharset().debug_str((*ambigs)[ambig]).c_str(),
-              getDict().getUnicharset().debug_str(class_id).c_str());
+              unicharset.debug_str((*ambigs)[ambig]).c_str(),
+              unicharset.debug_str(class_id).c_str());
         }
         return false;
       }
@@ -2300,7 +2299,7 @@ void Classify::UpdateAmbigsGroup(CLASS_ID class_id, TBLOB *Blob) {
   int ambigs_size = (ambigs == nullptr) ? 0 : ambigs->size();
   if (classify_learning_debug_level >= 1) {
     tprintf("Running UpdateAmbigsGroup for %s class_id=%d\n",
-            getDict().getUnicharset().debug_str(class_id).c_str(), class_id);
+            unicharset.debug_str(class_id).c_str(), class_id);
   }
   for (int ambig = 0; ambig < ambigs_size; ++ambig) {
     CLASS_ID ambig_class_id = (*ambigs)[ambig];
@@ -2313,7 +2312,7 @@ void Classify::UpdateAmbigsGroup(CLASS_ID class_id, TBLOB *Blob) {
       if (config != nullptr && TempConfigReliable(ambig_class_id, config)) {
         if (classify_learning_debug_level >= 1) {
           tprintf("Making config %d of %s permanent\n", cfg,
-                  getDict().getUnicharset().debug_str(ambig_class_id).c_str());
+                  unicharset.debug_str(ambig_class_id).c_str());
         }
         MakePermanent(AdaptedTemplates, ambig_class_id, cfg, Blob);
       }

@@ -123,7 +123,7 @@ void Wordrec::InitialSegSearch(WERD_RES *word_res, LMPainPoints *pain_points,
   if (segsearch_debug_level > 0) {
     tprintf("Starting SegSearch on ratings matrix%s:\n",
             wordrec_enable_assoc ? " (with assoc)" : "");
-    word_res->ratings->print(getDict().getUnicharset());
+    word_res->ratings->print(unicharset);
   }
 
   pain_points->GenerateInitial(word_res);
@@ -254,8 +254,8 @@ void Wordrec::ProcessSegSearchPainPoint(float pain_point_priority, const MATRIX_
 
   if (segsearch_debug_level > 0) {
     print_ratings_list("Updated ratings matrix with a new entry:",
-                       ratings->get(pain_point.col, pain_point.row), getDict().getUnicharset());
-    ratings->print(getDict().getUnicharset());
+                       ratings->get(pain_point.col, pain_point.row), unicharset);
+    ratings->print(unicharset);
   }
 
   // Insert initial "pain points" to join the newly classified blob
