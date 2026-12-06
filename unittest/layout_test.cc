@@ -617,4 +617,78 @@ TEST_F(LayoutTest, SmallWordInLargeTitleUpsideDown) {
   EXPECT_GT(right - left, 1000);
 }
 
+// Paints a black rectangle.
+static void PaintBox(Image pix, int x, int y, int width, int height) {
+  Box *box = boxCreate(x, y, width, height);
+  pixClearInRect(pix, box);
+  boxDestroy(&box);
+}
+
+// Paints the left, top and bottom edge of a rectangle, which is taken for a
+// character.
+static void PaintGlyph(Image pix, int x, int y, int width, int height) {
+  PaintBox(pix, x, y, 2, height);
+  PaintBox(pix, x, y, width, 2);
+  PaintBox(pix, x, y + height - 2, width, 2);
+}
+
+// A tab vector can get the length 0, which was a division by zero in
+// TabVector::Evaluate (issue #3760). The boxes of a vector are not always
+// sorted by both their tops and their bottoms: here a small box, which lies
+// on a stack of four boxes, is inserted before a tall box next to the stack.
+// The vector then starts at the bottom of the small box and ends at the top
+// of the stack, which is the same line.
+TEST(TabVectorLayoutTest, VectorWithZeroLength) {
+  const int kWidth = 500;
+  const int kHeight = 480;
+  const int kStackTop = 314;
+  const int kCapHeight = 7;
+  // With 72 dpi the tolerance for the alignment is 2 pixels, so the bracket
+  // and the stack start as two tab vectors.
+  const int kResolution = 72;
+  Image pix = pixCreate(kWidth, kHeight, 8);
+  ASSERT_TRUE(pix != nullptr);
+  pixSetAll(pix);
+  pixSetResolution(pix, kResolution, kResolution);
+  // A vertical line, the separator which the partition of the cap is paired
+  // with.
+  PaintBox(pix, 40, 20, 2, 440);
+  // A tall bracket and three characters below it with the same left edge.
+  PaintBox(pix, 100, 300, 28, 2);
+  PaintBox(pix, 100, 352, 28, 2);
+  PaintBox(pix, 124, 300, 4, 54);
+  for (int i = 0; i < 3; ++i) {
+    PaintGlyph(pix, 100, 402 + 22 * i, 9, 12);
+  }
+  // A stack of four characters inside of the bracket, 8 pixels further right.
+  for (int i = 0; i < 4; ++i) {
+    PaintGlyph(pix, 108, kStackTop + 9 * i, 12, 7);
+  }
+  // The cap, with its bottom on the top of the stack.
+  const int cap_top = kStackTop - kCapHeight;
+  PaintBox(pix, 105, cap_top, 2, kCapHeight);
+  PaintBox(pix, 105, cap_top, 18, 2);
+  // Words to the right of the cap and of the characters of the stack.
+  for (int y : {cap_top, kStackTop, kStackTop + 9, kStackTop + 18, kStackTop + 27}) {
+    for (int i = 0; i < 4; ++i) {
+      PaintGlyph(pix, 131 + 8 * i, y, 6, 7);
+    }
+  }
+  // Six lines of text, which set the typical size of a character.
+  for (int line = 0; line < 6; ++line) {
+    for (int i = 0; i < 5; ++i) {
+      PaintGlyph(pix, 430 + 11 * i, 30 + 21 * line, 9, 12);
+    }
+  }
+  tesseract::TessBaseAPI api;
+  api.InitForAnalysePage();
+  api.SetPageSegMode(tesseract::PSM_AUTO);
+  api.SetImage(pix);
+  api.SetSourceResolution(kResolution);
+  // This must not crash. The page has text.
+  std::unique_ptr<tesseract::PageIterator> it(api.AnalyseLayout());
+  EXPECT_NE(nullptr, it);
+  pix.destroy();
+}
+
 } // namespace tesseract
