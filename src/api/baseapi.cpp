@@ -535,12 +535,18 @@ void TessBaseAPI::SetImage(Pix *pix) {
   if (InternalSetImage()) {
     if (pixGetSpp(pix) == 4 && pixGetInputFormat(pix) == IFF_PNG) {
       // remove alpha channel from png
-      Pix *p1 = pixRemoveAlpha(pix);
-      pixSetSpp(p1, 3);
-      static_cast<void>(pixCopy(pix, p1));
+      // The image belongs to the caller and may be in use by other threads,
+      // so work on a private copy: the result must not be written back, and
+      // pixRemoveAlpha temporarily changes the reference count of its input.
+      Pix *p1 = pixCopy(nullptr, pix);
+      Pix *p2 = pixRemoveAlpha(p1);
       pixDestroy(&p1);
+      pixSetSpp(p2, 3);
+      thresholder_->SetImage(p2);
+      pixDestroy(&p2);
+    } else {
+      thresholder_->SetImage(pix);
     }
-    thresholder_->SetImage(pix);
     SetInputImage(thresholder_->GetPixRect());
   }
 }

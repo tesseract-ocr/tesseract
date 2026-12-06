@@ -417,6 +417,39 @@ TEST_F(TesseractTest, SetRectangleIsClippedToImage) {
   src_pix.destroy();
 }
 
+// SetImage takes its own copy of the image and must not change the image of
+// the caller. It used to remove the alpha channel of a PNG image in place.
+TEST_F(TesseractTest, SetImageKeepsImageWithAlpha) {
+  // A half transparent black image, as it comes from a PNG file.
+  const l_uint32 kPixel = 0x00000080;
+  Image src_pix = pixCreate(100, 60, 32);
+  CHECK(src_pix);
+  pixSetAllArbitrary(src_pix, kPixel);
+  pixSetSpp(src_pix, 4);
+  pixSetInputFormat(src_pix, IFF_PNG);
+  pixSetText(src_pix, "comment");
+  tesseract::TessBaseAPI api;
+  api.InitForAnalysePage();
+  api.SetImage(src_pix);
+  // The image of the caller is unchanged.
+  EXPECT_EQ(4, pixGetSpp(src_pix));
+  l_uint32 pixel = 0;
+  pixGetPixel(src_pix, 50, 30, &pixel);
+  EXPECT_EQ(kPixel, pixel);
+  ASSERT_NE(nullptr, pixGetText(src_pix));
+  EXPECT_STREQ("comment", pixGetText(src_pix));
+  // The input image has no alpha channel: black was blended with white.
+  Pix *input_pix = api.GetInputImage();
+  ASSERT_NE(nullptr, input_pix);
+  EXPECT_EQ(3, pixGetSpp(input_pix));
+  l_int32 red = 0, green = 0, blue = 0;
+  pixGetRGBPixel(input_pix, 50, 30, &red, &green, &blue);
+  EXPECT_NEAR(127, red, 2);
+  EXPECT_NEAR(127, green, 2);
+  EXPECT_NEAR(127, blue, 2);
+  src_pix.destroy();
+}
+
 // Tests that LSTM gets exactly the right answer on phototest.
 TEST_F(TesseractTest, BasicLSTMTest) {
   tesseract::TessBaseAPI api;
