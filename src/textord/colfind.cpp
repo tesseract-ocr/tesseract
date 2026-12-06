@@ -40,6 +40,7 @@
 #include "workingpartset.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 namespace tesseract {
 
@@ -972,10 +973,13 @@ void ColumnFinder::GridSplitPartitions() {
   // Iterate the ColPartitions in the grid.
   ColPartitionGridSearch gsearch(&part_grid_);
   gsearch.StartFullSearch();
-  ColPartition *dont_repeat = nullptr;
+  // The partitions for which a split had no effect. Remembering only the last
+  // one is not enough: it is re-inserted after any other partition with an
+  // identical bounding box, which the search would then return again.
+  std::unordered_set<ColPartition *> dont_repeat;
   ColPartition *part;
   while ((part = gsearch.NextFullSearch()) != nullptr) {
-    if (part->blob_type() < BRT_UNKNOWN || part == dont_repeat) {
+    if (part->blob_type() < BRT_UNKNOWN || dont_repeat.count(part) > 0) {
       continue; // Only applies to text partitions.
     }
     ColPartitionSet *column_set = best_columns_[gsearch.GridY()];
@@ -1050,7 +1054,7 @@ void ColumnFinder::GridSplitPartitions() {
         if (debug) {
           tprintf("Split had no effect\n");
         }
-        dont_repeat = part;
+        dont_repeat.insert(part);
       }
       part_grid_.InsertBBox(true, true, part);
       gsearch.RepositionIterator();
