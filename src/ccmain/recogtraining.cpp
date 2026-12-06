@@ -42,9 +42,9 @@ FILE *Tesseract::init_recog_training(const char *filename) {
   }
 
   std::string output_fname = filename;
-  const char *lastdot = strrchr(output_fname.c_str(), '.');
-  if (lastdot != nullptr) {
-    output_fname[lastdot - output_fname.c_str()] = '\0';
+  auto lastdot = output_fname.find_last_of('.');
+  if (lastdot != std::string::npos) {
+    output_fname.resize(lastdot);
   }
   output_fname += ".txt";
   FILE *output_file = fopen(output_fname.c_str(), "a+");
@@ -90,9 +90,9 @@ void Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_re
   ResetPassBudgets();
 
   std::string box_fname = filename;
-  const char *lastdot = strrchr(box_fname.c_str(), '.');
-  if (lastdot != nullptr) {
-    box_fname[lastdot - box_fname.c_str()] = '\0';
+  auto lastdot = box_fname.find_last_of('.');
+  if (lastdot != std::string::npos) {
+    box_fname.resize(lastdot);
   }
   box_fname += ".box";
   // ReadNextBox() will close box_file
