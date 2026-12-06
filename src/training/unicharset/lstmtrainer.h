@@ -342,6 +342,11 @@ protected:
   void InitCharSet();
   // Helper computes and sets the null_char_.
   void SetNullChar();
+  // Returns true if the model in data, which was written by SaveTrainingDump
+  // or by SaveRecognitionDump, can be restored and has a network with as many
+  // outputs as the recoder has codes.
+  bool ModelFitsRecoder(const TessdataManager *mgr,
+                        const std::vector<char> &data) const;
 
   // Factored sub-constructor sets up reasonable default values.
   void EmptyConstructor();

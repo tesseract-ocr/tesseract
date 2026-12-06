@@ -227,13 +227,15 @@ void LSTMTrainer::InitIterations() {
   }
   error_rate_of_last_saved_best_ = kMinStartedErrorRate;
   // The models which a checkpoint keeps for the evaluation and for the
-  // sub-trainer belong to the old counters. They must not be used any more:
-  // after a change of the character set (--old_traineddata) they even have
-  // another number of outputs than the new recoder, and evaluating them made
-  // ComputeCharError write beyond its array of label counts.
+  // sub-trainer belong to the old counters, and so does a sub-trainer which
+  // was on trial when the checkpoint was written. They must not be used any
+  // more: after a change of the character set (--old_traineddata) they even
+  // have another number of outputs than the new recoder, and evaluating them
+  // made ComputeCharError write beyond its array of label counts.
   best_model_data_.clear();
   worst_model_data_.clear();
   best_trainer_.clear();
+  sub_trainer_.reset();
 }
 
 // If the training sample is usable, grid searches for the optimal
@@ -594,6 +596,20 @@ bool LSTMTrainer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
     sub_trainer_ = std::make_unique<LSTMTrainer>();
     if (!ReadTrainingDump(sub_data, *sub_trainer_)) {
       return false;
+    }
+  }
+  // TryLoadingCheckpoint compares the network of *this with the recoder and
+  // maps it to a new character set if necessary. Nothing like that is done
+  // for the other models of a checkpoint, so drop those which do not fit.
+  // With fewer outputs than the recoder has codes, training or evaluating
+  // them would write beyond the CTC targets and the label counts.
+  if (sub_trainer_ != nullptr &&
+      sub_trainer_->NumOutputs() != recoder_.code_range()) {
+    sub_trainer_.reset();
+  }
+  for (auto *model : {&best_model_data_, &worst_model_data_, &best_trainer_}) {
+    if (!model->empty() && !ModelFitsRecoder(mgr, *model)) {
+      model->clear();
     }
   }
   if (!fp->DeSerialize(best_error_history_)) {
@@ -1136,6 +1152,18 @@ void LSTMTrainer::SetNullChar() {
   RecodedCharID code;
   recoder_.EncodeUnichar(null_char_, &code);
   null_char_ = code(0);
+}
+
+// Returns true if the model in data, which was written by SaveTrainingDump or
+// by SaveRecognitionDump, can be restored and has a network with as many
+// outputs as the recoder has codes.
+bool LSTMTrainer::ModelFitsRecoder(const TessdataManager *mgr,
+                                   const std::vector<char> &data) const {
+  LSTMRecognizer model;
+  TFile fp;
+  fp.Open(&data[0], data.size());
+  return model.DeSerialize(mgr, &fp) &&
+         model.NumOutputs() == recoder_.code_range();
 }
 
 // Factored sub-constructor sets up reasonable default values.
