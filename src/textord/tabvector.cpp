@@ -98,6 +98,11 @@ void TabConstraint::MergeConstraints(TabConstraint_LIST *list1, TabConstraint_LI
   if (list1 == list2) {
     return;
   }
+  // The range of the merged list is the intersection of both ranges.
+  int y_min = -INT32_MAX;
+  int y_max = INT32_MAX;
+  GetConstraints(list1, &y_min, &y_max);
+  GetConstraints(list2, &y_min, &y_max);
   TabConstraint_IT it(list2);
   if (textord_debug_tabfind > 3) {
     tprintf("Merging constraints\n");
@@ -117,6 +122,10 @@ void TabConstraint::MergeConstraints(TabConstraint_LIST *list1, TabConstraint_LI
   it = list1;
   it.add_list_before(list2);
   delete list2;
+  // Keep the range of the whole list in its first element for GetConstraints.
+  it.move_to_first();
+  it.data()->y_min_ = y_min;
+  it.data()->y_max_ = y_max;
 }
 
 // Set all the tops and bottoms as appropriate to a mean of the
@@ -152,17 +161,19 @@ TabConstraint::TabConstraint(TabVector *vector, bool is_top) : vector_(vector), 
 }
 
 // Get the max of the mins and the min of the maxes.
+// The first element of a list always holds the range of the whole list
+// (see MergeConstraints), so there is no need to walk the list, which can
+// hold most of the TabVectors on the page and is tested against every other
+// list by TabFind::ApplyTabConstraints.
 void TabConstraint::GetConstraints(TabConstraint_LIST *constraints, int *y_min, int *y_max) {
   TabConstraint_IT it(constraints);
-  for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
-    TabConstraint *constraint = it.data();
-    if (textord_debug_tabfind > 3) {
-      tprintf("Constraint is [%d,%d]", constraint->y_min_, constraint->y_max_);
-      constraint->vector_->Print(" for");
-    }
-    *y_min = std::max(*y_min, constraint->y_min_);
-    *y_max = std::min(*y_max, constraint->y_max_);
+  TabConstraint *constraint = it.data();
+  if (textord_debug_tabfind > 3) {
+    tprintf("Constraint is [%d,%d]", constraint->y_min_, constraint->y_max_);
+    constraint->vector_->Print(" for");
   }
+  *y_min = std::max(*y_min, constraint->y_min_);
+  *y_max = std::min(*y_max, constraint->y_max_);
 }
 
 // The constructor is private. See the bottom of the file...
