@@ -53,6 +53,9 @@ bool AddAdaptedClass(ADAPT_TEMPLATES_STRUCT *Templates, ADAPT_CLASS_STRUCT *Clas
   }
 
   auto IntClass = new INT_CLASS_STRUCT(1);
+  // Adapted classes have no font set: their configs are not listed in the
+  // fontset table (see GetFontinfoId for the font of an adapted config).
+  IntClass->font_set_id = -1;
   if (!AddIntClass(Templates->Templates, ClassId, IntClass)) {
     delete IntClass;
     delete Class;
@@ -191,16 +194,34 @@ void Classify::PrintAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templat
 } /* PrintAdaptedTemplates */
 
 /*---------------------------------------------------------------------------*/
+// Returns the font id of the current classifier for a font id which was
+// saved with an adapted config. The id from the file indexes the font table
+// of the classifier which saved it, so it is unknown here if that table has
+// no such font or if the current classifier does not have that font.
+static int MapFontinfoId(int font_id, const std::vector<int> &font_id_map) {
+  if (font_id == kBlankFontinfoId) {
+    return font_id;
+  }
+  if (font_id < 0 || static_cast<size_t>(font_id) >= font_id_map.size()) {
+    return kUnknownFontinfoId;
+  }
+  return font_id_map[font_id];
+}
+
+/*---------------------------------------------------------------------------*/
 /**
  * Read an adapted class description from file and return
  * a ptr to the adapted class.
  *
  * @param fp open file to read adapted class from
+ * @param font_id_map if not nullptr, the font ids of the current classifier
+ *        for the font ids of the classifier which saved the class. They
+ *        replace the font ids of the configs.
  * @return Ptr to new adapted class.
  *
  * @note Globals: none
  */
-ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp, const std::vector<int> *font_id_map) {
   int NumTempProtos = 0;
   int NumConfigs = 0;
   int i;
@@ -263,10 +284,16 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
     return nullptr;
   }
   for (i = 0; i < NumConfigs; i++) {
+    int *font_id;
     if (test_bit(Class->PermConfigs, i)) {
       Class->Config[i].Perm = ReadPermConfig(fp);
+      font_id = &Class->Config[i].Perm->FontinfoId;
     } else {
       Class->Config[i].Temp = ReadTempConfig(fp);
+      font_id = &Class->Config[i].Temp->FontinfoId;
+    }
+    if (font_id_map != nullptr) {
+      *font_id = MapFontinfoId(*font_id, *font_id_map);
     }
   }
 
@@ -304,8 +331,11 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
     return nullptr;
   }
 
-  // then read in the basic integer templates
-  Templates->Templates = ReadIntTemplates(fp);
+  // then read in the basic integer templates, but keep the font tables of
+  // the pre-trained templates: the copy in the file is only needed to map
+  // the font ids of the adapted configs to those tables
+  std::vector<int> font_id_map;
+  Templates->Templates = ReadIntTemplates(fp, false, &font_id_map);
   if (Templates->Templates == nullptr) {
     delete Templates;
     return nullptr;
@@ -313,7 +343,10 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
 
   // then read in the adaptive info for each class
   for (unsigned i = 0; i < (Templates->Templates)->NumClasses; i++) {
-    Templates->Class[i] = ReadAdaptedClass(fp);
+    // Adapted classes have no font set (see AddAdaptedClass), whatever the
+    // file says: older versions wrote the id of an unrelated font set.
+    Templates->Templates->Class[i]->font_set_id = -1;
+    Templates->Class[i] = ReadAdaptedClass(fp, &font_id_map);
     if (Templates->Class[i] == nullptr) {
       tprintf("Bad read of adapted templates (class %u)!\n", i);
       delete Templates;
