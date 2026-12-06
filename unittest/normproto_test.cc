@@ -19,6 +19,8 @@
 
 #include "classify.h"
 #include "clusttool.h" // for ReadParamDesc
+#include "normfeat.h" // for CharNormRy
+#include "ocrfeatures.h" // for FEATURE_STRUCT
 #include "serialis.h" // for TFile
 #include "util/tempdir.h" // for CreateTempDir, RemoveTempDir
 
@@ -104,6 +106,51 @@ TEST_F(NormprotoTest, ReadsValidNormprotos) {
   ASSERT_NE(classifier_.NormProtos, nullptr);
   classifier_.FreeNormProtos();
   EXPECT_EQ(classifier_.NormProtos, nullptr);
+}
+
+// A prototype which cannot be read must not be added to the list of its
+// class as a null pointer, because ComputeNormMatch uses each entry.
+TEST_F(NormprotoTest, ToleratesInvalidPrototype) {
+  const std::string kPrototype =
+      "significant elliptical 1\n"
+      "\t0.5 0.5 0.5 0.5 0.5\n"
+      "\t0.1 0.1 0.1 0.1 0.1\n";
+  const FEATURE_DESC_STRUCT kFeatureDesc = {CharNormRy + 1, "cn", nullptr};
+  const FEATURE_STRUCT feature(&kFeatureDesc);
+  const UNICHAR_ID id = classifier_.unicharset.unichar_to_id("a");
+  // The file ends after the number of prototypes, or the first line of the
+  // prototype is not valid.
+  for (const char *lines : {"a 1\n", "a 1\ngarbage\n"}) {
+    std::vector<char> bytes = MakeNormproto(lines);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    ASSERT_NE(classifier_.NormProtos, nullptr);
+    // No prototype: the worst match.
+    EXPECT_EQ(classifier_.ComputeNormMatch(id, feature, false), 1.0f) << lines;
+    classifier_.FreeNormProtos();
+  }
+  // A prototype which was read before the missing one is kept.
+  std::vector<char> bytes = MakeNormproto("a 2\n" + kPrototype);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+  ASSERT_NE(classifier_.NormProtos, nullptr);
+  EXPECT_LT(classifier_.ComputeNormMatch(id, feature, false), 1.0f);
+  classifier_.FreeNormProtos();
+}
+
+// The same for a unichar which is not in the unicharset. Its prototypes are
+// read and freed at once.
+TEST_F(NormprotoTest, ToleratesInvalidPrototypeOfUnknownUnichar) {
+  for (const char *lines : {"zz 1\n", "zz 1\ngarbage\n"}) {
+    std::vector<char> bytes = MakeNormproto(lines);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    ASSERT_NE(classifier_.NormProtos, nullptr);
+    classifier_.FreeNormProtos();
+  }
 }
 
 // Parameter limits whose difference or sum does not fit in a float must not
