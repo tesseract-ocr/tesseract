@@ -140,7 +140,7 @@ bool ReadsInttemp(const std::vector<char> &inttemp) {
   Classify classifier;
   TFile fp;
   fp.Open(inttemp.data(), inttemp.size());
-  INT_TEMPLATES_STRUCT *templates = classifier.ReadIntTemplates(&fp);
+  INT_TEMPLATES_STRUCT *templates = classifier.ReadIntTemplates(&fp, true);
   const bool accepted = templates != nullptr;
   delete templates;
   return accepted;

@@ -542,7 +542,7 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
   if (language_data_path_prefix.length() > 0 && mgr != nullptr) {
     TFile fp;
     ASSERT_HOST(mgr->GetComponent(TESSDATA_INTTEMP, &fp));
-    PreTrainedTemplates = ReadIntTemplates(&fp);
+    PreTrainedTemplates = ReadIntTemplates(&fp, true);
     if (PreTrainedTemplates == nullptr) {
       tprintf("Error: invalid inttemp component in traineddata, "
               "cannot initialize the legacy engine.\n");

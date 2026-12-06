@@ -45,6 +45,7 @@
 #include <cmath> // for M_PI, std::floor
 #include <cstdio>
 #include <cstdlib>         // for strtol
+#include <numeric>         // for std::iota
 
 namespace tesseract {
 
@@ -643,10 +644,19 @@ INT_TEMPLATES_STRUCT::~INT_TEMPLATES_STRUCT() {
  * File.  File must already be open and must be in the
  * correct binary format.
  * @param  fp open file to read templates from
+ * @param  install_font_tables true for the pre-trained templates, whose font
+ *         tables become fontinfo_table_ and fontset_table_. If false (adapted
+ *         templates), the font tables in the file are read and discarded.
+ * @param  font_id_map if not nullptr and install_font_tables is false, gets
+ *         for each font in the file its id in fontinfo_table_ (fonts are
+ *         the same if they have the same name), or kUnknownFontinfoId.
+ *         A file without font tables (version < 4) gets the ids of
+ *         fontinfo_table_ unchanged.
  * @return Pointer to integer templates read from File.
  * @note Globals: none
  */
-INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
+INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_tables,
+                                                 std::vector<int> *font_id_map) {
   int j, w, x, y, z;
   INT_TEMPLATES_STRUCT *Templates;
   CLASS_PRUNER_STRUCT *Pruner;
@@ -916,11 +926,36 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
   }
   if (version_id >= 4) {
     using namespace std::placeholders; // for _1, _2
-    this->fontinfo_table_.read(fp, std::bind(read_info, _1, _2));
+    // The font tables of the classifier belong to the pre-trained templates:
+    // the font_set_id of their classes and the font or shape ids in the font
+    // sets index them and the shape table. WriteIntTemplates stores a copy of
+    // the tables in adapted templates, too. That copy comes from an untrusted
+    // file and must not replace the tables of the classifier, but it has to
+    // be read to get to the data which follows it.
+    UnicityTable<FontInfo> unused_fontinfo_table;
+    UnicityTable<FontSet> unused_fontset_table;
+    unused_fontinfo_table.set_clear_callback(std::bind(FontInfoDeleteCallback, _1));
+    auto &fontinfo_table = install_font_tables ? this->fontinfo_table_ : unused_fontinfo_table;
+    auto &fontset_table = install_font_tables ? this->fontset_table_ : unused_fontset_table;
+    fontinfo_table.read(fp, std::bind(read_info, _1, _2));
     if (version_id >= 5) {
-      this->fontinfo_table_.read(fp, std::bind(read_spacing_info, _1, _2));
+      fontinfo_table.read(fp, std::bind(read_spacing_info, _1, _2));
     }
-    this->fontset_table_.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); } );
+    fontset_table.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); } );
+    if (!install_font_tables && font_id_map != nullptr) {
+      // The adapted configs which follow in the file have the font ids of
+      // the classifier which saved them.
+      font_id_map->clear();
+      for (int i = 0; i < unused_fontinfo_table.size(); i++) {
+        const int font_id = this->fontinfo_table_.get_index(unused_fontinfo_table.at(i));
+        font_id_map->push_back(font_id >= 0 ? font_id : kUnknownFontinfoId);
+      }
+    }
+  } else if (!install_font_tables && font_id_map != nullptr) {
+    // Older files have no font tables, so the font ids of their adapted
+    // configs can only be ids of the font table of the classifier.
+    font_id_map->resize(this->fontinfo_table_.size());
+    std::iota(font_id_map->begin(), font_id_map->end(), 0);
   }
 
   return (Templates);
@@ -1017,7 +1052,10 @@ void Classify::WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates,
     /* first write out the high level struct for the class */
     fwrite(&Class->NumProtos, sizeof(Class->NumProtos), 1, File);
     fwrite(&Class->NumProtoSets, sizeof(Class->NumProtoSets), 1, File);
-    ASSERT_HOST(Class->NumConfigs == this->fontset_table_.at(Class->font_set_id).size());
+    // A class with a font set has one font (or shape) per config. Adapted
+    // classes and classes from old inttemps have no font set (id -1).
+    ASSERT_HOST(Class->font_set_id < 0 ||
+                Class->NumConfigs == this->fontset_table_.at(Class->font_set_id).size());
     fwrite(&Class->NumConfigs, sizeof(Class->NumConfigs), 1, File);
     for (int j = 0; j < Class->NumConfigs; ++j) {
       fwrite(&Class->ConfigLengths[j], sizeof(uint16_t), 1, File);
