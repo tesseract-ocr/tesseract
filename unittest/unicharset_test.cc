@@ -144,6 +144,34 @@ TEST(UnicharsetTest, MultibyteBigrams) {
   EXPECT_EQ(v.unichar_to_id("\u0ccd\u0cad"), 7);
 }
 
+TEST(UnicharsetTest, TruncatedUtf8) {
+  // The unichars are not checked for valid UTF-8, so a unichar can end with
+  // a lead byte which announces more bytes than there are. A string which is
+  // made of unichars must be encodable nevertheless.
+  UNICHARSET u;
+  u.unichar_insert("o");
+  u.unichar_insert("a");
+  u.unichar_insert("a\xe2");
+  EXPECT_EQ(u.size(), 6);
+  EXPECT_EQ(u.unichar_to_id("a\xe2"), 5);
+  std::vector<int> labels;
+  // The truncated sequence is at the end of the string.
+  EXPECT_TRUE(u.encode_string("oa\xe2", true, &labels, nullptr, nullptr));
+  EXPECT_THAT(labels, ElementsAreArray({3, 5}));
+  // The truncated sequence is followed by another unichar.
+  EXPECT_TRUE(u.encode_string("a\xe2oa", true, &labels, nullptr, nullptr));
+  EXPECT_THAT(labels, ElementsAreArray({5, 3, 4}));
+  // A truncated sequence which cannot be encoded is skipped without going
+  // past the end of the string.
+  std::vector<char> lengths;
+  unsigned encoded_length;
+  EXPECT_FALSE(u.encode_string("o\xe2", false, &labels, &lengths, &encoded_length));
+  EXPECT_THAT(labels, ElementsAreArray({3, INVALID_UNICHAR_ID}));
+  EXPECT_EQ(encoded_length, 2u);
+  EXPECT_EQ(lengths.size(), 2u);
+  EXPECT_EQ(lengths[1], 1);
+}
+
 TEST(UnicharsetTest, OldStyle) {
   // This test verifies an old unicharset that contains fi/fl ligatures loads
   // and keeps all the entries.
