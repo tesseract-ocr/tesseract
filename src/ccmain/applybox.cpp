@@ -550,6 +550,11 @@ bool Tesseract::ConvertStringToUnichars(const char *utf8, std::vector<UNICHAR_ID
 bool Tesseract::FindSegmentation(const std::vector<UNICHAR_ID> &target_text, WERD_RES *word_res) {
   // Classify all required combinations of blobs and save results in choices.
   const int word_length = word_res->box_word->length();
+  if (word_length == 0) {
+    // A word in a non-text block is set up as a fake word without any
+    // chopped blobs by MaximallyChopWord, so there is nothing to segment.
+    return false;
+  }
   auto *choices = new std::vector<BLOB_CHOICE_LIST *>[word_length];
   for (int i = 0; i < word_length; ++i) {
     for (int j = 1; j <= kMaxGroupSize && i + j <= word_length; ++j) {
