@@ -244,13 +244,15 @@ TabVector *TabVector::ShallowCopy() const {
 
 // Extend this vector to include the supplied blob if it doesn't
 // already have it.
+// The boxes are kept in order of their bottom edge, as in MergeWith, so that
+// the first and last box always give the vector a positive length.
 void TabVector::ExtendToBox(BLOBNBOX *new_blob) {
   TBOX new_box = new_blob->bounding_box();
   BLOBNBOX_C_IT it(&boxes_);
   if (!it.empty()) {
     BLOBNBOX *blob = it.data();
     TBOX box = blob->bounding_box();
-    while (!it.at_last() && box.top() <= new_box.top()) {
+    while (!it.at_last() && box.bottom() <= new_box.bottom()) {
       if (blob == new_blob) {
         return; // We have it already.
       }
@@ -258,7 +260,7 @@ void TabVector::ExtendToBox(BLOBNBOX *new_blob) {
       blob = it.data();
       box = blob->bounding_box();
     }
-    if (box.top() >= new_box.top()) {
+    if (box.bottom() >= new_box.bottom()) {
       it.add_before_stay_put(new_blob);
       needs_refit_ = true;
       return;
