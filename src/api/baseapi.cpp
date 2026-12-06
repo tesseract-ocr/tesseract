@@ -108,10 +108,6 @@ const char kTesseractReject = '~';
 const char kUNLVReject = '~';
 /** Character used by UNLV as a suspect marker. */
 const char kUNLVSuspect = '^';
-/**
- * Temp file used for storing current parameters before applying retry values.
- */
-static const char *kOldVarsFile = "failed_vars.txt";
 
 #ifndef DISABLED_LEGACY_ENGINE
 /**
@@ -1290,19 +1286,14 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
 
   if (failed && retry_config != nullptr && retry_config[0] != '\0') {
     // Save current config variables before switching modes.
-    FILE *fp = fopen(kOldVarsFile, "wb");
-    if (fp == nullptr) {
-      tprintf("Error, failed to open file \"%s\"\n", kOldVarsFile);
-    } else {
-      PrintVariables(fp);
-      fclose(fp);
-    }
+    ParamsBackup old_vars;
+    ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, tesseract_->params(), &old_vars);
     // Switch to alternate mode for retry.
     ReadConfigFile(retry_config);
     SetImage(pix);
     Recognize(nullptr);
     // Restore saved config variables.
-    ReadConfigFile(kOldVarsFile);
+    ParamUtils::RestoreParams(old_vars);
   }
 
   if (renderer && !failed) {

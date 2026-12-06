@@ -457,7 +457,7 @@ Tesseract::Tesseract()
                   "Detect music staff and remove intersecting components", this->params())
     ,
 
-    backup_config_file_(nullptr)
+    backup_config_(nullptr)
     , pix_binary_(nullptr)
     , pix_removed_lines_(nullptr)
     , pix_grey_(nullptr)

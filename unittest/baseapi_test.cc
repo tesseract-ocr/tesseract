@@ -23,6 +23,7 @@
 
 #include "gmock/gmock-matchers.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -1078,6 +1079,41 @@ TEST_F(TesseractTest, HOCREscapesDocumentTitle) {
   EXPECT_THAT(hocr, HasSubstr("<title>&lt;b&gt;title&lt;/b&gt; &amp; co</title>"));
 
   src_pix.destroy();
+}
+
+// ProcessPage tries a page which failed again with the parameters from
+// retry_config, and restores the old values after that. The old values were
+// saved in a file made by PrintVariables and read back as a config file,
+// which appended the description of each string parameter to its value.
+TEST_F(TesseractTest, ProcessPageRestoresParamsAfterRetry) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  file::MakeTmpdir();
+  const std::string retry_config = file::JoinPath(FLAGS_test_tmpdir, "retry-config");
+  ASSERT_TRUE(file::WriteStringToFile("tessedit_char_blacklist xyz\ntessedit_pageseg_mode 6\n",
+                                      retry_config));
+  tesseract::TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  ASSERT_TRUE(api.SetVariable("tessedit_char_whitelist", " abc"));
+  ASSERT_TRUE(api.SetVariable("tessedit_char_blacklist", "q"));
+  ASSERT_TRUE(api.SetVariable("textord_tabfind_aligned_gap_fraction", "0.123456789012345"));
+  api.SetPageSegMode(tesseract::PSM_AUTO);
+
+  // An image which is too wide for the layout analysis, so that Recognize
+  // fails for it, also with the parameters from retry_config.
+  Image wide_pix = pixCreate(INT16_MAX + 1, 1, 1);
+  ASSERT_TRUE(wide_pix);
+  EXPECT_FALSE(api.ProcessPage(wide_pix, 0, "wide", retry_config.c_str(), 0, nullptr));
+  wide_pix.destroy();
+
+  EXPECT_STREQ(" abc", api.GetStringVariable("tessedit_char_whitelist"));
+  EXPECT_STREQ("q", api.GetStringVariable("tessedit_char_blacklist"));
+  EXPECT_STREQ("", api.GetStringVariable("tessedit_char_unblacklist"));
+  int psm = -1;
+  EXPECT_TRUE(api.GetIntVariable("tessedit_pageseg_mode", &psm));
+  EXPECT_EQ(tesseract::PSM_AUTO, psm);
+  double fraction = 0.0;
+  EXPECT_TRUE(api.GetDoubleVariable("textord_tabfind_aligned_gap_fraction", &fraction));
+  EXPECT_EQ(0.123456789012345, fraction);
 }
 
 } // namespace tesseract
