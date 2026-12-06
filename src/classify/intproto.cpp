@@ -963,6 +963,25 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
       delete Templates;
       return nullptr;
     }
+    if (install_font_tables) {
+      // Class->font_set_id indexes the font set table, and each config of the
+      // class indexes that font set (see ClassAndConfigIDToFontOrShapeID and
+      // ComputeCharNormArrays). WriteIntTemplates writes one font set entry
+      // per config, so reject a corrupt or malicious file with a font set id
+      // which is not in the table or with more configs than font set entries.
+      // Adapted classes have no font set, so this is only for the model.
+      for (unsigned i = 0; i < Templates->NumClasses; i++) {
+        const INT_CLASS_STRUCT *Class = ClassForClassId(Templates, i);
+        if (Class->font_set_id < 0 || Class->font_set_id >= this->fontset_table_.size() ||
+            Class->NumConfigs > this->fontset_table_.at(Class->font_set_id).size()) {
+          tprintf("Error: invalid font set for class %u in inttemp: font_set_id=%d, "
+                  "NumConfigs=%u\n",
+                  i, Class->font_set_id, Class->NumConfigs);
+          delete Templates;
+          return nullptr;
+        }
+      }
+    }
     if (!install_font_tables && font_id_map != nullptr) {
       // The adapted configs which follow in the file have the font ids of
       // the classifier which saved them.

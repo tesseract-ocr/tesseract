@@ -7,7 +7,9 @@
 //              as loop bounds that write into fixed-size arrays in
 //              Classify::ReadIntTemplates, so they must be validated
 //              before use. The same goes for the NumProtos of each class,
-//              which indexes arrays that are sized from NumProtoSets.
+//              which indexes arrays that are sized from NumProtoSets, and
+//              for the font set of each class, which is indexed by the
+//              configs of the class.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -83,6 +85,29 @@ std::vector<char> MakeInttempWithProtos(uint16_t num_protos, uint8_t num_proto_s
   std::vector<char> data = MakeInttemp(-3, num_class_pruners, 1, 1, num_proto_sets, num_protos);
   data.resize(data.size() + MAX_NUM_CONFIGS * sizeof(uint16_t) +
               num_proto_sets * (PROTOS_PER_PROTO_SET + sizeof(PROTO_SET_STRUCT)));
+  return data;
+}
+
+// Builds a complete inttemp component in the version 4 on-disk layout (the
+// first one with font tables): one class pruner and one class without protos
+// which has the given NumConfigs and font set id, followed by an empty font
+// info table and a font set table with a single font set of the given size.
+std::vector<char> MakeInttempWithFontSet(uint8_t num_configs, int32_t font_set_id,
+                                         uint32_t font_set_size) {
+  std::vector<char> data = MakeInttemp(-4, 1, 1, 1);
+  auto append = [&data](const void *p, size_t n) {
+    const char *b = static_cast<const char *>(p);
+    data.insert(data.end(), b, b + n);
+  };
+  // The class header ends with NumConfigs, followed by the config lengths.
+  data.back() = static_cast<char>(num_configs);
+  data.resize(data.size() + num_configs * sizeof(uint16_t));
+  append(&font_set_id, sizeof(font_set_id));
+  // Each table starts with its reserved and its used size.
+  const int32_t table_sizes[] = {0, 0, 1, 1};
+  append(table_sizes, sizeof(table_sizes));
+  append(&font_set_size, sizeof(font_set_size));
+  data.resize(data.size() + font_set_size * sizeof(int32_t));
   return data;
 }
 
@@ -232,6 +257,32 @@ TEST_F(IntprotoTest, ConvertsClassPrunersOfOldVersion) {
     EXPECT_EQ(templates->NumClassPruners, num_classes / CLASSES_PER_CP + 1);
     delete templates;
   }
+}
+
+// A class with more configs than its font set has entries: each config of a
+// matched class is mapped to a font or shape by its index in the font set
+// (Classify::ClassAndConfigIDToFontOrShapeID).
+TEST_F(IntprotoTest, RejectsMoreConfigsThanFontSetEntries) {
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(1, 0, 0)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(3, 0, 2)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(MAX_NUM_CONFIGS, 0, MAX_NUM_CONFIGS - 1)));
+  ExpectInitFails(MakeInttempWithFontSet(3, 0, 2));
+}
+
+// A class with a font set id which is not in the font set table.
+TEST_F(IntprotoTest, RejectsFontSetIdOutOfRange) {
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(0, 1, 0)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(2, 1, 2)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithFontSet(0, -1, 0)));
+}
+
+// A class with a font set entry for each of its configs must still be
+// accepted.
+TEST_F(IntprotoTest, AcceptsConfigsWithinFontSet) {
+  EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(0, 0, 0)));
+  EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 2)));
+  EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 3)));
+  EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(MAX_NUM_CONFIGS, 0, MAX_NUM_CONFIGS)));
 }
 
 // unicharset_size exceeds MAX_NUM_CLASSES: the version < 2 class-id-index
