@@ -654,7 +654,9 @@ public:
    * to the given word. The mode arg should be PSM_SINGLE_WORD or
    * PSM_CIRCLE_WORD, as that will be used to control layout analysis.
    * The currently set PageSegMode is preserved.
-   * Returns false if adaption was not possible for some reason.
+   * Returns false if adaption was not possible for some reason. Adaption
+   * needs the segmentation of the legacy engine (OEM_TESSERACT_ONLY): it is
+   * not possible if LSTM recognized the word as the given text.
    */
   bool AdaptToWordStr(PageSegMode mode, const char *wordstr);
 #endif //  ndef DISABLED_LEGACY_ENGINE
