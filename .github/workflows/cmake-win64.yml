@@ -1,181 +1,143 @@
 # Build Tesseract on Windows using cmake.
 name: cmake-win64
-# Linux aarch64 CI for the NEON / SDOT / i8mm code (src/arch/*neon*, *i8mm*).
-#
-# Builds and tests on GitHub's arm64 runners (free for public repos), then
-# re-runs intsimdmatrix_test under qemu-user with CPU models with and without
-# i8mm (cortex-a76 / neoverse-n1: SDOT only; max: SDOT + i8mm), so the runtime
-# feature gating is exercised whatever the hosted CPU supports.
-#
-# Written to pass both before and after the i8mm code (PR #4741) is merged:
-# test targets are discovered at build time and i8mm expectations only apply
-# when src/arch/intsimdmatrixi8mm.cpp exists.
 on:
-  pull_request:
-    paths:
-      - 'src/arch/**'
-      - 'src/lstm/**'
-      - 'src/ccmain/thresholder.*'
-      - 'unittest/intsimdmatrix_test.cc'
-      - 'unittest/thresholder_test.cc'
-      - 'unittest/convolve_test.cc'
-      - 'unittest/networkio_test.cc'
-      - 'unittest/lstm_layer_test.cc'
-      - '**/CMakeLists.txt'
-      - 'cmake/**'
-      - '.github/workflows/cmake-aarch64.yml'
   push:
-    branches: [main]
     paths:
-      - 'src/arch/**'
-      - 'src/lstm/**'
-      - 'src/ccmain/thresholder.*'
-      - 'unittest/intsimdmatrix_test.cc'
-      - 'unittest/thresholder_test.cc'
-      - 'unittest/convolve_test.cc'
-      - 'unittest/networkio_test.cc'
-      - 'unittest/lstm_layer_test.cc'
+      - cmake/**
       - '**/CMakeLists.txt'
-      - 'cmake/**'
-      - '.github/workflows/cmake-aarch64.yml'
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - cmake/**
+      - '**/CMakeLists.txt'
+  schedule:
+    - cron: 0 5 * * *
   workflow_dispatch:
 
-concurrency:
-  group: cmake-aarch64-${{ github.ref }}
-  # Only superseded PR runs are cancelled; every push to main keeps its run.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 env:
-  DEBIAN_FRONTEND: noninteractive
-  # Tests that exercise the aarch64 code and need no external data.
-  ARCH_TESTS: intsimdmatrix_test thresholder_test convolve_test networkio_test lstm_layer_test
+  ILOC: d:/a/local
+  png_ver: 1651
 
 jobs:
-  native:
-    name: native ${{ matrix.cxx }}${{ matrix.sanitize && ' (asan+ubsan)' || '' }}${{ matrix.experimental && ' (experimental)' || '' }}
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    # g++ 10-12 are expected to fail on the dotprod target attribute until the
-    # source uses target("arch=armv8.2-a+dotprod"). That row runs the real
-    # build and reports the compiler's result without turning the check red.
-    continue-on-error: ${{ matrix.experimental }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { cc: gcc-12, cxx: g++-12,  sanitize: false, experimental: true }
-          - { cc: gcc-13, cxx: g++-13,  sanitize: false, experimental: false }
-          - { cc: clang,  cxx: clang++, sanitize: false, experimental: false }
-          - { cc: gcc-13, cxx: g++-13,  sanitize: true,  experimental: false }
+  build:
+    name: cmake-win64
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: microsoft/setup-msbuild@v3
+      - name: "Checkout ${{ github.ref }} ( ${{ github.sha }} )"
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - run: git fetch --prune --unshallow --tags
 
-      - name: Install dependencies
+      - name: Get the version
+        id: get_version
+        continue-on-error: true
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build pkg-config ${{ matrix.cc }} \
-            ${{ matrix.cxx == 'clang++' && 'clang libomp-dev' || matrix.cxx }} \
-            libleptonica-dev libicu-dev libpango1.0-dev libcairo2-dev \
-            libcurl4-openssl-dev libgtest-dev libgmock-dev
+             $git_info=$(git describe --tags HEAD)
+             $stamp=$(date +'%Y-%m-%d_%H%M%S')
+             echo "version=${git_info}" >> $env:GITHUB_OUTPUT
+             echo "stamp=${stamp}" >> $env:GITHUB_OUTPUT
 
-      # Only the row that runs the QEMU step needs qemu-user.
-      - name: Install qemu-user
-        if: ${{ !matrix.sanitize && matrix.cxx == 'g++-13' }}
-        run: sudo apt-get install -y --no-install-recommends qemu-user
-
-      - name: Show CPU features
+      - name: Setup Installation Location
         run: |
-          uname -m
-          grep -m1 Features /proc/cpuinfo || true
-          for f in asimd asimddp i8mm; do
-            if grep -m1 Features /proc/cpuinfo | grep -qw "$f"; then
-              echo "host has $f"
-            else
-              echo "::warning::host CPU lacks $f (the QEMU job still covers it)"
-            fi
-          done
+             mkdir ${{env.ILOC}}
 
-      - name: Configure
-        env:
-          CC: ${{ matrix.cc }}
-          CXX: ${{ matrix.cxx }}
+      #- name: Uninstall Perl
+      #  run: |
+      #    choco uninstall strawberryperl
+      - name: Install ICU
+        id: get_icu
+        shell: cmd
         run: |
-          SAN=""
-          if [ "${{ matrix.sanitize }}" = "true" ]; then
-            SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
-          fi
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DBUILD_TESTS=ON \
-            -DUSE_SYSTEM_GTEST=ON \
-            -DBUILD_TRAINING_TOOLS=OFF \
-            -DOPENMP_BUILD=ON \
-            -DCMAKE_CXX_FLAGS="$SAN" \
-            -DCMAKE_C_FLAGS="$SAN"
+          curl -L -o icu.zip https://github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-Win64-MSVC2022.zip
+          powershell -Command "Expand-Archive icu.zip -DestinationPath %ILOC%"
 
-      - name: Build tests
+      - name: Build and Install zlib-ng
+        shell: cmd
         run: |
-          # Only build the tests that exist in this tree.
-          TARGETS=$(cmake --build build --target help \
-            | sed -n 's/^\([A-Za-z0-9_]*_test\):.*/\1/p' \
-            | grep -xE "$(echo $ARCH_TESTS | tr ' ' '|')" | tr '\n' ' ')
-          echo "Building: $TARGETS"
-          test -n "$TARGETS"
+             git clone --depth 1 https://github.com/zlib-ng/zlib-ng.git
+             cd zlib-ng
+             cmake -Bbuild -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DBUILD_SHARED_LIBS=OFF -DZLIB_COMPAT=ON -DZLIB_ENABLE_TESTS=OFF -DINSTALL_UTILS=OFF
+             cmake --build build --target install
+             cd ..
 
-          # Make an accidental shrinking of the test set visible in the log
-          # (informational only; not a failure).
-          missing=$(comm -23 <(printf '%s\n' $ARCH_TESTS | sort) \
-                             <(printf '%s\n' $TARGETS | tr ' ' '\n' | sed '/^$/d' | sort))
-          if [ -n "$missing" ]; then
-            echo "::notice::ARCH_TESTS not found in this tree (expected until #4741 lands): $(echo $missing)"
-          fi
-
-          cmake --build build --target $TARGETS -j"$(nproc)"
-          echo "$TARGETS" > build/arch-tests.txt
-
-      - name: Run tests (native CPU)
+      - name: Build and Install libpng
+        shell: cmd
         run: |
-          RE=$(sed 's/ *$//; s/ /|/g' build/arch-tests.txt)
-          ctest --test-dir build -R "^(${RE})$" --no-tests=error --output-on-failure
+             curl -sSL -o lpng${{env.png_ver}}.zip https://download.sourceforge.net/libpng/lpng${{env.png_ver}}.zip
+             unzip.exe  -qq lpng${{env.png_ver}}.zip
+             cd lpng${{env.png_ver}}
+             cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DPNG_TESTS=OFF -DPNG_SHARED=OFF
+             cmake --build build --target install
+             cd ..
 
-      # Run the same binary under qemu-user with CPU models with and without
-      # SDOT and i8mm, so every runtime gate is exercised in both directions
-      # whatever the hosted CPU supports.
-      - name: Run intsimdmatrix_test under QEMU CPU models
-        if: ${{ !matrix.sanitize && matrix.cxx == 'g++-13' }}
+      - name: Build and Install libjpeg
+        shell: cmd
         run: |
-          BIN=$(find build -type f -name intsimdmatrix_test -perm -u+x | head -n1)
-          test -n "$BIN" || { echo "::error::intsimdmatrix_test not found"; exit 1; }
-          for cpu in cortex-a72 cortex-a76 neoverse-n1 max; do
-            echo "::group::qemu -cpu $cpu"
-            qemu-aarch64 -cpu "$cpu" "$BIN" --gtest_filter='IntSimdMatrix*' \
-              --gtest_color=no 2>&1 | tee "/tmp/qemu-$cpu.log"
-            status=${PIPESTATUS[0]}
-            echo "::endgroup::"
-            test "$status" -eq 0 || exit 1
-          done
+             git clone --depth 1 https://github.com/libjpeg-turbo/libjpeg-turbo.git
+             cd libjpeg-turbo
+             cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DWITH_TURBOJPEG=OFF -DENABLE_SHARED=OFF
+             cmake --build build --target install
+             cd ..
 
-          # SDOT gate. The test must actually run (not GTEST_SKIP) where SDOT
-          # exists, otherwise a qemu-user update that stops advertising asimddp
-          # would silently drop coverage ...
-          for cpu in cortex-a76 neoverse-n1; do
-            grep -qE '^\[ +OK +\].*IntSimdMatrixTest\.NEONDotProd' "/tmp/qemu-$cpu.log" \
-              || { echo "::error::dotprod test did not run on $cpu"; exit 1; }
-          done
-          # ... and it must be skipped (no SIGILL) on a CPU without SDOT.
-          grep -qE '^\[ +SKIPPED +\].*IntSimdMatrixTest\.NEONDotProd' /tmp/qemu-cortex-a72.log \
-            || { echo "::error::dotprod test not skipped on cortex-a72"; exit 1; }
+      - name: Build and Install jbigkit
+        shell: cmd
+        run: |
+             git clone --depth 1 https://github.com/zdenop/jbigkit.git
+             cd jbigkit
+             cmake -Bbuild -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DBUILD_PROGRAMS=OFF -DBUILD_TOOLS=OFF -DCMAKE_WARN_DEPRECATED=OFF
+             cmake --build build --target install
+             cd ..
 
-          if [ -f src/arch/intsimdmatrixi8mm.cpp ]; then
-            # The i8mm test must run where i8mm exists ...
-            grep -qE '^\[ +OK +\].*IntSimdMatrixSplitTest\.I8MM' /tmp/qemu-max.log \
-              || { echo "::error::i8mm test did not run on -cpu max"; exit 1; }
-            # ... and must be skipped where it does not.
-            for cpu in cortex-a72 cortex-a76 neoverse-n1; do
-              grep -qE '^\[ +SKIPPED +\].*IntSimdMatrixSplitTest\.I8MM' "/tmp/qemu-$cpu.log" \
-                || { echo "::error::i8mm test not skipped on $cpu"; exit 1; }
-            done
-          else
-            echo "No i8mm code in this tree yet; nothing more to require."
-          fi
+      - name: Build and Install libtiff
+        shell: cmd
+        run: |
+             git clone -c advice.detachedHead=false -b "v4.7.1" --depth 1 https://gitlab.com/libtiff/libtiff.git
+             cd libtiff
+             cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF
+             cmake --build build --target install
+             cd ..
+
+      - name: Build and Install leptonica
+        shell: cmd
+        run: |
+             echo "Building leptonica..."
+             git clone --depth 1 https://github.com/DanBloomberg/leptonica.git
+             cd leptonica
+             cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=${{env.ILOC}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DSW_BUILD=OFF -DBUILD_PROG=OFF -DBUILD_SHARED_LIBS=ON
+             cmake --build build --target install
+
+      - name: Remove not needed tools Before building tesseract
+        shell: cmd
+        run: >
+             rm -Rf ${{env.ILOC}}/bin/*.exe
+
+      - name: Build and Install tesseract
+        shell: cmd
+        run: |
+             cmake -Bbuild -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_PREFIX_PATH=${{env.ILOC}};${{env.ILOC}}\icu;${{steps.get_icu.outputs.ICU_ROOT}} -DCMAKE_INSTALL_PREFIX=${{env.ILOC}} -DBUILD_SHARED_LIBS=ON -DENABLE_LTO=ON -DBUILD_TRAINING_TOOLS=ON -DFAST_FLOAT=ON -DGRAPHICS_DISABLED=ON -DOPENMP_BUILD=OFF
+             cmake --build build --target install
+
+      - name: Upload Build Results
+        uses: actions/upload-artifact@v7
+        with:
+          name: tesseract-${{ steps.get_version.outputs.version }}-${{steps.get_version.outputs.stamp}}-VS2019_win64
+          path: ${{env.ILOC}}
+          retention-days: 5
+
+      - name: Display Tesseract Version and Test Command Line Usage
+        shell: cmd
+        run: |
+          curl -sSL https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata --output ${{env.ILOC}}/share/tessdata/eng.traineddata
+          curl -sSL https://github.com/tesseract-ocr/tessdata/raw/main/osd.traineddata --output ${{env.ILOC}}/share/tessdata/osd.traineddata
+          echo "Setting TESSDATA_PREFIX..."
+          set TESSDATA_PREFIX=${{env.ILOC}}/share/tessdata
+          echo "Setting PATH..."
+          set PATH=${{env.ILOC}}/bin;%PATH%
+          echo "Checking installed tesseract version..."
+          tesseract -v
+          echo "Checking installed langs"
+          tesseract --list-langs
+          echo "Checking OCR process"
+          tesseract test/testing/phototest.tif -
