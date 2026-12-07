@@ -758,7 +758,7 @@ public:
   void DeleteUnownedNoise();
 
   // Computes and stores the edge offsets on each blob for use in feature
-  // extraction, using greyscale if the supplied grey and thresholds pixels
+  // extraction, using greyscale if the supplied grey and thresholds images
   // are 8-bit or otherwise (if nullptr or not 8 bit) the original binary
   // edge step outlines.
   // Thresholds must either be the same size as grey or an integer down-scale
