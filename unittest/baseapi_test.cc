@@ -790,6 +790,51 @@ TEST_F(TesseractTest, PAGEXMLMultiPageClosingTags) {
   src_pix.destroy();
 }
 
+// Test that the IDs in PAGE XML output are unique for multi-page documents.
+TEST_F(TesseractTest, PAGEXMLMultiPageUniqueIds) {
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng") == -1) {
+    GTEST_SKIP();
+  }
+  // Write words, so their IDs are checked, too.
+  api.SetVariable("page_xml_level", "1");
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  CHECK(src_pix);
+  api.SetInputName("multipage.tif");
+  const std::regex id_regex(" id=\"([^\"]*)\"");
+  const std::regex ref_regex(" regionRef=\"([^\"]*)\"");
+  std::vector<std::string> all_ids;
+  for (int page = 0; page < 2; ++page) {
+    api.SetImage(src_pix);
+    std::unique_ptr<const char[]> text(api.GetPAGEText(page));
+    ASSERT_TRUE(text != nullptr);
+    const std::string xml(text.get());
+    std::vector<std::string> page_ids;
+    for (std::sregex_iterator it(xml.begin(), xml.end(), id_regex), end;
+         it != end; ++it) {
+      page_ids.push_back((*it)[1]);
+    }
+    EXPECT_FALSE(page_ids.empty());
+    // Each region reference must point to a region on the same page.
+    for (std::sregex_iterator it(xml.begin(), xml.end(), ref_regex), end;
+         it != end; ++it) {
+      EXPECT_THAT(page_ids, ::testing::Contains((*it)[1].str()));
+    }
+    if (page == 0) {
+      // The IDs of the first page are unchanged.
+      EXPECT_THAT(page_ids, ::testing::Contains("r0"));
+    }
+    all_ids.insert(all_ids.end(), page_ids.begin(), page_ids.end());
+  }
+  std::vector<std::string> sorted_ids(all_ids);
+  std::sort(sorted_ids.begin(), sorted_ids.end());
+  auto duplicate = std::adjacent_find(sorted_ids.begin(), sorted_ids.end());
+  EXPECT_TRUE(duplicate == sorted_ids.end())
+      << "Duplicate ID in PAGE XML output: " << *duplicate;
+  src_pix.destroy();
+}
+
 TEST_F(TesseractTest, PAGEEscapesImageFilename) {
   tesseract::TessBaseAPI api;
   if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {

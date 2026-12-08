@@ -756,7 +756,7 @@ char *TessBaseAPI::GetPAGEText(int page_number) {
 /// Make an XML-formatted string with PAGE markup from the internal
 /// data structures.
 ///
-char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
+char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int page_number) {
   if (tesseract_ == nullptr ||
       ((page_res_ == nullptr || !recognition_done_) &&
        Recognize(monitor) < 0)) {
@@ -764,6 +764,11 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
   }
 
   int rcnt = 0, lcnt = 0, wcnt = 0;
+
+  // IDs must be unique in the whole document. The IDs of the first page
+  // are unchanged, the IDs of the following pages start with the page number.
+  const std::string id_prefix =
+      page_number > 0 ? "p" + std::to_string(page_number) + "_" : "";
 
   if (input_file_.empty()) {
     SetInputName(nullptr);
@@ -826,7 +831,7 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
                  << "imageHeight=\"" << rect_height_ << "\">\n";
   std::size_t ro_id = std::hash<std::string>{}(input_name ? input_name : "");
   reading_order_str << "\t\t<ReadingOrder>\n"
-                    << "\t\t\t<OrderedGroup id=\"ro" << ro_id
+                    << "\t\t\t<OrderedGroup id=\"" << id_prefix << "ro" << ro_id
                     << "\" caption=\"Regions reading order\">\n";
 
   std::unique_ptr<ResultIterator> res_it(GetIterator());
@@ -849,7 +854,8 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
       case PT_HEADING_IMAGE:
       case PT_PULLOUT_IMAGE: {
         // Handle all kinds of images.
-        page_str << "\t\t<GraphicRegion id=\"r" << rcnt++ << "\">\n";
+        page_str << "\t\t<GraphicRegion id=\"" << id_prefix << "r" << rcnt++
+                 << "\">\n";
         page_str << "\t\t\t";
         AddBoxToPAGE(res_it.get(), RIL_BLOCK, page_str);
         page_str << "\t\t</GraphicRegion>\n";
@@ -859,7 +865,8 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
       case PT_HORZ_LINE:
       case PT_VERT_LINE:
         // Handle horizontal and vertical lines.
-        page_str << "\t\t<SeparatorRegion id=\"r" << rcnt++ << "\">\n";
+        page_str << "\t\t<SeparatorRegion id=\"" << id_prefix << "r" << rcnt++
+                 << "\">\n";
         page_str << "\t\t\t";
         AddBoxToPAGE(res_it.get(), RIL_BLOCK, page_str);
         page_str << "\t\t</SeparatorRegion>\n";
@@ -875,14 +882,16 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
     if (res_it->IsAtBeginningOf(RIL_BLOCK)) {
       // Add Block to reading order
       reading_order_str << "\t\t\t\t<RegionRefIndexed " << "index=\"" << rcnt
-                        << "\" " << "regionRef=\"r" << rcnt << "\"/>\n";
+                        << "\" " << "regionRef=\"" << id_prefix << "r" << rcnt
+                        << "\"/>\n";
       has_reading_order = true;
 
       float deskew_angle;
       res_it->Orientation(&orientation_block, &writing_direction_block,
                           &textline_order_block, &deskew_angle);
       block_conf = res_it->Confidence(RIL_BLOCK) / 100;
-      page_str << "\t\t<TextRegion id=\"r" << rcnt << "\" " << "custom=\""
+      page_str << "\t\t<TextRegion id=\"" << id_prefix << "r" << rcnt << "\" "
+               << "custom=\""
                << "readingOrder {index:" << rcnt << ";} ";
       if (writing_direction_block != WRITING_DIRECTION_LEFT_TO_RIGHT) {
         page_str << "readingDirection {"
@@ -933,7 +942,8 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
         textline.erase(textline.length() - 1);
       }
       line_content << HOcrEscape(textline.c_str());
-      line_str << "\t\t\t<TextLine id=\"r" << rcnt << "l" << lcnt << "\" ";
+      line_str << "\t\t\t<TextLine id=\"" << id_prefix << "r" << rcnt << "l"
+               << lcnt << "\" ";
       if (writing_direction != WRITING_DIRECTION_LEFT_TO_RIGHT &&
           writing_direction != writing_direction_block) {
         line_str << "readingDirection=\""
@@ -964,8 +974,8 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
 
     // Create word stream if word level output is active
     if (LEVELFLAG > 0) {
-      word_str << "\t\t\t\t<Word id=\"r" << rcnt << "l" << lcnt << "w" << wcnt
-               << "\" readingDirection=\""
+      word_str << "\t\t\t\t<Word id=\"" << id_prefix << "r" << rcnt << "l"
+               << lcnt << "w" << wcnt << "\" readingDirection=\""
                << WritingDirectionToStr(writing_direction) << "\" "
                << "custom=\"" << "readingOrder {index:" << wcnt << ";}\">\n";
       if ((!POLYGONFLAG || skewed_flag) || ttb_flag) {
