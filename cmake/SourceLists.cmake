@@ -370,6 +370,7 @@ set(TESSERACT_HDR_INCLUDE
 set(TESSERACT_HDR_INTERNAL
     src/api/pdf_ttf.h
     src/arch/dotproduct.h
+    src/arch/intsimdmatrixi8mm.h
     src/arch/intsimdmatrix.h
     src/arch/simddetect.h
     src/ccmain/control.h

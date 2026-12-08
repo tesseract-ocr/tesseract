@@ -101,6 +101,12 @@ public:
   static inline bool IsNEONDotProdAvailable() {
     return GetDetector().neon_dotprod_available_;
   }
+  // Returns true if the Armv8.6 int8 matrix multiply instructions (i8mm) are
+  // available on this system together with the NEON dot product instructions
+  // (aarch64 only).
+  static inline bool IsI8MMAvailable() {
+    return GetDetector().i8mm_available_;
+  }
   // Returns true if RVV is available on this system.
   static inline bool IsRVVAvailable() {
     return GetDetector().rvv_available_;
@@ -133,6 +139,8 @@ private:
   static TESS_API bool neon_available_;
   // If true, then the NEON dot product instructions have been detected.
   static TESS_API bool neon_dotprod_available_;
+  // If true, then i8mm has been detected (aarch64 only).
+  static TESS_API bool i8mm_available_;
   // If true, then RVV has been detected.
   static TESS_API bool rvv_available_;
 };

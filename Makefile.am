@@ -149,6 +149,7 @@ libtesseract_la_LIBADD += libtesseract_native.la
 # Rules for src/arch.
 
 noinst_HEADERS += src/arch/dotproduct.h
+noinst_HEADERS += src/arch/intsimdmatrixi8mm.h
 noinst_HEADERS += src/arch/intsimdmatrix.h
 noinst_HEADERS += src/arch/simddetect.h
 
@@ -214,6 +215,7 @@ libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
 libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/arch
 libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/lstm
 libtesseract_neon_la_SOURCES = src/arch/intsimdmatrixneon.cpp
+libtesseract_neon_la_SOURCES += src/arch/intsimdmatrixi8mm.cpp
 libtesseract_neon_la_SOURCES += src/arch/dotproductneon.cpp
 libtesseract_neon_la_SOURCES += src/arch/functionsneon.cpp
 libtesseract_la_LIBADD += libtesseract_neon.la
@@ -1214,6 +1216,7 @@ endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
+check_PROGRAMS += convolve_test
 if ENABLE_TRAINING
 check_PROGRAMS += commandlineflags_test
 check_PROGRAMS += dawg_test
@@ -1306,6 +1309,7 @@ if !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += textlineprojection_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += tfile_test
+check_PROGRAMS += thresholder_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1378,6 +1382,10 @@ cleanapi_test_LDADD = $(TESS_LIBS)
 colpartition_test_SOURCES = unittest/colpartition_test.cc
 colpartition_test_CPPFLAGS = $(unittest_CPPFLAGS)
 colpartition_test_LDADD = $(TESS_LIBS)
+
+convolve_test_SOURCES = unittest/convolve_test.cc
+convolve_test_CPPFLAGS = $(unittest_CPPFLAGS)
+convolve_test_LDADD = $(TESS_LIBS)
 
 commandlineflags_test_SOURCES = unittest/commandlineflags_test.cc
 commandlineflags_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1688,6 +1696,10 @@ textlineprojection_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 tfile_test_SOURCES = unittest/tfile_test.cc
 tfile_test_CPPFLAGS = $(unittest_CPPFLAGS)
 tfile_test_LDADD = $(TESS_LIBS)
+
+thresholder_test_SOURCES = unittest/thresholder_test.cc
+thresholder_test_CPPFLAGS = $(unittest_CPPFLAGS)
+thresholder_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)

@@ -19,6 +19,7 @@
 #if defined(__ARM_NEON)
 
 #  include "intsimdmatrix.h"
+#  include "intsimdmatrixi8mm.h"
 #  include "tesstypes.h"
 
 #  include <algorithm>
@@ -40,9 +41,28 @@
 #      define TARGET_DOTPROD __attribute__((target("+dotprod")))
 #    endif
 #  elif defined(__aarch64__) && defined(__GNUC__)
-#    if __GNUC__ >= 10
+#    if __GNUC__ >= 13
 #      define HAVE_NEON_DOTPROD
 #      define TARGET_DOTPROD __attribute__((target("+dotprod")))
+#    elif __GNUC__ >= 10
+// g++ 10 to 12 do not inline the intrinsics of arm_neon.h (built for
+// armv8.2-a+dotprod) into a function with target("+dotprod") if the code is
+// built for an older architecture ("target specific option mismatch"), but
+// accept the full architecture name. That name replaces the architecture and
+// its features, and the static helpers below, which are built for them, are
+// only inlined into the kernel if the kernel has all of them. So the full name
+// is only used for code built for an architecture before Armv8.2 (no FP16),
+// with the crypto extension added if it is enabled.
+#      define HAVE_NEON_DOTPROD
+#      if defined(__ARM_FEATURE_FP16_SCALAR_ARITHMETIC) || \
+          defined(__ARM_FEATURE_FP16_VECTOR_ARITHMETIC)
+#        define TARGET_DOTPROD __attribute__((target("+dotprod")))
+#      elif defined(__ARM_FEATURE_CRYPTO)
+#        define TARGET_DOTPROD \
+          __attribute__((target("arch=armv8.2-a+dotprod+crypto")))
+#      else
+#        define TARGET_DOTPROD __attribute__((target("arch=armv8.2-a+dotprod")))
+#      endif
 #    endif
 #  endif
 
@@ -88,6 +108,16 @@ static inline void WriteResults(int32x4_t result0123, int32x4_t result4567,
   int16x8_t scaled_bias = vmull_s8(bias, bias_scale);
   result0123 = vaddw_s16(result0123, vget_low_s16(scaled_bias));
   result4567 = vaddw_s16(result4567, vget_high_s16(scaled_bias));
+#  if defined(FAST_FLOAT)
+  if (num_out == 8) {
+    // Convert and scale all 8 results in registers. This gives the same
+    // values as the scalar code below (int32 to float, then a multiply).
+    vst1q_f32(v, vmulq_f32(vcvtq_f32_s32(result0123), vld1q_f32(scales)));
+    vst1q_f32(v + 4,
+              vmulq_f32(vcvtq_f32_s32(result4567), vld1q_f32(scales + 4)));
+    return;
+  }
+#  endif
   *v++ = vget_lane_s32(vget_low_s32(result0123), 0) * *scales++;
   if (num_out > 1)
     *v++ = vget_lane_s32(vget_low_s32(result0123), 1) * *scales++;
@@ -246,6 +276,89 @@ static void matrixDotVectorDotProd(int dim1, int dim2, const int8_t *wi,
                          u, v);
 }
 #  endif
+
+#  if defined(__aarch64__)
+// Computes 8 results like PartialMatrixDotVector8(DotProd), but only for the
+// inputs from in_blocks * kNumInputsPerGroup on, and adds the int32 sums of
+// the other inputs from pre (see intsimdmatrixi8mm.h).
+#    if defined(HAVE_NEON_DOTPROD)
+TARGET_DOTPROD
+#    endif
+static void PartialMatrixDotVector8WithSums(const int8_t *__restrict wi,
+                                            const TFloat *__restrict scales,
+                                            const int8_t *__restrict u,
+                                            int in_blocks, int num_blocks,
+                                            const int32_t *__restrict pre,
+                                            TFloat *__restrict v, int num_out) {
+  int32x4_t result0 = vdupq_n_s32(0);
+  int32x4_t result1 = result0;
+  int32x4_t result2 = result0;
+  int32x4_t result3 = result0;
+  int32x4_t result4 = result0;
+  int32x4_t result5 = result0;
+  int32x4_t result6 = result0;
+  int32x4_t result7 = result0;
+  wi += in_blocks * kNumInputsPerGroup * kNumOutputsPerRegister;
+  u += in_blocks * kNumInputsPerGroup;
+  for (int b = in_blocks; b < num_blocks; ++b) {
+    int8x16_t vu = vld1q_s8(u);
+#    if defined(HAVE_NEON_DOTPROD)
+    result0 = vdotq_s32(result0, vld1q_s8(wi), vu);
+    result1 = vdotq_s32(result1, vld1q_s8(wi + 16 * 1), vu);
+    result2 = vdotq_s32(result2, vld1q_s8(wi + 16 * 2), vu);
+    result3 = vdotq_s32(result3, vld1q_s8(wi + 16 * 3), vu);
+    result4 = vdotq_s32(result4, vld1q_s8(wi + 16 * 4), vu);
+    result5 = vdotq_s32(result5, vld1q_s8(wi + 16 * 5), vu);
+    result6 = vdotq_s32(result6, vld1q_s8(wi + 16 * 6), vu);
+    result7 = vdotq_s32(result7, vld1q_s8(wi + 16 * 7), vu);
+#    else
+    int8x8_t vu_low = vget_low_s8(vu);
+    int8x8_t vu_high = vget_high_s8(vu);
+    result0 = AddProducts(result0, vld1q_s8(wi), vu_low, vu_high);
+    result1 = AddProducts(result1, vld1q_s8(wi + 16 * 1), vu_low, vu_high);
+    result2 = AddProducts(result2, vld1q_s8(wi + 16 * 2), vu_low, vu_high);
+    result3 = AddProducts(result3, vld1q_s8(wi + 16 * 3), vu_low, vu_high);
+    result4 = AddProducts(result4, vld1q_s8(wi + 16 * 4), vu_low, vu_high);
+    result5 = AddProducts(result5, vld1q_s8(wi + 16 * 5), vu_low, vu_high);
+    result6 = AddProducts(result6, vld1q_s8(wi + 16 * 6), vu_low, vu_high);
+    result7 = AddProducts(result7, vld1q_s8(wi + 16 * 7), vu_low, vu_high);
+#    endif
+    u += kNumInputsPerGroup;
+    wi += kNumInputsPerGroup * kNumOutputsPerRegister;
+  }
+  // The int32 sums are exact, so the order of the additions does not matter.
+  int32x4_t result0123 = vaddq_s32(
+      HorizontalSums(result0, result1, result2, result3), vld1q_s32(pre));
+  int32x4_t result4567 = vaddq_s32(
+      HorizontalSums(result4, result5, result6, result7), vld1q_s32(pre + 4));
+  WriteResults(result0123, result4567, wi, scales, v, num_out);
+}
+
+void MatrixDotVectorWithSumsNEON(int dim1, int dim2, const int8_t *wi,
+                                 const TFloat *scales, int in_blocks,
+                                 const int32_t *pre, const int8_t *u,
+                                 TFloat *v) {
+  const int num_out = dim1;
+  const int num_in = dim2 - 1;
+  const int rounded_num_in = IntSimdMatrix::Roundup(num_in, kNumInputsPerGroup);
+  const int num_blocks = rounded_num_in / kNumInputsPerGroup;
+  const int group_size = kNumOutputsPerRegister * kMaxOutputRegisters;
+  const int w_step = (rounded_num_in + 1) * group_size;
+  int output = 0;
+  for (; output + group_size <= num_out; output += group_size) {
+    PartialMatrixDotVector8WithSums(wi, scales, u, in_blocks, num_blocks, pre,
+                                    v, kNumOutputsPerRegister);
+    wi += w_step;
+    scales += group_size;
+    v += group_size;
+    pre += group_size;
+  }
+  if (output < num_out) {
+    PartialMatrixDotVector8WithSums(wi, scales, u, in_blocks, num_blocks, pre,
+                                    v, num_out & (kNumOutputsPerRegister - 1));
+  }
+}
+#  endif // __aarch64__
 
 // The weights are in the same order as for intSimdMatrixNEON.
 const IntSimdMatrix IntSimdMatrix::intSimdMatrixNEONDotProd = {

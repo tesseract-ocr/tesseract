@@ -24,6 +24,10 @@
 #include "image.h"   // for Image
 #include "otsuthr.h"
 #include "thresholder.h"
+
+#if defined(TESSERACT_THRESHOLD_NEON)
+#  include <arm_neon.h>
+#endif
 #include "tprintf.h" // for tprintf
 
 #include <tesseract/baseapi.h> // for api->GetIntVariable()
@@ -409,6 +413,147 @@ void ImageThresholder::OtsuThresholdRectToPix(Image src_pix, Image *out_pix) con
 /// from the class, using thresholds/hi_values to the output pix.
 /// NOTE that num_channels is the size of the thresholds and hi_values
 // arrays and also the bytes per pixel in src_pix.
+#if defined(TESSERACT_THRESHOLD_NEON)
+// NEON path of ThresholdRectToPix for one 8-bit channel. A pixel is black when
+// (pixel > threshold) == black_if_greater, exactly as the scalar loop decides.
+// Leptonica stores 8-bit pixels big-endian within each 32-bit word and 1-bit
+// pixels MSB-first, so 32 source pixels become one destination word.
+void ImageThresholder::ThresholdRowsGray8NEON(const uint32_t *srcdata,
+                                              int src_wpl, uint32_t *pixdata,
+                                              int wpl, int threshold,
+                                              bool black_if_greater) const {
+  const uint8x16_t vthr =
+      vdupq_n_u8(static_cast<uint8_t>(threshold < 0     ? 0
+                                      : threshold > 255 ? 255
+                                                        : threshold));
+  static const uint8_t kBitWeights[16] = {128, 64, 32, 16, 8, 4, 2, 1,
+                                          128, 64, 32, 16, 8, 4, 2, 1};
+  const uint8x16_t weights = vld1q_u8(kBitWeights);
+  // Source bytes of a row in pixel order: byte-reverse each 32-bit word (the
+  // little-endian equivalent of GET_DATA_BYTE's n ^ 3 addressing).
+  const int w0 = rect_left_ >> 2;
+  const int off = rect_left_ & 3;
+  const int nbytes = ((off + rect_width_ + 3) >> 2) << 2;
+  std::vector<uint8_t> tmp(nbytes + 32);
+  const uint8_t *row = tmp.data() + off;
+  for (int y = 0; y < rect_height_; ++y) {
+    const uint32_t *linedata = srcdata + (y + rect_top_) * src_wpl;
+    const uint8_t *src8 = reinterpret_cast<const uint8_t *>(linedata + w0);
+    int k = 0;
+    for (; k + 16 <= nbytes; k += 16) {
+      vst1q_u8(&tmp[k], vrev32q_u8(vld1q_u8(src8 + k)));
+    }
+    for (; k < nbytes; k += 4) {
+      tmp[k] = src8[k + 3];
+      tmp[k + 1] = src8[k + 2];
+      tmp[k + 2] = src8[k + 1];
+      tmp[k + 3] = src8[k];
+    }
+    uint32_t *pixline = pixdata + y * wpl;
+    int x = 0;
+    for (; x + 32 <= rect_width_; x += 32) {
+      uint8x16_t a = vld1q_u8(row + x);
+      uint8x16_t b = vld1q_u8(row + x + 16);
+      uint8x16_t ma, mb;
+      if (threshold < 0) {
+        ma = vdupq_n_u8(0xff);
+        mb = ma;
+      } else if (threshold > 255) {
+        ma = vdupq_n_u8(0);
+        mb = ma;
+      } else {
+        ma = vcgtq_u8(a, vthr);
+        mb = vcgtq_u8(b, vthr);
+      }
+      if (!black_if_greater) {
+        ma = vmvnq_u8(ma);
+        mb = vmvnq_u8(mb);
+      }
+      ma = vandq_u8(ma, weights);
+      mb = vandq_u8(mb, weights);
+      const uint32_t b0 = vaddv_u8(vget_low_u8(ma));
+      const uint32_t b1 = vaddv_u8(vget_high_u8(ma));
+      const uint32_t b2 = vaddv_u8(vget_low_u8(mb));
+      const uint32_t b3 = vaddv_u8(vget_high_u8(mb));
+      pixline[x >> 5] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+    }
+    for (; x < rect_width_; ++x) {
+      const int pixel = row[x];
+      if ((pixel > threshold) == black_if_greater) {
+        Image::setDataBit(pixline, x);
+      } else {
+        Image::clearDataBit(pixline, x);
+      }
+    }
+  }
+}
+#endif
+
+#if defined(TESSERACT_THRESHOLD_NEON)
+// NEON path of ThresholdRectToPix for 32 bpp images (num_channels == 4): a
+// pixel is black if any channel c with hi_values[c] >= 0 has (pixel >
+// thresholds[c]) == (hi_values[c] == 0), as in the scalar loop. Channel c of a
+// pixel is byte (c ^ 3) of its little-endian word, so vld4q deinterleaves 16
+// pixels into per-channel vectors.
+void ImageThresholder::ThresholdRowsRGBA32NEON(
+    const uint32_t *srcdata, int src_wpl, uint32_t *pixdata, int wpl,
+    const std::vector<int> &thresholds,
+    const std::vector<int> &hi_values) const {
+  static const uint8_t kBitWeights[16] = {128, 64, 32, 16, 8, 4, 2, 1,
+                                          128, 64, 32, 16, 8, 4, 2, 1};
+  const uint8x16_t weights = vld1q_u8(kBitWeights);
+  uint8x16_t thr[4];
+  for (int c = 0; c < 4; ++c) {
+    thr[c] =
+        vdupq_n_u8(static_cast<uint8_t>(hi_values[c] >= 0 ? thresholds[c] : 0));
+  }
+  auto black16 = [&](const uint8_t *p) {
+    const uint8x16x4_t v = vld4q_u8(p);
+    uint8x16_t black = vdupq_n_u8(0);
+    for (int c = 0; c < 4; ++c) {
+      if (hi_values[c] < 0) {
+        continue;
+      }
+      uint8x16_t m = vcgtq_u8(v.val[c ^ 3], thr[c]);
+      if (hi_values[c] != 0) {
+        m = vmvnq_u8(m);
+      }
+      black = vorrq_u8(black, m);
+    }
+    const uint8x16_t w = vandq_u8(black, weights);
+    return (static_cast<uint32_t>(vaddv_u8(vget_low_u8(w))) << 8) |
+           vaddv_u8(vget_high_u8(w));
+  };
+  for (int y = 0; y < rect_height_; ++y) {
+    const uint32_t *linedata = srcdata + (y + rect_top_) * src_wpl;
+    const uint8_t *src8 =
+        reinterpret_cast<const uint8_t *>(linedata + rect_left_);
+    uint32_t *pixline = pixdata + y * wpl;
+    int x = 0;
+    for (; x + 32 <= rect_width_; x += 32) {
+      pixline[x >> 5] =
+          (black16(src8 + 4 * x) << 16) | black16(src8 + 4 * x + 64);
+    }
+    for (; x < rect_width_; ++x) {
+      bool white_result = true;
+      for (int ch = 0; ch < 4; ++ch) {
+        int pixel = Image::getDataByte(linedata, (x + rect_left_) * 4 + ch);
+        if (hi_values[ch] >= 0 &&
+            (pixel > thresholds[ch]) == (hi_values[ch] == 0)) {
+          white_result = false;
+          break;
+        }
+      }
+      if (white_result) {
+        Image::clearDataBit(pixline, x);
+      } else {
+        Image::setDataBit(pixline, x);
+      }
+    }
+  }
+}
+#endif
+
 void ImageThresholder::ThresholdRectToPix(Image src_pix, int num_channels, const std::vector<int> &thresholds,
                                           const std::vector<int> &hi_values, Image *pix) const {
   *pix = pixCreate(rect_width_, rect_height_, 1);
@@ -418,6 +563,25 @@ void ImageThresholder::ThresholdRectToPix(Image src_pix, int num_channels, const
   uint32_t *srcdata = pixGetData(src_pix);
   pixSetXRes(*pix, pixGetXRes(src_pix));
   pixSetYRes(*pix, pixGetYRes(src_pix));
+#if defined(TESSERACT_THRESHOLD_NEON)
+  if (num_channels == 1 && hi_values[0] >= 0) {
+    ThresholdRowsGray8NEON(srcdata, src_wpl, pixdata, wpl, thresholds[0],
+                           hi_values[0] == 0);
+    return;
+  }
+  if (num_channels == 4 && [&] {
+        for (int c = 0; c < 4; ++c) {
+          if (hi_values[c] >= 0 && (thresholds[c] < 0 || thresholds[c] > 255)) {
+            return false;
+          }
+        }
+        return true;
+      }()) {
+    ThresholdRowsRGBA32NEON(srcdata, src_wpl, pixdata, wpl, thresholds,
+                            hi_values);
+    return;
+  }
+#endif
   for (int y = 0; y < rect_height_; ++y) {
     const uint32_t *linedata = srcdata + (y + rect_top_) * src_wpl;
     uint32_t *pixline = pixdata + y * wpl;

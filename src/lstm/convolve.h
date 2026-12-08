@@ -28,11 +28,22 @@ namespace tesseract {
 // Makes each time-step deeper by stacking inputs over its rectangle. Does not
 // affect the size of its input. Achieves this by bringing in random values in
 // out-of-input areas.
-class Convolve : public Network {
+class TESS_API Convolve : public Network {
+  // Writes the inputs of the rectangle around a timestep to the output.
+  void CopyPatch(const NetworkIO &input, const StrideMap::Index &dest_index,
+                 NetworkIO *output);
+#if defined(__aarch64__)
+  // aarch64 fast path of Forward for a 3x3 window of one channel (see
+  // convolve.cpp). Returns false if it cannot be used.
+  bool ForwardPatches3x3(const NetworkIO &input, NetworkIO *output);
+  template <typename T>
+  void ForwardPatches3x3T(const NetworkIO &input, int h, int w,
+                          NetworkIO *output);
+#endif
+
 public:
   // The area of convolution is 2*half_x + 1 by 2*half_y + 1, forcing it to
   // always be odd, so the center is the current pixel.
-  TESS_API
   Convolve(const std::string &name, int ni, int half_x, int half_y);
   ~Convolve() override = default;
 

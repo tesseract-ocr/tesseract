@@ -17,6 +17,8 @@
 #ifndef TESSERACT_LSTM_STRIDEMAP_H_
 #define TESSERACT_LSTM_STRIDEMAP_H_
 
+#include <tesseract/export.h> // for TESS_API
+
 #include <cstring>
 #include <vector>
 
@@ -38,10 +40,10 @@ enum FlexDimensions {
 
 // Encapsulation of information relating to the mapping from [batch][y][x] to
 // the first index into the 2-d array underlying a NetworkIO.
-class StrideMap {
+class TESS_API StrideMap {
 public:
   // Class holding the non-depth indices.
-  class Index {
+  class TESS_API Index {
   public:
     explicit Index(const StrideMap &stride_map) : stride_map_(&stride_map) {
       InitToFirst();

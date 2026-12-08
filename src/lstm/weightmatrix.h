@@ -146,6 +146,17 @@ public:
   // input.
   void InitFloatFromInt();
   void MatrixDotVector(const int8_t *u, TFloat *v) const;
+#if defined(__aarch64__)
+  // Split of the int8 MatrixDotVector for aarch64 (see intsimdmatrixi8mm.h),
+  // only valid with the NEON weight layout: InputSums computes the int32 sums
+  // of the inputs of the first in_blocks blocks of 16 inputs for num_t
+  // vectors u + t * u_stride, MatrixDotVectorWithSums completes the product
+  // for one vector.
+  void InputSums(int in_blocks, const int8_t *u, int u_stride, int num_t,
+                 int32_t *out, int out_stride) const;
+  void MatrixDotVectorWithSums(int in_blocks, const int32_t *pre,
+                               const int8_t *u, TFloat *v) const;
+#endif
   // MatrixDotVector for peep weights, MultiplyAccumulate adds the
   // component-wise products of *this[0] and v to inout.
   void MultiplyAccumulate(const TFloat *v, TFloat *inout);

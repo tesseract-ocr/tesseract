@@ -18,7 +18,9 @@
 
 #include "include_gunit.h"
 
+#include "helpers.h" // for TRand
 #include "input.h"
+#include "intsimdmatrix.h"
 #include "lstm.h"
 #include "network.h" // for Network, NetworkType
 #include "networkio.h"
@@ -234,6 +236,86 @@ TEST(LstmLayerTest, AcceptsValidFullyConnectedSoftmaxChild) {
     layer.Forward(false, input, nullptr, &scratch, &output);
     EXPECT_EQ(output.NumFeatures(), 4);
     EXPECT_EQ(output.Width(), input.Width());
+  }
+}
+
+// Runs an int8 1-D LSTM layer on the first `images` images of `values`
+// (each of height x width timesteps with ni features). The weights only depend
+// on the arguments. `simd` selects the matrix product code for the whole run,
+// nullptr for the generic C++ code.
+NetworkIO RunIntLstm(NetworkType type, int ni, int ns, int height, int width,
+                     int images, const std::vector<int8_t> &values,
+                     const IntSimdMatrix *simd) {
+  const IntSimdMatrix *saved = IntSimdMatrix::intSimdMatrix;
+  IntSimdMatrix::intSimdMatrix = simd;
+  TRand random;
+  LSTM layer("LSTM", ni, ns, ns, false, type);
+  layer.InitWeights(0.5f, &random);
+  layer.SetEnableTraining(TS_DISABLED);
+  layer.ConvertToInt();
+  StrideMap stride_map;
+  stride_map.SetStride(
+      std::vector<std::pair<int, int>>(images, {height, width}));
+  NetworkIO input;
+  input.ResizeToMap(true, stride_map, ni);
+  for (int t = 0; t < images * height * width; ++t) {
+    for (int i = 0; i < ni; ++i) {
+      input.mutable_i(t)[i] = values[t * ni + i];
+    }
+  }
+  NetworkScratch scratch;
+  NetworkIO output;
+  layer.Forward(false, input, nullptr, &scratch, &output);
+  IntSimdMatrix::intSimdMatrix = saved;
+  return output;
+}
+
+// Compares the int8 LSTM with the selected SIMD code and the generic code,
+// for one image (on aarch64 with i8mm, LSTM::ForwardRows advances all rows
+// together) and for a batch of two images (on aarch64 with i8mm, the products
+// with the inputs are computed for all timesteps first). The outputs must be
+// identical.
+void ExpectSameAsGeneric(NetworkType type, int ni, int ns, int height,
+                         int width) {
+  TRand random;
+  std::vector<int8_t> values(2 * height * width * ni);
+  for (auto &value : values) {
+    value = static_cast<int8_t>(random.IntRand() % 255 - 127);
+  }
+  for (int images : {1, 2}) {
+    NetworkIO expected =
+        RunIntLstm(type, ni, ns, height, width, images, values, nullptr);
+    NetworkIO output = RunIntLstm(type, ni, ns, height, width, images, values,
+                                  IntSimdMatrix::intSimdMatrix);
+    ASSERT_EQ(ns, expected.NumFeatures());
+    ASSERT_EQ(ns, output.NumFeatures());
+    ASSERT_EQ(images * (type == NT_LSTM_SUMMARY ? height : height * width),
+              output.Width());
+    ASSERT_EQ(expected.Width(), output.Width());
+    for (int t = 0; t < output.Width(); ++t) {
+      for (int f = 0; f < ns; ++f) {
+        ASSERT_EQ(expected.i(t)[f], output.i(t)[f])
+            << "type=" << type << " ni=" << ni << " ns=" << ns
+            << " height=" << height << " width=" << width
+            << " images=" << images << " t=" << t << " f=" << f;
+      }
+    }
+  }
+}
+
+TEST(LstmLayerTest, SameResultsAsGenericCode) {
+  for (NetworkType type : {NT_LSTM, NT_LSTM_SUMMARY}) {
+    // ni below, at and above blocks of 16 inputs; ns with and without
+    // padding to a multiple of 8 outputs.
+    for (int ni : {5, 16, 20, 48}) {
+      for (int ns : {8, 12, 16}) {
+        for (int height : {1, 2, 3, 9}) {
+          for (int width : {1, 2, 7}) {
+            ExpectSameAsGeneric(type, ni, ns, height, width);
+          }
+        }
+      }
+    }
   }
 }
 
