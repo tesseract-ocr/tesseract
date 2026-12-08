@@ -35,6 +35,10 @@ set(TESSERACT_SRC_ARCH_AVX512F
     src/arch/dotproductavx512.cpp
 )
 
+set(TESSERACT_SRC_ARCH_AVX512VNNI
+    src/arch/intsimdmatrixavx512vnni.cpp
+)
+
 set(TESSERACT_SRC_ARCH_FMA
     src/arch/dotproductfma.cpp
 )
