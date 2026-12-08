@@ -73,4 +73,28 @@ TEST_F(ColPartitionTest, IsInSameColumnAsPartialOverlap) {
   EXPECT_TRUE(b.IsInSameColumnAs(a));
 }
 
+TEST_F(ColPartitionTest, LeaderComputesMedianLimits) {
+  ColPartition part(BRT_UNKNOWN, ICOORD(0, 1));
+  BLOBNBOX *dots[10];
+  int x = 0;
+  for (auto &dot : dots) {
+    dot = new BLOBNBOX;
+    dot->set_bounding_box(TBOX(x, 100, x + 4, 104));
+    part.AddBox(dot);
+    x += 9;
+  }
+
+  EXPECT_TRUE(part.MarkAsLeaderIfMonospaced());
+  EXPECT_EQ(BTFT_LEADER, part.flow());
+  EXPECT_EQ(BRT_TEXT, part.blob_type());
+  for (auto *dot : dots) {
+    EXPECT_EQ(BTFT_LEADER, dot->flow());
+  }
+  // Histogram medians can round up by one pixel.
+  EXPECT_NEAR(104, part.median_top(), 1);
+  EXPECT_NEAR(100, part.median_bottom(), 1);
+  EXPECT_EQ(4, static_cast<int64_t>(part.median_top()) - part.median_bottom());
+  part.DeleteBoxes();
+}
+
 } // namespace tesseract
