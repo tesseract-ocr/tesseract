@@ -119,6 +119,11 @@ public:
     ASSERT_HOST(int_mode_);
     return i_[t];
   }
+  // Accessor to a timestep of the int matrix for writing.
+  int8_t *mutable_i(int t) {
+    ASSERT_HOST(int_mode_);
+    return i_[t];
+  }
   bool int_mode() const {
     return int_mode_;
   }
