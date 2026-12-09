@@ -13,7 +13,11 @@
 #include <utility> // for std::move
 #include <vector>
 
+#include <allheaders.h> // for pixCreate, pixEqual
+
+#include "image.h"
 #include "imagedata.h"
+#include "serialis.h" // for TFile
 #include "include_gunit.h"
 #include "log.h"
 
@@ -86,6 +90,75 @@ TEST_F(ImagedataTest, CachesProperly) {
       EXPECT_STREQ(page_texts[page].c_str(), imagedata->transcription().c_str());
     }
   }
+}
+
+TEST_F(ImagedataTest, KeepsPixUntilSerialized) {
+  // This test verifies that an ImageData which was made from a Pix keeps
+  // that Pix without encoding it, and that the image survives a round trip
+  // through a file.
+  const int kWidth = 100;
+  const int kHeight = 40;
+  Image pix = pixCreate(kWidth, kHeight, 8);
+  ASSERT_NE(pix, nullptr);
+  for (int y = 0; y < kHeight; ++y) {
+    for (int x = 0; x < kWidth; ++x) {
+      pixSetPixel(pix, x, y, (3 * x + 5 * y) % 256);
+    }
+  }
+  Image expected = pix.copy();
+  // The ImageData takes the ownership of pix.
+  auto *imagedata = new ImageData(false, pix);
+  EXPECT_EQ(int64_t{4} * pixGetWpl(pix) * kHeight, imagedata->MemoryUsed());
+  // GetPix returns a new reference to the same image.
+  Image shared = imagedata->GetPix();
+  EXPECT_EQ(static_cast<Pix *>(pix), static_cast<Pix *>(shared));
+  shared.destroy();
+  l_int32 same = 0;
+  // Write it to a file.
+  DocumentData write_doc("My document");
+  write_doc.AddPageToDocument(imagedata);
+  std::string filename = file::JoinPath(FLAGS_test_tmpdir, "pixdata.lstmf");
+  ASSERT_TRUE(write_doc.SaveDocument(filename.c_str(), nullptr));
+  // Read it back and compare the images.
+  DocumentData read_doc("My document");
+  ASSERT_TRUE(read_doc.LoadDocument(filename.c_str(), 0, 0, nullptr));
+  const ImageData *read_data = read_doc.GetPage(0);
+  ASSERT_NE(nullptr, read_data);
+  Image read_pix = read_data->GetPix();
+  ASSERT_NE(read_pix, nullptr);
+  same = 0;
+  EXPECT_EQ(0, pixEqual(read_pix, expected, &same));
+  EXPECT_EQ(1, same);
+  read_pix.destroy();
+  // Reading into an ImageData which holds a pix replaces that pix.
+  ImageData replaced(false, pixCreate(kWidth / 2, kHeight / 2, 8));
+  TFile fp;
+  int pages = 0;
+  uint8_t non_null = 0;
+  ASSERT_TRUE(fp.Open(filename.c_str(), nullptr));
+  ASSERT_TRUE(fp.DeSerializeSize(&pages));
+  ASSERT_EQ(1, pages);
+  ASSERT_TRUE(fp.DeSerialize(&non_null));
+  ASSERT_NE(0, non_null);
+  ASSERT_TRUE(replaced.DeSerialize(&fp));
+  Image replaced_pix = replaced.GetPix();
+  ASSERT_NE(replaced_pix, nullptr);
+  same = 0;
+  EXPECT_EQ(0, pixEqual(replaced_pix, expected, &same));
+  EXPECT_EQ(1, same);
+  replaced_pix.destroy();
+  // Setting the pix which is already held must neither use it after it was
+  // destroyed nor destroy it twice.
+  Image held = expected.copy();
+  ImageData same_pix(false, held);
+  same_pix.SetPix(held);
+  Image stored = same_pix.GetPix();
+  ASSERT_NE(stored, nullptr);
+  same = 0;
+  EXPECT_EQ(0, pixEqual(stored, expected, &same));
+  EXPECT_EQ(1, same);
+  stored.destroy();
+  expected.destroy();
 }
 
 TEST_F(ImagedataTest, CachesMultiDocs) {
