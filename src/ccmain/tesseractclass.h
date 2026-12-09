@@ -50,6 +50,7 @@
 
 #include <cstdint> // for int16_t, int32_t, uint16_t
 #include <cstdio>  // for FILE
+#include <memory>  // for std::unique_ptr
 
 namespace tesseract {
 
@@ -991,10 +992,10 @@ public:
   void ambigs_classify_and_output(const char *label, PAGE_RES_IT *pr_it, FILE *output_file);
 
 private:
-  // The filename of a backup config file. If not null, then we currently
-  // have a temporary debug config file loaded, and backup_config_file_
-  // will be loaded, and set to null when debug is complete.
-  const char *backup_config_file_;
+  // The backup of the debug params. If not null, then we currently
+  // have a temporary debug config file loaded, and backup_config_
+  // will be restored, and set to null when debug is complete.
+  std::unique_ptr<ParamsBackup> backup_config_;
   // The filename of a config file to read when processing a debug word.
   std::string word_config_;
   // Image used for input to layout analysis and tesseract recognition.
