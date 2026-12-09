@@ -634,8 +634,11 @@ bool TessPDFRenderer::BeginDocumentHandler() {
   const std::string tounicode = cmap.str();
   len = tounicode.size();
 #ifndef NO_PDF_COMPRESSION
-  comp = zlibCompress(reinterpret_cast<const unsigned char *>(tounicode.data()), tounicode.size(),
-                      &len);
+  // Leptonica 1.80 declares zlibCompress's first parameter as non-const
+  // l_uint8 *, while 1.81+ declares it const. zlibCompress only reads
+  // its input, so casting away const supports both signatures.
+  comp = zlibCompress(reinterpret_cast<l_uint8 *>(const_cast<char *>(tounicode.data())),
+                      tounicode.size(), &len);
   if (comp == nullptr) {
     return false;
   }
