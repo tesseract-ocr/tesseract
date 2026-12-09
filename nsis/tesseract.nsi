@@ -172,7 +172,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MULTIUSER_INSTALLMODE_COMMANDLINE
 !define MULTIUSER_INSTALLMODE_INSTDIR ${PRODUCT_NAME}
 !define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_KEY "${REGKEY}"
-!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUE "Path"
+!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUENAME "Path"
 !ifdef W64
 !define MULTIUSER_USE_PROGRAMFILES64
 !endif
@@ -192,7 +192,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION ShowReadme
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Show README"
 !endif
-!define MUI_STARTMENUPAGE_REGISTRY_ROOT HKLM
+!define MUI_STARTMENUPAGE_REGISTRY_ROOT SHCTX
 !define MUI_STARTMENUPAGE_REGISTRY_KEY ${REGKEY}
 !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME StartMenuGroup
 !define MUI_STARTMENUPAGE_DEFAULTFOLDER ${PRODUCT_NAME}
@@ -306,24 +306,31 @@ Section -post SEC0001
 !ifdef W64
   SetRegView 64
 !endif
-  ;Store installation folder - we always use HKLM!
-  WriteRegStr HKLM "${REGKEY}" "Path" "$INSTDIR"
-  WriteRegStr HKLM "${REGKEY}" "Mode" $MultiUser.InstallMode
-  WriteRegStr HKLM "${REGKEY}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKLM "${REGKEY}" "CurrentVersion" "${VERSION}"
-  WriteRegStr HKLM "${REGKEY}" "Uninstaller" "${UNINST_EXE}"
+  ; Store installation folder.
+  ; SHCTX is HKLM for an installation for all users and HKCU for an
+  ; installation for the current user, which must not need administrator
+  ; rights. MultiUser.nsh selects it together with the shell folders.
+  WriteRegStr SHCTX "${REGKEY}" "Path" "$INSTDIR"
+  WriteRegStr SHCTX "${REGKEY}" "Mode" $MultiUser.InstallMode
+  ; MultiUser.nsh reads this value to get the default mode of the
+  ; installer and the mode of the uninstaller.
+  WriteRegStr SHCTX "${REGKEY}" \
+    "${MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME}" $MultiUser.InstallMode
+  WriteRegStr SHCTX "${REGKEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr SHCTX "${REGKEY}" "CurrentVersion" "${VERSION}"
+  WriteRegStr SHCTX "${REGKEY}" "Uninstaller" "${UNINST_EXE}"
   ;WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\tesseract.exe" "$INSTDIR\tesseract.exe"
   ;WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Tesseract-OCR" "$INSTDIR\tesseract.exe"
   ; Register to Add/Remove program in control panel
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME} - open source OCR engine"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
-  WriteRegStr HKLM "${UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "${UNINST_EXE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" "${UNINST_EXE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"${UNINST_EXE}" /S'
-  WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
-  WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME} - open source OCR engine"
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "${UNINST_EXE}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "UninstallString" "${UNINST_EXE}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "QuietUninstallString" '"${UNINST_EXE}" /S'
+  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoRepair" 1
   ;Create uninstaller
   WriteUninstaller "${UNINST_EXE}"
   ;ExecShell "open" "https://github.com/tesseract-ocr/tesseract"
@@ -1237,15 +1244,13 @@ Section -un.Main UNSEC0000
   Delete "$SMPROGRAMS\${PRODUCT_NAME}\*.*"
   RMDir  "$SMPROGRAMS\${PRODUCT_NAME}"
   DetailPrint "Removing registry info"
-  DeleteRegKey HKLM "Software\Tesseract-OCR"
+  ; SHCTX is HKLM or HKCU, see un.onInit.
+  DeleteRegKey SHCTX "${REGKEY}"
   SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=1000
 
   # remove the Add/Remove information
-  DeleteRegKey HKLM "${UNINST_KEY}"
+  DeleteRegKey SHCTX "${UNINST_KEY}"
   Delete "${UNINST_EXE}"
-  DeleteRegValue HKLM "${REGKEY}" Path
-  DeleteRegKey /IfEmpty HKLM "${REGKEY}\Components"
-  DeleteRegKey /IfEmpty HKLM "${REGKEY}"
   Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\*.exe"
   Delete "$INSTDIR\*.html"
@@ -1264,14 +1269,6 @@ FunctionEnd
 Function PageLeaveReinstall
 
 FunctionEnd
-
-!macro REMOVE_REGKEY OLD_KEY
-  StrCmp ${OLD_KEY} HKLM 0 +3
-    DeleteRegKey HKLM "${REGKEY}"
-    Goto End
-  DeleteRegKey HKCU "${REGKEY}"
-  End:
-!macroend
 
 Function .onInit
 !ifdef W64
@@ -1295,20 +1292,33 @@ Function .onInit
       "Tesseract-ocr version $R0 is installed (in $OLD_KEY)! Do you want to uninstall it first?$\nUninstall will delete all files in '$INSTDIR'!" \
        /SD IDYES IDNO SkipUnInstall IDYES UnInstall
   UnInstall:
+    ; $R2 is the directory of the installed version. It can be different
+    ; from $INSTDIR, which is the default for the current install mode.
     StrCmp $OLD_KEY "HKLM" UnInst_hklm
        DetailPrint "Uninstall: current user"
        readRegStr $R1 HKCU "${UNINST_KEY}" "UninstallString"
+       readRegStr $R2 HKCU "${REGKEY}" "InstallDir"
        Goto try_uninstall
     UnInst_hklm:
        DetailPrint "UnInstall: all users"
        readRegStr $R1 HKLM "${UNINST_KEY}" "UninstallString"
+       readRegStr $R2 HKLM "${REGKEY}" "InstallDir"
     try_uninstall:
+      StrCmp $R2 "" 0 +2
+        StrCpy $R2 $INSTDIR
+      ; A silent installer must not show the dialogs of the uninstaller.
+      IfSilent 0 +2
+        StrCpy $R1 "$R1 /S"
       ClearErrors
-      ExecWait '$R1 _?=$INSTDIR'$0
+      ExecWait '$R1 _?=$R2' $0
       ; Check if unstaller finished ok. If yes, then try to remove it from installer.
-      StrCmp $0 0 0 +3
-        !insertmacro REMOVE_REGKEY ${OLD_KEY}
+      StrCmp $0 0 0 uninstall_failed
+        StrCmp $OLD_KEY "HKLM" 0 +3
+          DeleteRegKey HKLM "${REGKEY}"
+          Goto SkipUnInstall
+        DeleteRegKey HKCU "${REGKEY}"
         Goto SkipUnInstall
+      uninstall_failed:
       messagebox mb_ok "Uninstaller failed:\n$0\n\nYou need to remove program manually."
   SkipUnInstall:
     ;InitPluginsDir
@@ -1498,6 +1508,19 @@ FunctionEnd
 Function un.onInit
   !insertmacro MUI_LANGDLL_DISPLAY
   !insertmacro MULTIUSER_UNINIT
+  ; An installation for all users and an installation for the current user
+  ; can exist at the same time. Select the mode of the installation which
+  ; this uninstaller belongs to, so that it removes the right shortcuts and
+  ; the right registry keys (SHCTX).
+!ifdef W64
+  SetRegView 64
+!endif
+  ReadRegStr $R0 HKCU "${REGKEY}" "InstallDir"
+  StrCmp $R0 $INSTDIR 0 +2
+    Call un.MultiUser.InstallMode.CurrentUser
+  ReadRegStr $R0 HKLM "${REGKEY}" "InstallDir"
+  StrCmp $R0 $INSTDIR 0 +2
+    Call un.MultiUser.InstallMode.AllUsers
   ;!insertmacro SELECT_UNSECTION Main ${UNSEC0000}
   ;!insertmacro MUI_UNGETLANGUAGE
 FunctionEnd
