@@ -65,6 +65,8 @@ public:
   // Takes ownership of the pix.
   ImageData(bool vertical, Image pix);
   ~ImageData();
+  ImageData(const ImageData &) = delete;
+  ImageData &operator=(const ImageData &) = delete;
 
   // Builds and returns an ImageData from the basic data. Note that imagedata,
   // truth_text, and box_text are all the actual file data, NOT filenames.
@@ -92,9 +94,6 @@ public:
   void set_page_number(int num) {
     page_number_ = num;
   }
-  const std::vector<char> &image_data() const {
-    return image_data_;
-  }
   const std::string &language() const {
     return language_;
   }
@@ -118,6 +117,7 @@ public:
   // which requires more memory.
   void SetPix(Image pix);
   // Returns the Pix image for *this. Must be pixDestroyed after use.
+  // The Pix can share its data with *this, so it must not be modified.
   Image GetPix() const;
   // Gets anything and everything with a non-nullptr pointer, prescaled to a
   // given target_height (if 0, then the original image height), and aligned.
@@ -128,7 +128,9 @@ public:
   Image PreScale(int target_height, int max_height, float *scale_factor, int *scaled_width,
                 int *scaled_height, std::vector<TBOX> *boxes) const;
 
-  int MemoryUsed() const;
+  // Returns the memory which is used for the image: the size of the raster
+  // for an image which was not encoded, else the size of the encoded image.
+  int64_t MemoryUsed() const;
 
   // Draws the data in a new window.
   void Display() const;
@@ -152,12 +154,11 @@ private:
 private:
   std::string imagefilename_; // File to read image from.
   int32_t page_number_;  // Page number if multi-page tif or -1.
-  // see https://github.com/tesseract-ocr/tesseract/pull/2965
-  // EP: reconsider for tess6.0/opencv
-#ifdef TESSERACT_IMAGEDATA_AS_PIX
+  // Image which was not encoded. It is set by the constructor which takes
+  // a pix (and by SetPix if TESSERACT_IMAGEDATA_AS_PIX is defined, see
+  // https://github.com/tesseract-ocr/tesseract/pull/2965).
   Image internal_pix_;
-#endif
-  std::vector<char> image_data_;  // PNG/PNM file data.
+  std::vector<char> image_data_;  // PNG/PNM file data (unless internal_pix_).
   std::string language_;          // Language code for image.
   std::string transcription_;     // UTF-8 ground truth of image.
   std::vector<TBOX> boxes_;       // If non-empty boxes of the image.
