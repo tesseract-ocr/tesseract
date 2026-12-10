@@ -36,6 +36,7 @@
 namespace tesseract {
 
 using ::testing::ContainsRegex;
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -695,6 +696,27 @@ TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
   EXPECT_FALSE(api.recognition_done());
   EXPECT_EQ(nullptr, api.GetUTF8Text());
   text_pix.destroy();
+}
+
+// Tests that Init loads the requested languages again if only the first of
+// the previously loaded languages is requested (issue #4777).
+TEST_F(TesseractTest, InitWithFirstOfPreviousLanguages) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
+  tesseract::TessBaseAPI api;
+  std::vector<std::string> langs;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng+osd"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng", "osd"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "osd+eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("osd", "eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
 }
 
 // Tests that creating training data (the lstm.train config) still works: it
