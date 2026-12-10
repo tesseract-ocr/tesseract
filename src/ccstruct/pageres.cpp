@@ -1324,11 +1324,6 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
   constexpr int kSignificantOverlapFraction = 4;
   TBOX clipped_box;
   TBOX current_box = words[w_index]->word->bounding_box();
-  TBOX prev_word_box;
-  if (w_index > 0 && words[w_index - 1] != nullptr &&
-      words[w_index - 1]->word != nullptr) {
-    prev_word_box = words[w_index - 1]->word->bounding_box();
-  }
   TBOX next_box;
   if (static_cast<size_t>(w_index + 1) < words.size() &&
       words[w_index + 1] != nullptr && words[w_index + 1]->word != nullptr) {
@@ -1354,18 +1349,21 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
         // We have no choice but to use the LSTM word edge.
         clipped_box.set_right(current_box.right());
       } else {
-        // The input word may also cover neighbouring LSTM words which are
-        // too small for a significant overlap, for example when a whole
-        // line of Arabic script is a single input word. Keep those words
-        // out, or their blobs end up in the last box of this word.
+        // The input word may also cover the next LSTM word when that word is
+        // too small for a significant overlap, for example when a whole line
+        // of Arabic script is a single input word. Keep the next word out, or
+        // its blobs end up in the last box of this word. Split in the middle
+        // of the gap between the two LSTM words, so that small blobs at the
+        // start of the next word, such as dots, stay with that word.
+        // Blobs of previous words have already been moved, so the left edge
+        // needs no clipping.
         TBOX own_box = w_box;
-        if (!prev_word_box.null_box() &&
-            own_box.left() <= prev_word_box.x_middle()) {
-          own_box.set_left(
-              std::max<int>(own_box.left(), prev_word_box.right()));
-        }
         if (!next_box.null_box() && own_box.right() >= next_box.x_middle()) {
-          own_box.set_right(std::min<int>(own_box.right(), next_box.left()));
+          int boundary = next_box.left();
+          if (current_box.right() < boundary) {
+            boundary = (current_box.right() + boundary) / 2;
+          }
+          own_box.set_right(std::min<int>(own_box.right(), boundary));
         }
         clipped_box += own_box;
       }
