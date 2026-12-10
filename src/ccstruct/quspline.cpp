@@ -103,7 +103,10 @@ QSPLINE::QSPLINE(               // constructor
     qlsq.clear();
     /*first blob */
     pointindex = ptcounts[segment];
-    if (pointindex > 0 && xpts[pointindex] != xpts[pointindex - 1] &&
+    // A segment which starts after the last point has no point to
+    // interpolate with.
+    if (pointindex > 0 && pointindex < pointcount &&
+        xpts[pointindex] != xpts[pointindex - 1] &&
         xpts[pointindex] != xstarts[segment]) {
       qlsq.add(xstarts[segment],
                ypts[pointindex - 1] + (ypts[pointindex] - ypts[pointindex - 1]) *
@@ -331,7 +334,7 @@ void QSPLINE::extrapolate( // linear extrapolation
     xstarts[0] = xmin;
     quads[0].a = 0;
     quads[0].b = gradient;
-    quads[0].c = y(xcoords[0]) - quads[0].b * xcoords[0];
+    quads[0].c = y(xcoords[0]) - static_cast<double>(quads[0].b) * xcoords[0];
     dest_segment = 1;
   } else {
     dest_segment = 0;
@@ -345,7 +348,8 @@ void QSPLINE::extrapolate( // linear extrapolation
   if (xmax > xcoords[segments]) {
     quads[dest_segment].a = 0;
     quads[dest_segment].b = gradient;
-    quads[dest_segment].c = y(xcoords[segments]) - quads[dest_segment].b * xcoords[segments];
+    quads[dest_segment].c =
+        y(xcoords[segments]) - static_cast<double>(quads[dest_segment].b) * xcoords[segments];
     dest_segment++;
     xstarts[dest_segment] = xmax + 1;
   }

@@ -16,6 +16,10 @@
 ///////////////////////////////////////////////////////////////////////
 
 #include "networkio.h"
+
+#if defined(__aarch64__)
+#  include <arm_neon.h>
+#endif
 #include <cfloat> // for FLT_MAX
 #include <cmath>
 
@@ -161,19 +165,19 @@ static void ComputeBlackWhite(Image pix, float *black, float *white) {
 // If the image width doesn't match the shape, the image is truncated or padded
 // with noise to match.
 void NetworkIO::FromPix(const StaticShape &shape, const Image pix, TRand *randomizer) {
-  std::vector<Image> pixes(1, pix);
-  FromPixes(shape, pixes, randomizer);
+  std::vector<Image> images(1, pix);
+  FromPixes(shape, images, randomizer);
 }
 
 // Sets up the array from the given set of images, using the currently set
 // int_mode_. If the image width doesn't match the shape, the images are
 // truncated or padded with noise to match.
-void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &pixes,
+void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &images,
                           TRand *randomizer) {
   int target_height = shape.height();
   int target_width = shape.width();
   std::vector<std::pair<int, int>> h_w_pairs;
-  for (auto &&pix : pixes) {
+  for (auto &&pix : images) {
     Image var_pix = pix;
     int width = pixGetWidth(var_pix);
     if (target_width != 0) {
@@ -188,8 +192,8 @@ void NetworkIO::FromPixes(const StaticShape &shape, const std::vector<Image> &pi
   stride_map_.SetStride(h_w_pairs);
   ResizeToMap(int_mode(), stride_map_, shape.depth());
   // Iterate over the images again to copy the data.
-  for (size_t b = 0; b < pixes.size(); ++b) {
-    Image pix = pixes[b];
+  for (size_t b = 0; b < images.size(); ++b) {
+    Image pix = images[b];
     float black = 0.0f, white = 255.0f;
     if (shape.depth() != 3) {
       ComputeBlackWhite(pix, &black, &white);
@@ -677,13 +681,50 @@ void NetworkIO::WriteTimeStepPart(int t, int offset, int num_features, const TFl
 }
 
 // Maxpools a single time step from src.
+#if defined(__aarch64__)
+// NEON int8 max-pool step: 16 lanes per iteration, same strict '<' semantics
+// (and max_line updates) as the scalar loop below.
+static int MaxpoolInt8NEON(int dim, int8_t *dest, const int8_t *src, int src_t,
+                           int *max_line) {
+  const int32x4_t vt = vdupq_n_s32(src_t);
+  int i = 0;
+  for (; i + 16 <= dim; i += 16) {
+    const int8x16_t d = vld1q_s8(dest + i);
+    const int8x16_t s = vld1q_s8(src + i);
+    const uint8x16_t m = vcgtq_s8(s, d);
+    if (vmaxvq_u8(m) == 0) {
+      continue;
+    }
+    vst1q_s8(dest + i, vbslq_s8(m, s, d));
+    const int8x16_t mi = vreinterpretq_s8_u8(m);
+    const int16x8_t lo = vmovl_s8(vget_low_s8(mi));
+    const int16x8_t hi = vmovl_high_s8(mi);
+    int *ml = max_line + i;
+    vst1q_s32(ml, vbslq_s32(vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(lo))),
+                            vt, vld1q_s32(ml)));
+    vst1q_s32(ml + 4, vbslq_s32(vreinterpretq_u32_s32(vmovl_high_s16(lo)), vt,
+                                vld1q_s32(ml + 4)));
+    vst1q_s32(ml + 8,
+              vbslq_s32(vreinterpretq_u32_s32(vmovl_s16(vget_low_s16(hi))), vt,
+                        vld1q_s32(ml + 8)));
+    vst1q_s32(ml + 12, vbslq_s32(vreinterpretq_u32_s32(vmovl_high_s16(hi)), vt,
+                                 vld1q_s32(ml + 12)));
+  }
+  return i;
+}
+#endif
+
 void NetworkIO::MaxpoolTimeStep(int dest_t, const NetworkIO &src, int src_t, int *max_line) {
   ASSERT_HOST(int_mode_ == src.int_mode_);
   if (int_mode_) {
     int dim = i_.dim2();
     int8_t *dest_line = i_[dest_t];
     const int8_t *src_line = src.i_[src_t];
-    for (int i = 0; i < dim; ++i) {
+    int start = 0;
+#if defined(__aarch64__)
+    start = MaxpoolInt8NEON(dim, dest_line, src_line, src_t, max_line);
+#endif
+    for (int i = start; i < dim; ++i) {
       if (dest_line[i] < src_line[i]) {
         dest_line[i] = src_line[i];
         max_line[i] = src_t;

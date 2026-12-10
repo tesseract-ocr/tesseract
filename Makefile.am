@@ -18,6 +18,7 @@ if !GRAPHICS_DISABLED
 EXTRA_DIST += java
 endif
 EXTRA_DIST += CMakeLists.txt tesseract.pc.cmake cmake VERSION
+EXTRA_DIST += src/tesseract.rc
 # Header shared by the unit tests, not listed in any _SOURCES.
 EXTRA_DIST += unittest/util/tempdir.h
 EXTRA_DIST += unittest/weightmatrix_test_helper.h
@@ -148,6 +149,7 @@ libtesseract_la_LIBADD += libtesseract_native.la
 # Rules for src/arch.
 
 noinst_HEADERS += src/arch/dotproduct.h
+noinst_HEADERS += src/arch/intsimdmatrixi8mm.h
 noinst_HEADERS += src/arch/intsimdmatrix.h
 noinst_HEADERS += src/arch/simddetect.h
 
@@ -213,6 +215,7 @@ libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
 libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/arch
 libtesseract_neon_la_CXXFLAGS += -I$(top_srcdir)/src/lstm
 libtesseract_neon_la_SOURCES = src/arch/intsimdmatrixneon.cpp
+libtesseract_neon_la_SOURCES += src/arch/intsimdmatrixi8mm.cpp
 libtesseract_neon_la_SOURCES += src/arch/dotproductneon.cpp
 libtesseract_neon_la_SOURCES += src/arch/functionsneon.cpp
 libtesseract_la_LIBADD += libtesseract_neon.la
@@ -728,6 +731,25 @@ if T_WIN
 tesseract_LDADD += -ltiff
 tesseract_LDADD += -lws2_32
 endif
+
+if MINGW
+# Windows version resource for all programs and for the library.
+# It gives them a product name and a product version. The version is the
+# same as for the installer (without the "v" of a version from git).
+TESS_RC_FLAGS = -DTESS_RC_PRODUCT_VERSION=$(PACKAGE_VERSION:v%=%)
+TESS_RC_FLAGS += -I$(top_builddir)/include
+
+tesseract_rc.o: $(top_srcdir)/src/tesseract.rc include/tesseract/version.h
+	$(WINDRES) $(TESS_RC_FLAGS) -i $(top_srcdir)/src/tesseract.rc -o $@
+
+libtesseract_rc.o: $(top_srcdir)/src/tesseract.rc include/tesseract/version.h
+	$(WINDRES) -DTESS_RC_DLL $(TESS_RC_FLAGS) -i $(top_srcdir)/src/tesseract.rc -o $@
+
+CLEANFILES += tesseract_rc.o libtesseract_rc.o
+EXTRA_libtesseract_la_DEPENDENCIES = libtesseract_rc.o
+libtesseract_la_LDFLAGS += -Wl,libtesseract_rc.o
+tesseract_LDADD += tesseract_rc.o
+endif
 if ADD_RT
 tesseract_LDADD += -lrt
 endif
@@ -892,6 +914,9 @@ extralib += $(libarchive_LIBS)
 extralib += $(LEPTONICA_LIBS)
 if T_WIN
 extralib += -lws2_32
+endif
+if MINGW
+extralib += tesseract_rc.o
 endif
 
 if !DISABLED_LEGACY_ENGINE
@@ -1191,6 +1216,7 @@ endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
+check_PROGRAMS += convolve_test
 if ENABLE_TRAINING
 check_PROGRAMS += commandlineflags_test
 check_PROGRAMS += dawg_test
@@ -1253,6 +1279,7 @@ if ENABLE_TRAINING
 check_PROGRAMS += pango_font_info_test
 endif # ENABLE_TRAINING
 check_PROGRAMS += paragraphs_test
+check_PROGRAMS += params_test
 check_PROGRAMS += pdfrenderer_test
 check_PROGRAMS += plumbing_dimensions_test
 check_PROGRAMS += plumbing_test
@@ -1261,6 +1288,7 @@ check_PROGRAMS += params_model_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += progress_test
 check_PROGRAMS += qrsequence_test
+check_PROGRAMS += quspline_test
 check_PROGRAMS += ratngs_test
 check_PROGRAMS += points_test
 check_PROGRAMS += recodebeam_test
@@ -1282,6 +1310,7 @@ if !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += textlineprojection_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += tfile_test
+check_PROGRAMS += thresholder_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1289,6 +1318,7 @@ check_PROGRAMS += unicharset_load_test
 check_PROGRAMS += unicharset_test
 check_PROGRAMS += validate_grapheme_test
 check_PROGRAMS += validate_indic_test
+check_PROGRAMS += validate_javanese_test
 check_PROGRAMS += validate_khmer_test
 check_PROGRAMS += validate_myanmar_test
 check_PROGRAMS += validator_test
@@ -1353,6 +1383,10 @@ cleanapi_test_LDADD = $(TESS_LIBS)
 colpartition_test_SOURCES = unittest/colpartition_test.cc
 colpartition_test_CPPFLAGS = $(unittest_CPPFLAGS)
 colpartition_test_LDADD = $(TESS_LIBS)
+
+convolve_test_SOURCES = unittest/convolve_test.cc
+convolve_test_CPPFLAGS = $(unittest_CPPFLAGS)
+convolve_test_LDADD = $(TESS_LIBS)
 
 commandlineflags_test_SOURCES = unittest/commandlineflags_test.cc
 commandlineflags_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1556,6 +1590,10 @@ paragraphs_test_SOURCES = unittest/paragraphs_test.cc
 paragraphs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 paragraphs_test_LDADD = $(TESS_LIBS)
 
+params_test_SOURCES = unittest/params_test.cc
+params_test_CPPFLAGS = $(unittest_CPPFLAGS)
+params_test_LDADD = $(TESS_LIBS)
+
 pdfrenderer_test_SOURCES = unittest/pdfrenderer_test.cc
 pdfrenderer_test_CPPFLAGS = $(unittest_CPPFLAGS)
 pdfrenderer_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
@@ -1586,6 +1624,10 @@ points_test_LDADD = $(TESS_LIBS)
 qrsequence_test_SOURCES = unittest/qrsequence_test.cc
 qrsequence_test_CPPFLAGS = $(unittest_CPPFLAGS)
 qrsequence_test_LDADD = $(TESS_LIBS)
+
+quspline_test_SOURCES = unittest/quspline_test.cc
+quspline_test_CPPFLAGS = $(unittest_CPPFLAGS)
+quspline_test_LDADD = $(TESS_LIBS)
 
 ratngs_test_SOURCES = unittest/ratngs_test.cc
 ratngs_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1660,6 +1702,10 @@ tfile_test_SOURCES = unittest/tfile_test.cc
 tfile_test_CPPFLAGS = $(unittest_CPPFLAGS)
 tfile_test_LDADD = $(TESS_LIBS)
 
+thresholder_test_SOURCES = unittest/thresholder_test.cc
+thresholder_test_CPPFLAGS = $(unittest_CPPFLAGS)
+thresholder_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
+
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)
 unichar_test_LDADD = $(TRAINING_LIBS) $(ICU_UC_LIBS)
@@ -1683,6 +1729,10 @@ validate_grapheme_test_LDADD = $(TRAINING_LIBS) $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
 validate_indic_test_SOURCES = unittest/validate_indic_test.cc
 validate_indic_test_CPPFLAGS = $(unittest_CPPFLAGS)
 validate_indic_test_LDADD = $(TRAINING_LIBS) $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
+
+validate_javanese_test_SOURCES = unittest/validate_javanese_test.cc
+validate_javanese_test_CPPFLAGS = $(unittest_CPPFLAGS)
+validate_javanese_test_LDADD = $(TRAINING_LIBS) $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
 
 validate_khmer_test_SOURCES = unittest/validate_khmer_test.cc
 validate_khmer_test_CPPFLAGS = $(unittest_CPPFLAGS)

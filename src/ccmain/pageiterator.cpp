@@ -509,8 +509,8 @@ Pix *PageIterator::GetImage(PageIteratorLevel level, int padding,
   // Expand the box.
   *left = std::max(*left - padding, 0);
   *top = std::max(*top - padding, 0);
-  right = std::min(right + padding, rect_width_);
-  bottom = std::min(bottom + padding, rect_height_);
+  right = std::min(right + padding, rect_left_ + rect_width_);
+  bottom = std::min(bottom + padding, rect_top_ + rect_height_);
   Box *box = boxCreate(*left, *top, right - *left, bottom - *top);
   Image grey_pix = pixClipRectangle(original_img, box, nullptr);
   boxDestroy(&box);
@@ -519,8 +519,10 @@ Pix *PageIterator::GetImage(PageIteratorLevel level, int padding,
     TBOX mask_box;
     Image mask = it_->block()->block->render_mask(&mask_box);
     // Copy the mask registered correctly into an image the size of grey_pix.
-    int mask_x = *left - mask_box.left();
-    int mask_y = *top - (pixGetHeight(original_img) - mask_box.top());
+    // mask_box is relative to the rectangle, *left and *top to the image.
+    int mask_x = *left - rect_left_ - mask_box.left();
+    int mask_y =
+        *top - rect_top_ - (tesseract_->ImageHeight() - mask_box.top());
     int width = pixGetWidth(grey_pix);
     int height = pixGetHeight(grey_pix);
     Image resized_mask = pixCreate(width, height, 1);

@@ -22,6 +22,7 @@
 #include <cfloat>    // for FLT_MAX
 #include <cstring>   // for std::memcpy
 #include "intsimdmatrix.h"
+#include "intsimdmatrixi8mm.h"
 #include "simddetect.h" // for RowDotProducts, CrossDotProducts
 #include "statistc.h"
 #include "tprintf.h"    // forTFloat
@@ -512,6 +513,27 @@ void WeightMatrix::MatrixDotVector(const int8_t *u, TFloat *v) const {
     IntSimdMatrix::MatrixDotVector(wi_, scales_, u, v);
   }
 }
+
+#if defined(__aarch64__)
+void WeightMatrix::InputSums(int in_blocks, const int8_t *u, int u_stride,
+                             int num_t, int32_t *out, int out_stride) const {
+  assert(int_mode_);
+#  if defined(HAVE_NEON_I8MM)
+  InputSumsI8MM(wi_.dim1(), wi_.dim2(), &shaped_w_[0], in_blocks, u, u_stride,
+                num_t, out, out_stride);
+#  else
+  // Never called: IsI8MMAvailable() is false without HAVE_NEON_I8MM.
+  assert(false);
+#  endif
+}
+
+void WeightMatrix::MatrixDotVectorWithSums(int in_blocks, const int32_t *pre,
+                                           const int8_t *u, TFloat *v) const {
+  assert(int_mode_);
+  MatrixDotVectorWithSumsNEON(wi_.dim1(), wi_.dim2(), &shaped_w_[0],
+                              &scales_[0], in_blocks, pre, u, v);
+}
+#endif
 
 // MatrixDotVector for peep weights, MultiplyAccumulate adds the
 // component-wise products of *this[0] and v to inout.

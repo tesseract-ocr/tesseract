@@ -22,6 +22,7 @@
 #include <tesseract/baseapi.h>
 #include <tesseract/resultiterator.h>
 #include <algorithm>
+#include <fstream>
 #include <iostream>
 #include <memory> // std::unique_ptr
 #include <string>
@@ -71,6 +72,39 @@ TEST_P(OSDTest, MatchOrientationDegrees) {
 #else
   REQUIRE_TRAINEDDATA(std::get<2>(GetParam()), "osd");
   OSDTester(std::get<0>(GetParam()), std::get<1>(GetParam()), std::get<2>(GetParam()));
+#endif
+}
+
+// The zone file for page.tif is page.uzn. OSD used to read the zones from a
+// file page, and failed if such a file existed.
+TEST_F(TestClass, IgnoresFileWithoutExtension) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because TessBaseAPI::DetectOrientationScript is missing.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
+  file::MakeTmpdir();
+  const std::string basename = std::string(FLAGS_test_tmpdir) + "/osd_test_page";
+  {
+    // Not a zone file.
+    std::ofstream junk(basename);
+    junk << "junk\n";
+    ASSERT_TRUE(junk.good());
+  }
+  tesseract::TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TESSDATA_DIR, "osd"));
+  Image image = pixRead(TESTING_DIR "/phototest.tif");
+  ASSERT_TRUE(image != nullptr) << "Failed to read test image.";
+  api.SetImage(image);
+  api.SetInputName((basename + ".tif").c_str());
+  int orient_deg = -1;
+  float orient_conf;
+  const char *script_name;
+  float script_conf;
+  EXPECT_TRUE(api.DetectOrientationScript(&orient_deg, &orient_conf, &script_name, &script_conf));
+  EXPECT_EQ(0, orient_deg);
+  api.End();
+  image.destroy();
 #endif
 }
 

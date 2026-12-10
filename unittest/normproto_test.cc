@@ -19,6 +19,8 @@
 
 #include "classify.h"
 #include "clusttool.h" // for ReadParamDesc
+#include "normfeat.h" // for CharNormRy
+#include "ocrfeatures.h" // for FEATURE_STRUCT
 #include "serialis.h" // for TFile
 #include "util/tempdir.h" // for CreateTempDir, RemoveTempDir
 
@@ -106,6 +108,51 @@ TEST_F(NormprotoTest, ReadsValidNormprotos) {
   EXPECT_EQ(classifier_.NormProtos, nullptr);
 }
 
+// A prototype which cannot be read must not be added to the list of its
+// class as a null pointer, because ComputeNormMatch uses each entry.
+TEST_F(NormprotoTest, ToleratesInvalidPrototype) {
+  const std::string kPrototype =
+      "significant elliptical 1\n"
+      "\t0.5 0.5 0.5 0.5 0.5\n"
+      "\t0.1 0.1 0.1 0.1 0.1\n";
+  const FEATURE_DESC_STRUCT kFeatureDesc = {CharNormRy + 1, "cn", nullptr};
+  const FEATURE_STRUCT feature(&kFeatureDesc);
+  const UNICHAR_ID id = classifier_.unicharset.unichar_to_id("a");
+  // The file ends after the number of prototypes, or the first line of the
+  // prototype is not valid.
+  for (const char *lines : {"a 1\n", "a 1\ngarbage\n"}) {
+    std::vector<char> bytes = MakeNormproto(lines);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    ASSERT_NE(classifier_.NormProtos, nullptr);
+    // No prototype: the worst match.
+    EXPECT_EQ(classifier_.ComputeNormMatch(id, feature, false), 1.0f) << lines;
+    classifier_.FreeNormProtos();
+  }
+  // A prototype which was read before the missing one is kept.
+  std::vector<char> bytes = MakeNormproto("a 2\n" + kPrototype);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+  ASSERT_NE(classifier_.NormProtos, nullptr);
+  EXPECT_LT(classifier_.ComputeNormMatch(id, feature, false), 1.0f);
+  classifier_.FreeNormProtos();
+}
+
+// The same for a unichar which is not in the unicharset. Its prototypes are
+// read and freed at once.
+TEST_F(NormprotoTest, ToleratesInvalidPrototypeOfUnknownUnichar) {
+  for (const char *lines : {"zz 1\n", "zz 1\ngarbage\n"}) {
+    std::vector<char> bytes = MakeNormproto(lines);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    ASSERT_NE(classifier_.NormProtos, nullptr);
+    classifier_.FreeNormProtos();
+  }
+}
+
 // Parameter limits whose difference or sum does not fit in a float must not
 // raise a floating point overflow (the tesseract program traps it).
 TEST(ParamDescTest, ToleratesHugeLimits) {
@@ -120,6 +167,59 @@ TEST(ParamDescTest, ToleratesHugeLimits) {
     EXPECT_TRUE(std::isfinite(desc->HalfRange)) << limits;
     EXPECT_TRUE(std::isfinite(desc->MidRange)) << limits;
     delete[] desc;
+  }
+}
+
+// A prototype of the style mixed must be read by ReadPrototype. It used to be
+// read as an elliptical prototype, with the names of the distributions as
+// its variances. The text is what WritePrototype writes for such a prototype.
+TEST(PrototypeTest, ReadsMixedPrototype) {
+  const uint16_t kNumParams = 3;
+  const float kMean[kNumParams] = {0.25f, 0.5f, 0.75f};
+  const float kVariance[kNumParams] = {0.04f, 0.1f, 0.5f};
+  const std::vector<DISTRIBUTION> kDistrib = {DISTRIBUTION::normal, DISTRIBUTION::uniform,
+                                              DISTRIBUTION::D_random};
+  const std::string text =
+      "significant   mixed    12\n"
+      "\t  0.250000  0.500000  0.750000\n"
+      "\t    normal   uniform    random\n"
+      "\t  0.040000  0.100000  0.500000\n";
+
+  TFile fp;
+  ASSERT_TRUE(fp.Open(text.data(), text.size()));
+  PROTOTYPE *result = ReadPrototype(&fp, kNumParams);
+  ASSERT_NE(result, nullptr);
+  EXPECT_TRUE(result->Significant);
+  EXPECT_TRUE(result->Style == PROTOSTYLE::mixed);
+  EXPECT_EQ(result->NumSamples, 12u);
+  EXPECT_EQ(result->Distrib, kDistrib);
+  ASSERT_EQ(result->Mean.size(), kNumParams);
+  for (unsigned i = 0; i < kNumParams; ++i) {
+    EXPECT_FLOAT_EQ(result->Mean[i], kMean[i]);
+    EXPECT_FLOAT_EQ(result->Variance.Elliptical[i], kVariance[i]);
+  }
+  // Normal: 1 / sqrt(2 * pi * variance). Uniform and random: 1 / range.
+  EXPECT_NEAR(result->Magnitude.Elliptical[0], 1.9947114f, 1e-5);
+  EXPECT_FLOAT_EQ(result->Magnitude.Elliptical[1], 5.0f);
+  EXPECT_FLOAT_EQ(result->Magnitude.Elliptical[2], 1.0f);
+  delete[] result->Variance.Elliptical;
+  delete[] result->Magnitude.Elliptical;
+  delete[] result->Weight.Elliptical;
+  delete result;
+}
+
+// A prototype of the style mixed which ends before its distributions or
+// before its variances must be rejected.
+TEST(PrototypeTest, RejectsTruncatedMixedPrototype) {
+  const uint16_t kNumParams = 3;
+  const std::string head =
+      "significant   mixed    12\n"
+      "\t  0.250000  0.500000  0.750000\n";
+  for (const char *tail : {"", "\t    normal   uniform\n", "\t    normal   uniform    random\n"}) {
+    const std::string text = head + tail;
+    TFile fp;
+    ASSERT_TRUE(fp.Open(text.data(), text.size()));
+    EXPECT_EQ(ReadPrototype(&fp, kNumParams), nullptr) << tail;
   }
 }
 

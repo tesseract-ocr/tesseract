@@ -220,13 +220,13 @@ static void ConnCompAndRectangularize(Image pix, DebugPixa *pixa_debug,
   // Rectangularize the individual images. If a sharp edge in vertical and/or
   // horizontal occupancy can be found, it indicates a probably rectangular
   // image with unwanted bits merged on, so clip to the approximate rectangle.
-  int npixes = 0;
+  int nimages = 0;
   if (*boxa != nullptr && *pixa != nullptr) {
-    npixes = pixaGetCount(*pixa);
+    nimages = pixaGetCount(*pixa);
     *mask_boxa = boxaCopy(*boxa, L_COPY);
     *mask_pixa = pixaCopy(*pixa, L_COPY_CLONE);
   }
-  for (int i = 0; i < npixes; ++i) {
+  for (int i = 0; i < nimages; ++i) {
     int x_start, x_end, y_start, y_end;
     Image img_pix = pixaGetPix(*pixa, i, L_CLONE);
     if (textord_tabfind_show_images && pixa_debug != nullptr) {

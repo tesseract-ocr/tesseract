@@ -18,8 +18,18 @@
 ; TODO:
 ; * Add Tesseract icon and images for installer.
 
+; Compressor. The default final installer is compressed with lzma (the
+; highest-ratio compressor) for the smallest download. The capture pass of the
+; two-pass signing build (see below) defines NOSOLID, in which case zlib is
+; used instead: the capture pass only needs makensis to generate the
+; uninstaller, and its payload is thrown away, so the fast compressor avoids
+; paying the lzma cost on a discarded payload.
+!ifdef NOSOLID
+SetCompressor zlib
+!else
 SetCompressor /FINAL /SOLID lzma
 SetCompressorDictSize 32
+!endif
 
 Unicode true
 
@@ -27,6 +37,7 @@ Unicode true
 ;define CROSSBUILD
 ;define SHARED
 ;define W64
+;define ARM64
 !ifndef COMMENTS
 !define COMMENTS "GitHub CI build"
 !endif
@@ -54,6 +65,11 @@ Unicode true
 !addplugindir Plugins/x86-unicode
 !endif
 
+!ifdef ARM64
+; Installer for Windows on ARM (64 bit). W64 must be defined, too.
+!define ARCH "aarch64"
+!define SETUP "tesseract-ocr-arm64-setup"
+!else
 !ifdef W64
 !define ARCH "x86_64"
 !define SETUP "tesseract-ocr-w64-setup"
@@ -61,18 +77,62 @@ Unicode true
 !define ARCH "i686"
 !define SETUP "tesseract-ocr-w32-setup"
 !endif
+!endif
 
 # Name of program and file
 !define OUTFILE "${SETUP}-${VERSION}.exe"
 OutFile ${OUTFILE}
 
+; Code signing (driven by the CI workflow, see nsis/build.sh).
+;
+; SIGNCODE (optional) is a local command that signs a PE file; %1 is the path
+; of the file to sign. When set, !finalize signs the installer after it has
+; been written, and !uninstfinalize signs the uninstaller. This is the
+; single-pass local code-signing flow (used when a signer is available on the
+; build machine, e.g. "make winsetup SIGNCODE=\"signtool sign ...\"").
+;
+; The uninstaller is a PE that makensis generates and embeds into the installer
+; during the build, so it cannot be signed as a separate artifact after the
+; fact: stock makensis has no option to embed a pre-built uninstaller, and the
+; !uninstfinalize hook runs a local command on the build machine during the
+; build. For cloud signing (SignPath) the CI workflow therefore runs makensis
+; twice. It passes -DSIGN_DIR (the directory the uninstaller is signed in) and
+; either -DCAPTURE or -DEMBED; depending on that, UNINST_CMD is set to a local
+; cp command that !uninstfinalize runs with the freshly generated uninstaller
+; as %1:
+;   * capture pass - copy the raw uninstaller into SIGN_DIR, where it is signed
+;     together with the Tesseract binaries (the installer built in this pass is
+;     discarded);
+;   * embed pass - overwrite the freshly generated uninstaller with the signed
+;     one from SIGN_DIR before makensis embeds it.
+; In these two passes SIGNCODE is not set, so the installer itself is not
+; signed via !finalize; it is signed as a separate artifact instead. The
+; capture pass also defines NOSOLID (see the SetCompressor block above) so that
+; the discarded payload is compressed with fast zlib instead of slow lzma. When
+; neither UNINST_CMD nor SIGNCODE is set, the uninstaller is embedded unsigned
+; (the manual build).
+!ifdef SIGN_DIR
+  !ifdef CAPTURE
+  !define UNINST_CMD "cp %1 ${SIGN_DIR}/tesseract-uninstall.exe"
+  !else
+  !define UNINST_CMD "cp ${SIGN_DIR}/tesseract-uninstall.exe %1"
+  !endif
+!endif
 !ifdef SIGNCODE
 !finalize "${SIGNCODE} %1"
+!endif
+!ifdef UNINST_CMD
+; Stop if the copy fails. Otherwise the installer would get an unsigned
+; uninstaller without any notice.
+!uninstfinalize "${UNINST_CMD}" = 0
+!else
+!ifdef SIGNCODE
 !uninstfinalize "${SIGNCODE} %1"
+!endif
 !endif
 
 !ifndef PREFIX
-!define PREFIX "../mingw64"
+!define PREFIX "../clang64"
 !endif
 !define BINDIR "${PREFIX}/bin"
 
