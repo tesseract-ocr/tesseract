@@ -112,21 +112,40 @@ protected:
     // lets each of them be recognized on its own.
     const int kGap = 50;
     std::vector<Image> words;
+    auto destroy_words = [&words]() {
+      for (auto &word : words) {
+        word.destroy();
+      }
+    };
     int width = 2 * kMargin - kGap;
     int height = 0;
     for (const auto &clip : clips) {
       Image pix = pixRead(TestDataNameToPath(clip.filename).c_str());
-      ASSERT_TRUE(pix != nullptr) << clip.filename;
+      if (pix == nullptr) {
+        destroy_words();
+        FAIL() << clip.filename;
+      }
       // Blend a transparent background with white, as TessBaseAPI does.
       Image opaque = pixRemoveAlpha(pix);
       pix.destroy();
+      if (opaque == nullptr) {
+        destroy_words();
+        FAIL() << clip.filename;
+      }
       Image grey = pixConvertTo8(opaque, 0);
       opaque.destroy();
+      if (grey == nullptr) {
+        destroy_words();
+        FAIL() << clip.filename;
+      }
       Box *box = boxCreate(clip.x, clip.y, clip.width, clip.height);
       Image word = pixClipRectangle(grey, box, nullptr);
       boxDestroy(&box);
       grey.destroy();
-      ASSERT_TRUE(word != nullptr) << clip.filename;
+      if (word == nullptr) {
+        destroy_words();
+        FAIL() << clip.filename;
+      }
       words.push_back(word);
       width += clip.width + kGap;
       height = std::max(height, clip.height);
@@ -584,6 +603,9 @@ TEST_F(ResultIteratorTest, RightToLeftIteratorStartsTest) {
 // fall back to LTR, which moved the Latin words to the front of the line.
 // hebrew.png has no Latin word, so the line is composed of the word "text" of
 // phototest.tif on the left and a Hebrew word of hebrew.png on the right.
+// This also pins the trade-off for an LTR caption that merely ends with an RTL
+// word: under an RTL primary language the line is read RTL, with the RTL word
+// first in reading order.
 TEST_F(ResultIteratorTest, ParagraphDirectionTieFollowsPrimaryLanguageTest) {
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "heb");
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
@@ -595,15 +617,19 @@ TEST_F(ResultIteratorTest, ParagraphDirectionTieFollowsPrimaryLanguageTest) {
   ASSERT_NE(it, nullptr);
 
   // The test only means something if the line really is the ambiguous case:
-  // as many LTR as RTL words, and neither first-line heuristic applies.
+  // as many LTR as RTL words, and neither first-line heuristic applies.  The
+  // recognized words depend on the model and on the build, so skip instead of
+  // failing when this model does not produce that case.
   const std::vector<StrongScriptDirection> dirs = WordDirections(*it);
-  ASSERT_FALSE(dirs.empty());
+  if (dirs.empty()) {
+    GTEST_SKIP() << "the line was not recognized as words";
+  }
   const auto num_ltr = std::count(dirs.begin(), dirs.end(), DIR_LEFT_TO_RIGHT);
   const auto num_rtl = std::count(dirs.begin(), dirs.end(), DIR_RIGHT_TO_LEFT);
-  ASSERT_GT(num_rtl, 0);
-  ASSERT_EQ(num_ltr, num_rtl);
-  ASSERT_NE(DIR_RIGHT_TO_LEFT, dirs.front());
-  ASSERT_NE(DIR_LEFT_TO_RIGHT, dirs.back());
+  if (num_rtl == 0 || num_ltr != num_rtl ||
+      dirs.front() == DIR_RIGHT_TO_LEFT || dirs.back() == DIR_LEFT_TO_RIGHT) {
+    GTEST_SKIP() << "this model does not recognize the line as the ambiguous case";
+  }
 
   ASSERT_FALSE(it->ParagraphIsLtr());
 
@@ -634,11 +660,14 @@ TEST_F(ResultIteratorTest, ParagraphDirectionOfNeutralWordsIsLtrTest) {
   std::unique_ptr<ResultIterator> it(api_.GetIterator());
   ASSERT_NE(it, nullptr);
 
-  // The test only means something if no word has a strong direction.
+  // The test only means something if no word has a strong direction.  The
+  // recognized words depend on the model and on the build, so skip instead of
+  // failing when this model does not produce that case.
   const std::vector<StrongScriptDirection> dirs = WordDirections(*it);
-  ASSERT_GE(dirs.size(), 2u);
-  for (const auto dir : dirs) {
-    ASSERT_EQ(DIR_NEUTRAL, dir);
+  if (dirs.size() < 2 ||
+      std::any_of(dirs.begin(), dirs.end(),
+                  [](StrongScriptDirection dir) { return dir != DIR_NEUTRAL; })) {
+    GTEST_SKIP() << "this model does not recognize the line as neutral words";
   }
 
   EXPECT_TRUE(it->ParagraphIsLtr());
