@@ -164,8 +164,11 @@ char *TessBaseAPI::GetHOCRText(ETEXT_DESC *monitor, int page_number) {
     hocr_str << "unknown";
   }
 
+  // hOCR bbox is "x0 y0 x1 y1", so convert the rectangle's width and height
+  // to right and bottom coordinates.
   hocr_str << "\"; bbox " << rect_left_ << " " << rect_top_ << " "
-           << rect_width_ << " " << rect_height_ << "; ppageno " << page_number
+           << rect_left_ + rect_width_ << " " << rect_top_ + rect_height_
+           << "; ppageno " << page_number
            << "; scan_res " << GetSourceYResolution() << " "
            << GetSourceYResolution() << "'>\n";
 

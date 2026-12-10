@@ -228,6 +228,26 @@ TEST_F(TesseractTest, HOCRWorksWithoutSetInputName) {
   src_pix.destroy();
 }
 
+// The bbox of the hOCR page element must be "x0 y0 x1 y1" even if a
+// rectangle was set (i.e. right and bottom, not width and height).
+TEST_F(TesseractTest, HOCRPageBboxWithRectangle) {
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng") == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  CHECK(src_pix);
+  api.SetImage(src_pix);
+  api.SetRectangle(10, 5, 100, 40);
+  char *result = api.GetHOCRText(0);
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_THAT(result, HasSubstr("; bbox 10 5 110 45; ppageno 0;"));
+  delete[] result;
+  src_pix.destroy();
+}
+
 // hOCR output should contain baseline info for upright textlines.
 TEST_F(TesseractTest, HOCRContainsBaseline) {
   tesseract::TessBaseAPI api;
