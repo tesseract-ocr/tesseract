@@ -304,3 +304,12 @@ jobs:
         path: bin/ndebug/${{ steps.cross.outputs.host }}/nsis/tesseract-ocr-*-setup-*.exe
         archive: false
         if-no-files-found: error
+
+    # Upload the portable ZIP archive with the same files as the installer.
+    - name: Upload portable ZIP archive
+      uses: actions/upload-artifact@v7
+      with:
+        name: Tesseract Portable ZIP for Windows (${{ inputs.msystem }})
+        path: bin/ndebug/${{ steps.cross.outputs.host }}/nsis/tesseract-ocr-*-portable-*.zip
+        archive: false
+        if-no-files-found: error
