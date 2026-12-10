@@ -701,6 +701,10 @@ TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
 // Tests that Init loads the requested languages again if only the first of
 // the previously loaded languages is requested (issue #4777).
 TEST_F(TesseractTest, InitWithFirstOfPreviousLanguages) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because osd.traineddata has no LSTM model.
+  GTEST_SKIP();
+#else
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
   tesseract::TessBaseAPI api;
@@ -717,6 +721,7 @@ TEST_F(TesseractTest, InitWithFirstOfPreviousLanguages) {
   ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
   api.GetLoadedLanguagesAsVector(&langs);
   EXPECT_THAT(langs, ElementsAre("eng"));
+#endif
 }
 
 // Tests that creating training data (the lstm.train config) still works: it
