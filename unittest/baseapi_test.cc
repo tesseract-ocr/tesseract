@@ -478,13 +478,14 @@ TEST_F(TesseractTest, BasicLSTMTest) {
 // errors due to float/int conversions (e.g., see OUTLINE::move() in
 // ccstruct/poutline.h) Instead, we do a loose check.
 TEST_F(TesseractTest, LSTMGeometryTest) {
-  Image src_pix = pixRead(TestDataNameToPath("deslant.tif").c_str());
   FriendlyTessBaseAPI api;
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
   if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
     // eng.traineddata not found.
     GTEST_SKIP();
   }
+  // Read the image after the checks which can skip the test.
+  Image src_pix = pixRead(TestDataNameToPath("deslant.tif").c_str());
   api.SetImage(src_pix);
   ASSERT_EQ(api.Recognize(nullptr), 0);
 
@@ -739,10 +740,15 @@ TEST(TesseractInstanceTest, TestMultipleTessInstances) {
 
   const std::string kTessdataPath = TESSDATA_DIR;
 
+  // Check for all models before an image is read, because the images
+  // would be leaked if the test is skipped later.
+  for (int i = 0; i < num_langs; ++i) {
+    REQUIRE_TRAINEDDATA(TESSDATA_DIR, langs[i]);
+  }
+
   // Preload images and verify that OCR is correct on them individually.
   std::vector<Image > pix(num_langs);
   for (int i = 0; i < num_langs; ++i) {
-    REQUIRE_TRAINEDDATA(TESSDATA_DIR, langs[i]);
     std::string tracestring = "Single instance test with lang = ";
     tracestring += langs[i];
     SCOPED_TRACE(tracestring);
