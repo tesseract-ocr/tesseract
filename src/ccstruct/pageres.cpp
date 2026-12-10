@@ -1324,6 +1324,11 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
   constexpr int kSignificantOverlapFraction = 4;
   TBOX clipped_box;
   TBOX current_box = words[w_index]->word->bounding_box();
+  TBOX prev_word_box;
+  if (w_index > 0 && words[w_index - 1] != nullptr &&
+      words[w_index - 1]->word != nullptr) {
+    prev_word_box = words[w_index - 1]->word->bounding_box();
+  }
   TBOX next_box;
   if (static_cast<size_t>(w_index + 1) < words.size() &&
       words[w_index + 1] != nullptr && words[w_index + 1]->word != nullptr) {
@@ -1349,7 +1354,20 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
         // We have no choice but to use the LSTM word edge.
         clipped_box.set_right(current_box.right());
       } else {
-        clipped_box += w_box;
+        // The input word may also cover neighbouring LSTM words which are
+        // too small for a significant overlap, for example when a whole
+        // line of Arabic script is a single input word. Keep those words
+        // out, or their blobs end up in the last box of this word.
+        TBOX own_box = w_box;
+        if (!prev_word_box.null_box() &&
+            own_box.left() <= prev_word_box.x_middle()) {
+          own_box.set_left(
+              std::max<int>(own_box.left(), prev_word_box.right()));
+        }
+        if (!next_box.null_box() && own_box.right() >= next_box.x_middle()) {
+          own_box.set_right(std::min<int>(own_box.right(), next_box.left()));
+        }
+        clipped_box += own_box;
       }
     }
   }
