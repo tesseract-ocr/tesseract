@@ -71,6 +71,11 @@ extern "C" int LLVMFuzzerInitialize(int * /*pArgc*/, char ***pArgv) {
      the legacy engine, so the result is ignored. */
   api->SetVariable("chop_max_classifications_pass", "5000");
 
+  /* Bound the run time of the seam search for images like a checkerboard,
+     where it uses up the default budget of 500000 evaluations for each pass
+     (OSS-Fuzz issue 483188622). The result is ignored for the same reason. */
+  api->SetVariable("chop_max_seam_evals_pass", "100000");
+
   return 0;
 }
 
