@@ -54,6 +54,12 @@ private:
   // supplying definite decision.
   IntGrid *ComputeNoiseDensity(bool debug, Image photo_map, BlobGrid *good_grid);
 
+  // Returns true if the small blobs around the given grid cell are arranged
+  // in text lines, i.e. if they leave bands of empty pixel rows between them.
+  // Faintly printed text breaks up into many small blobs, but keeps that
+  // structure, whereas the blobs of an image or of noise cover all rows.
+  bool HasTextLineStructure(int grid_x, int grid_y);
+
   // Tests each blob in the list to see if it is certain non-text using 2
   // conditions:
   // 1. blob overlaps a cell with high value in noise_density_ (previously set
