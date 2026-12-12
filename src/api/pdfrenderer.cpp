@@ -31,11 +31,13 @@
 #include <algorithm> // for std::min
 #include <cmath>
 #include <cstring>
-#include <fstream>   // for std::ifstream
-#include <locale>    // for std::locale::classic
-#include <memory>    // std::unique_ptr
-#include <sstream>   // for std::stringstream
+#include <filesystem>   // for std::filesystem::path
+#include <fstream>      // for std::ifstream
+#include <locale>       // for std::locale::classic
+#include <memory>       // std::unique_ptr
+#include <sstream>      // for std::stringstream
 #include <string_view>
+#include <system_error> // for std::system_error
 
 using namespace std::literals;
 
@@ -687,7 +689,15 @@ bool TessPDFRenderer::BeginDocumentHandler() {
   AppendPDFObject(stream.str().c_str());
 
   stream.str("");
-  stream << datadir_.c_str() << "/pdf.ttf";
+  // datadir_ may already end with a directory separator (for example the value
+  // returned by TessBaseAPI::GetDatapath()), so join the file name to it rather
+  // than concatenating the two blindly.
+  try {
+    stream << (std::filesystem::path(datadir_) / "pdf.ttf").string();
+  } catch (const std::system_error &) {
+    // Not representable as a native path; let the open below fail through.
+    stream << datadir_ << "/pdf.ttf";
+  }
   const uint8_t *font;
   std::ifstream input(stream.str().c_str(), std::ios::in | std::ios::binary);
   std::vector<unsigned char> buffer(std::istreambuf_iterator<char>(input), {});
