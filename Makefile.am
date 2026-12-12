@@ -1830,33 +1830,42 @@ $(LANGDATA_DIR) $(TESSDATA_DIR) $(TESSDATA_BEST_DIR) $(TESSDATA_FAST_DIR):
 	@echo "  git clone https://github.com/tesseract-ocr/$$(basename $@).git $@"
 	@exit 1
 
+# Download the fonts which are needed for the unit tests.
+# curl must fail for HTTP errors (--fail) and retry after transient errors
+# (--retry). A font is only moved to its final name when it is complete,
+# so a failed download is not taken for a font by the next run of make.
 $(TESTING_DIR)/Arial_Bold_Italic.ttf:
-	curl -fsSL -o Arial.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/arial32.exe/download
+	curl -fsSL --retry 5 -o Arial.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/arial32.exe/download
 	cabextract -F Arialbi.TTF -q Arial.exe
 	rm Arial.exe
 	mv Arialbi.TTF $@
 
 $(TESTING_DIR)/DejaVuSans-ExtraLight.ttf:
-	curl -fsSL https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.tar.bz2 | \
-	tar -xjO dejavu-fonts-ttf-2.37/ttf/DejaVuSans-ExtraLight.ttf >$@
+	curl -fsSL --retry 5 -o dejavu-fonts.tar.bz2 https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.tar.bz2
+	tar -xjOf dejavu-fonts.tar.bz2 dejavu-fonts-ttf-2.37/ttf/DejaVuSans-ExtraLight.ttf >DejaVuSans-ExtraLight.ttf
+	rm dejavu-fonts.tar.bz2
+	mv DejaVuSans-ExtraLight.ttf $@
 
 $(TESTING_DIR)/Lohit-Hindi.ttf:
-	curl -fsSL https://raw.githubusercontent.com/pratul/packageofpractices/master/assets/fonts/Lohit-Hindi.ttf -o $@
+	curl -fsSL --retry 5 -o Lohit-Hindi.ttf https://raw.githubusercontent.com/pratul/packageofpractices/master/assets/fonts/Lohit-Hindi.ttf
+	mv Lohit-Hindi.ttf $@
 
 $(TESTING_DIR)/Times_New_Roman.ttf:
-	curl -fsSL -o Times.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/times32.exe/download
+	curl -fsSL --retry 5 -o Times.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/times32.exe/download
 	cabextract -F Times.TTF -q Times.exe
 	rm Times.exe
 	mv Times.TTF $@
 
 $(TESTING_DIR)/UnBatang.ttf:
-	curl -fsSL -o $@ https://salsa.debian.org/fonts-team/fonts-unfonts-core/-/raw/master/UnBatang.ttf
+	curl -fsSL --retry 5 -o UnBatang.ttf https://salsa.debian.org/fonts-team/fonts-unfonts-core/-/raw/master/UnBatang.ttf
+	mv UnBatang.ttf $@
 
 $(TESTING_DIR)/Verdana.ttf:
-	curl -fsSL -o Verdana.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/verdan32.exe/download
+	curl -fsSL --retry 5 -o Verdana.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/verdan32.exe/download
 	cabextract -F Verdana.TTF -q Verdana.exe
 	rm Verdana.exe
 	mv Verdana.TTF $@
 
 $(TESTING_DIR)/ae_Arab.ttf:
-	curl -fsSL -o $@ https://salsa.debian.org/fonts-team/fonts-arabeyes/-/raw/debian/2.1-7/ae_Arab.ttf
+	curl -fsSL --retry 5 -o ae_Arab.ttf https://salsa.debian.org/fonts-team/fonts-arabeyes/-/raw/debian/2.1-7/ae_Arab.ttf
+	mv ae_Arab.ttf $@
