@@ -46,7 +46,9 @@
 
 #endif
 
-#if defined(HAVE_AVX) || defined(HAVE_AVX2) || defined(HAVE_FMA) || defined(HAVE_SSE4_1)
+#if defined(__EMSCRIPTEN__)
+// WebAssembly has neither CPUID nor any other detection at run time.
+#elif defined(HAVE_AVX) || defined(HAVE_AVX2) || defined(HAVE_FMA) || defined(HAVE_SSE4_1)
 // See https://en.wikipedia.org/wiki/CPUID.
 #  define HAS_CPUID
 #endif
@@ -429,6 +431,12 @@ SIMDDetect::SIMDDetect() {
 #  else
 #    error "I don't know how to test for SIMD with this compiler"
 #  endif
+#endif
+
+#if defined(__EMSCRIPTEN__) && defined(HAVE_SSE4_1)
+  // Emscripten maps the SSE intrinsics to WebAssembly SIMD. A module which
+  // was built with SIMD only runs where SIMD is supported.
+  sse_available_ = true;
 #endif
 
 #if defined(HAVE_NEON) && !defined(__aarch64__)
