@@ -24,9 +24,15 @@
 #include "devanagari_processing.h"
 
 #include "debugpixa.h"
+#include "helpers.h"   // for ClipToRange
 #include "image.h"     // for Image
 #include "statistc.h"
 #include "tordmain.h"
+
+#include <algorithm> // for std::max, std::min
+#include <cstddef>   // for size_t
+#include <cstdint>   // for int64_t
+#include <vector>    // for std::vector
 
 namespace tesseract {
 
@@ -36,6 +42,75 @@ INT_VAR(devanagari_split_debuglevel, 0, "Debug level for split shiro-rekha proce
 
 BOOL_VAR(devanagari_split_debugimage, 0,
          "Whether to create a debug image for split shiro-rekha process.");
+
+// A coarse grid over the image. Each cell lists the rows of the block list
+// whose bounding box touches it. A cc can only have a major overlap with the
+// rows listed in the cells which its own bounding box touches, so there is no
+// need to test every row of the page for every cc.
+struct ShiroRekhaSplitter::RowIndex {
+  // block_list may be nullptr. width and height are the size of the image.
+  RowIndex(BLOCK_LIST *block_list, int width, int height);
+
+  // Return the grid coordinate of the cell for the given image coordinate.
+  // Coordinates outside of the image are assigned to the cells at the border.
+  int CellX(int x) const {
+    return ClipToRange(x / cell_width, 0, grid_width - 1);
+  }
+  int CellY(int y) const {
+    return ClipToRange(y / cell_height, 0, grid_height - 1);
+  }
+
+  std::vector<ROW *> rows; // All rows in the order of the block list.
+  // For each cell, the indices into rows in increasing order.
+  std::vector<std::vector<int>> cells;
+  int cell_width;  // Size of a cell in pixels.
+  int cell_height;
+  int grid_width;  // Size of the grid in cells.
+  int grid_height;
+};
+
+ShiroRekhaSplitter::RowIndex::RowIndex(BLOCK_LIST *block_list, int width, int height) {
+  int64_t total_width = 0;
+  int64_t total_height = 0;
+  if (block_list != nullptr) {
+    BLOCK_IT block_it(block_list);
+    for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
+      ROW_IT row_it(block_it.data()->row_list());
+      for (row_it.mark_cycle_pt(); !row_it.cycled_list(); row_it.forward()) {
+        ROW *row = row_it.data();
+        rows.push_back(row);
+        total_width += row->bounding_box().width();
+        total_height += row->bounding_box().height();
+      }
+    }
+  }
+  // Start with cells of the mean size of a row, and enlarge them until there
+  // are no more cells than rows. That keeps the index small, also if some rows
+  // are much larger than the others or if the rows overlap each other.
+  const int64_t num_rows = std::max<int64_t>(rows.size(), 1);
+  width = std::max(width, 1);
+  height = std::max(height, 1);
+  cell_width = ClipToRange(static_cast<int>(total_width / num_rows), 1, width);
+  cell_height = ClipToRange(static_cast<int>(total_height / num_rows), 1, height);
+  for (;;) {
+    grid_width = (width - 1) / cell_width + 1;
+    grid_height = (height - 1) / cell_height + 1;
+    if (static_cast<int64_t>(grid_width) * grid_height <= num_rows) {
+      break;
+    }
+    cell_width = std::min(2 * cell_width, width);
+    cell_height = std::min(2 * cell_height, height);
+  }
+  cells.resize(static_cast<size_t>(grid_width) * grid_height);
+  for (unsigned i = 0; i < rows.size(); ++i) {
+    TBOX box = rows[i]->bounding_box();
+    for (int y = CellY(box.bottom()); y <= CellY(box.top()); ++y) {
+      for (int x = CellX(box.left()); x <= CellX(box.right()); ++x) {
+        cells[y * grid_width + x].push_back(i);
+      }
+    }
+  }
+}
 
 ShiroRekhaSplitter::ShiroRekhaSplitter() :
   orig_pix_(nullptr),
@@ -117,6 +192,10 @@ bool ShiroRekhaSplitter::Split(bool split_for_pageseg, DebugPixa *pixa_debug) {
   boxaDestroy(&tmp_boxa);
   pix_for_ccs.destroy();
 
+  // Index the rows of the segmentation block list (if any), as the row has to
+  // be found for each of the connected components.
+  RowIndex row_index(segmentation_block_list_, pixGetWidth(orig_pix_), pixGetHeight(orig_pix_));
+
   // Iterate over all connected components. Get their bounding boxes and clip
   // out the image regions corresponding to these boxes from the original image.
   // Conditionally run splitting on each of them.
@@ -129,7 +208,7 @@ bool ShiroRekhaSplitter::Split(bool split_for_pageseg, DebugPixa *pixa_debug) {
     Box *box = pixaGetBox(ccs, i, L_CLONE);
     Image word_pix = pixClipRectangle(orig_pix_, box, nullptr);
     ASSERT_HOST(word_pix);
-    int xheight = GetXheightForCC(box);
+    int xheight = GetXheightForCC(box, row_index);
     if (xheight == kUnspecifiedXheight && segmentation_block_list_ && devanagari_split_debugimage) {
       pixRenderBoxArb(debug_image_, box, 1, 255, 0, 0);
     }
@@ -169,7 +248,7 @@ void ShiroRekhaSplitter::PerformClose(Image pix, int xheight_estimate) {
 
 // This method resolves the cc bbox to a particular row and returns the row's
 // xheight.
-int ShiroRekhaSplitter::GetXheightForCC(Box *cc_bbox) {
+int ShiroRekhaSplitter::GetXheightForCC(Box *cc_bbox, const RowIndex &row_index) {
   if (!segmentation_block_list_) {
     return global_xheight_;
   }
@@ -178,32 +257,44 @@ int ShiroRekhaSplitter::GetXheightForCC(Box *cc_bbox) {
   boxGetGeometry(cc_bbox, &x, &y, &w, &h);
   TBOX bbox(x, pixGetHeight(orig_pix_) - y - h - 1,
             x + w, pixGetHeight(orig_pix_) - y - 1);
-  // Iterate over all blocks.
-  BLOCK_IT block_it(segmentation_block_list_);
-  for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
-    BLOCK *block = block_it.data();
-    // Iterate over all rows in the block.
-    ROW_IT row_it(block->row_list());
-    for (row_it.mark_cycle_pt(); !row_it.cycled_list(); row_it.forward()) {
-      ROW *row = row_it.data();
-      if (!row->bounding_box().major_overlap(bbox)) {
-        continue;
-      }
-      // Row could be skewed, warped, etc. Use the position of the box to
-      // determine the baseline position of the row for that x-coordinate.
-      // Create a square TBOX whose baseline's mid-point lies at this point
-      // and side is row's xheight. Take the overlap of this box with the input
-      // box and check if it is a 'major overlap'. If so, this box lies in this
-      // row. In that case, return the xheight for this row.
-      float box_middle = 0.5 * (bbox.left() + bbox.right());
-      int baseline = static_cast<int>(row->base_line(box_middle) + 0.5);
-      TBOX test_box(box_middle - row->x_height() / 2, baseline, box_middle + row->x_height() / 2,
-                    static_cast<int>(baseline + row->x_height()));
-      // Compute overlap. If it is a major overlap, this is the right row.
-      if (bbox.major_overlap(test_box)) {
-        return row->x_height();
+  // Iterate over the rows in the grid cells which are touched by the box.
+  // These are all rows which can have a major overlap with it. The result is
+  // the first matching row in the order of the block list, as it would be
+  // found by iterating over all rows of all blocks.
+  const int num_rows = row_index.rows.size();
+  int best_row = num_rows;
+  for (int cell_y = row_index.CellY(bbox.bottom()); cell_y <= row_index.CellY(bbox.top());
+       ++cell_y) {
+    for (int cell_x = row_index.CellX(bbox.left()); cell_x <= row_index.CellX(bbox.right());
+         ++cell_x) {
+      for (int row_num : row_index.cells[cell_y * row_index.grid_width + cell_x]) {
+        if (row_num >= best_row) {
+          break; // The remaining rows of this cell come after the best one.
+        }
+        ROW *row = row_index.rows[row_num];
+        if (!row->bounding_box().major_overlap(bbox)) {
+          continue;
+        }
+        // Row could be skewed, warped, etc. Use the position of the box to
+        // determine the baseline position of the row for that x-coordinate.
+        // Create a square TBOX whose baseline's mid-point lies at this point
+        // and side is row's xheight. Take the overlap of this box with the
+        // input box and check if it is a 'major overlap'. If so, this box lies
+        // in this row. In that case, return the xheight for this row.
+        float box_middle = 0.5 * (bbox.left() + bbox.right());
+        int baseline = static_cast<int>(row->base_line(box_middle) + 0.5);
+        TBOX test_box(box_middle - row->x_height() / 2, baseline, box_middle + row->x_height() / 2,
+                      static_cast<int>(baseline + row->x_height()));
+        // Compute overlap. If it is a major overlap, this is the right row.
+        if (bbox.major_overlap(test_box)) {
+          best_row = row_num;
+          break;
+        }
       }
     }
+  }
+  if (best_row < num_rows) {
+    return row_index.rows[best_row]->x_height();
   }
   // No row found for this bbox.
   return kUnspecifiedXheight;

@@ -152,6 +152,10 @@ public:
   static int GetModeHeight(Image pix);
 
 private:
+  // Index of the rows of the segmentation block list by their position in the
+  // image, so that the row of a cc can be found without visiting all rows.
+  struct RowIndex;
+
   // Method to perform a close operation on the input image. The xheight
   // estimate decides the size of sel used.
   static void PerformClose(Image pix, int xheight_estimate);
@@ -159,7 +163,8 @@ private:
   // This method resolves the cc bbox to a particular row and returns the row's
   // xheight. This uses block_list_ if available, else just returns the
   // global_xheight_ estimate currently set in the object.
-  int GetXheightForCC(Box *cc_bbox);
+  // row_index must have been built from block_list_ and the original image.
+  int GetXheightForCC(Box *cc_bbox, const RowIndex &row_index);
 
   // Returns a list of regions (boxes) which should be cleared in the original
   // image so as to perform shiro-rekha splitting. Pix is assumed to carry one
