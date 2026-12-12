@@ -320,7 +320,7 @@ public:
   void ComputeIntCharNormArray(const FEATURE_STRUCT &norm_feature, uint8_t *char_norm_array);
   void ComputeIntFeatures(FEATURE_SET Features, INT_FEATURE_ARRAY &IntFeatures);
   /* intproto.cpp *************************************************************/
-  INT_TEMPLATES_STRUCT *ReadIntTemplates(TFile *fp);
+  INT_TEMPLATES_STRUCT *ReadIntTemplates(TFile *fp, bool install_font_tables);
   void WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates, const UNICHARSET &target_unicharset);
   CLASS_ID GetClassToDebug(const char *Prompt, bool *adaptive_on, bool *pretrained_on,
                            int *shape_id);
