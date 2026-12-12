@@ -320,12 +320,11 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
   std::string datapath = data_size == 0 ? data : language;
   // If the datapath, OcrEngineMode or the language have changed - start again.
   // Note that the language_ field stores the last requested language that was
-  // initialized successfully, while tesseract_->lang stores the language
-  // actually used. If the requested language was nullptr or empty, no language
-  // is loaded and tesseract_->lang stays empty.
+  // initialized successfully. tesseract_->lang only holds the first loaded
+  // language, so compare the full requested string.
   if (tesseract_ != nullptr &&
       (datapath_.empty() || language_.empty() || datapath_ != datapath ||
-       last_oem_requested_ != oem || (language_ != language && tesseract_->lang != language))) {
+       last_oem_requested_ != oem || language_ != language)) {
     // The results of the last page point into the old tesseract_ object.
     ClearResults();
     delete tesseract_;
