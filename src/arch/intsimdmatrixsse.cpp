@@ -29,62 +29,72 @@
 
 namespace tesseract {
 
-// Computes and returns the dot product of the n-vectors u and v.
-// Uses Intel SSE intrinsics to access the SIMD instruction set.
-static int32_t IntDotProductSSE(const int8_t *u, const int8_t *v, int n) {
-  int max_offset = n - 8;
-  int offset = 0;
-  // Accumulate a set of 4 32-bit sums in sum, by loading 8 pairs of 8-bit
-  // values, extending to 16 bit, multiplying to make 32 bit results.
-  int32_t result = 0;
-  if (offset <= max_offset) {
-    offset = 8;
-    __m128i packed1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(u));
-    __m128i packed2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(v));
-    __m128i sum = _mm_cvtepi8_epi16(packed1);
-    packed2 = _mm_cvtepi8_epi16(packed2);
-    // The magic _mm_add_epi16 is perfect here. It multiplies 8 pairs of 16 bit
-    // ints to make 32 bit results, which are then horizontally added in pairs
-    // to make 4 32 bit results that still fit in a 128 bit register.
-    sum = _mm_madd_epi16(sum, packed2);
-    while (offset <= max_offset) {
-      packed1 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(u + offset));
-      packed2 = _mm_loadl_epi64(reinterpret_cast<const __m128i *>(v + offset));
-      offset += 8;
-      packed1 = _mm_cvtepi8_epi16(packed1);
-      packed2 = _mm_cvtepi8_epi16(packed2);
-      packed1 = _mm_madd_epi16(packed1, packed2);
-      sum = _mm_add_epi32(sum, packed1);
-    }
-    // Sum the 4 packed 32 bit sums and extract the low result.
-    sum = _mm_hadd_epi32(sum, sum);
-    sum = _mm_hadd_epi32(sum, sum);
-    result = _mm_cvtsi128_si32(sum);
-  }
-  while (offset < n) {
-    result += u[offset] * v[offset];
-    ++offset;
-  }
-  return result;
+// Number of rows of the weight matrix which are computed at a time.
+constexpr int kNumRows = 4;
+
+// Number of 8 bit inputs which are used at a time. The rows of the weight
+// matrix and the input are padded to a multiple of it, so no code is needed
+// for a remainder.
+constexpr int kNumInputsPerRegister = 16;
+constexpr int kNumInputsPerGroup = 16;
+
+// Returns the sum of the four 32 bit values of sum.
+static inline int32_t HorizontalSum(__m128i sum) {
+  sum = _mm_add_epi32(sum, _mm_shuffle_epi32(sum, _MM_SHUFFLE(1, 0, 3, 2)));
+  sum = _mm_add_epi32(sum, _mm_shuffle_epi32(sum, _MM_SHUFFLE(2, 3, 0, 1)));
+  return _mm_cvtsi128_si32(sum);
 }
 
-// Computes part of matrix.vector v = Wu. Computes 1 result.
-static void PartialMatrixDotVector1(const int8_t *wi, const TFloat *scales, const int8_t *u,
-                                    int num_in, TFloat *v) {
-  TFloat total = IntDotProductSSE(u, wi, num_in);
-  // Add in the bias and correct for integer values.
-  *v = (total + wi[num_in] * INT8_MAX) * *scales;
+// Loads 8 8-bit values and extends them to 16 bit.
+static inline __m128i Load8(const int8_t *p) {
+  return _mm_cvtepi8_epi16(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(p)));
+}
+
+// Computes kRows results of matrix.vector v = Wu. The input is extended to
+// 16 bit only once for all rows.
+template <int kRows>
+static inline void PartialMatrixDotVector(const int8_t *wi, const TFloat *scales, const int8_t *u,
+                                          int rounded_num_in, TFloat *v) {
+  const int stride = rounded_num_in + 1;
+  __m128i sums[kRows];
+  for (int r = 0; r < kRows; ++r) {
+    sums[r] = _mm_setzero_si128();
+  }
+  for (int offset = 0; offset < rounded_num_in; offset += kNumInputsPerRegister) {
+    const __m128i u_lo = Load8(u + offset);
+    const __m128i u_hi = Load8(u + offset + 8);
+    for (int r = 0; r < kRows; ++r) {
+      const int8_t *w = wi + r * stride + offset;
+      // _mm_madd_epi16 multiplies 8 pairs of 16 bit values and adds the
+      // products in pairs, which gives four 32 bit results.
+      __m128i sum = _mm_madd_epi16(u_lo, Load8(w));
+      sum = _mm_add_epi32(sum, _mm_madd_epi16(u_hi, Load8(w + 8)));
+      sums[r] = _mm_add_epi32(sums[r], sum);
+    }
+  }
+  for (int r = 0; r < kRows; ++r) {
+    // Add in the bias and correct for integer values.
+    const int32_t bias = wi[r * stride + rounded_num_in] * INT8_MAX;
+    v[r] = (HorizontalSum(sums[r]) + bias) * scales[r];
+  }
 }
 
 static void matrixDotVector(int dim1, int dim2, const int8_t *wi, const TFloat *scales,
                             const int8_t *u, TFloat *v) {
   const int num_out = dim1;
   const int num_in = dim2 - 1;
+  const int rounded_num_in = IntSimdMatrix::Roundup(num_in, kNumInputsPerGroup);
+  const int stride = rounded_num_in + 1;
   int output = 0;
-
+  for (; output + kNumRows <= num_out; output += kNumRows) {
+    PartialMatrixDotVector<kNumRows>(wi, scales, u, rounded_num_in, v);
+    wi += kNumRows * stride;
+    scales += kNumRows;
+    v += kNumRows;
+  }
   for (; output < num_out; output++) {
-    PartialMatrixDotVector1(wi, scales, u, num_in, v);
-    wi += dim2;
+    PartialMatrixDotVector<1>(wi, scales, u, rounded_num_in, v);
+    wi += stride;
     scales++;
     v++;
   }
@@ -97,9 +107,9 @@ const IntSimdMatrix IntSimdMatrix::intSimdMatrixSSE = {
     // Maximum number of registers that we will use to hold outputs.
     1,
     // Number of 8 bit inputs in the inputs register.
-    1,
+    kNumInputsPerRegister,
     // Number of inputs in each weight group.
-    1
+    kNumInputsPerGroup
 };
 
 } // namespace tesseract.
