@@ -101,6 +101,9 @@ The result is the static library and the `tesseract` program for
 The program does not get the environment variables of the host, so the
 directory with the models must be given with `--tessdata-dir`.
 
+A web application needs its own code for input and output instead of that
+program. Add `-DBUILD_TESSERACT_BINARY=OFF` to build only the library.
+
 ### WINDOWS
 
 See the [documentation](https://tesseract-ocr.github.io/tessdoc/) for more information on this.
