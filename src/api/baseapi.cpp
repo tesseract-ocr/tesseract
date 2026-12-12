@@ -76,6 +76,7 @@
 #include <set>      // for std::set
 #include <sstream>  // for std::stringstream
 #include <string_view>
+#include <system_error> // for std::error_code
 #include <vector>   // for std::vector
 
 #ifdef HAVE_LIBCURL
@@ -146,16 +147,37 @@ static void ExtractFontName(std::string_view filename, std::string* fontname) {
 #endif
 
 /* Add all available languages recursively.
+ *
+ * Never throws: the directory is walked through the std::error_code overloads,
+ * so a missing or unreadable datadir simply yields no languages.
  */
 static void addAvailableLanguages(const std::string &datadir,
                                   std::vector<std::string> *langs) {
-  for (const auto& entry :
-       std::filesystem::recursive_directory_iterator(datadir,
-         std::filesystem::directory_options::follow_directory_symlink |
-         std::filesystem::directory_options::skip_permission_denied)) {
-    auto path = entry.path().lexically_relative(datadir);
+  std::filesystem::path datadir_path;
+  try {
+    datadir_path = datadir;
+  } catch (const std::system_error &) {
+    // Skip datadirs which cannot be represented as a filesystem path.
+    return;
+  }
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(
+      datadir_path,
+      std::filesystem::directory_options::follow_directory_symlink |
+          std::filesystem::directory_options::skip_permission_denied,
+      ec);
+  const std::filesystem::recursive_directory_iterator end;
+  for (; it != end; it.increment(ec)) {
+    if (ec) {
+      break;
+    }
+    auto path = it->path().lexically_relative(datadir_path);
     if (path.extension() == ".traineddata") {
-      langs->push_back(path.replace_extension("").string());
+      try {
+        langs->push_back(path.replace_extension("").string());
+      } catch (const std::system_error &) {
+        // Skip names which cannot be represented in the native narrow encoding.
+      }
     }
   }
 }
@@ -401,7 +423,7 @@ void TessBaseAPI::GetLoadedLanguagesAsVector(std::vector<std::string> *langs) co
 void TessBaseAPI::GetAvailableLanguagesAsVector(std::vector<std::string> *langs) const {
   langs->clear();
   if (tesseract_ != nullptr) {
-    addAvailableLanguages(tesseract_->datadir.string(), langs);
+    addAvailableLanguages(tesseract_->datadir_string, langs);
     std::sort(langs->begin(), langs->end());
   }
 }
@@ -916,8 +938,7 @@ const char *TessBaseAPI::GetDatapath() {
   if (tesseract_ == nullptr) {
     return "";
   }
-  datadir_cache_ = tesseract_->datadir.string();
-  return datadir_cache_.c_str();
+  return tesseract_->datadir_string.c_str();
 }
 
 int TessBaseAPI::GetSourceYResolution() {
