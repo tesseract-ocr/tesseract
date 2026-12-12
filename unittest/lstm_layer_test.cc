@@ -271,10 +271,10 @@ NetworkIO RunIntLstm(NetworkType type, int ni, int ns, int height, int width,
 }
 
 // Compares the int8 LSTM with the selected SIMD code and the generic code,
-// for one image (on aarch64 with i8mm, LSTM::ForwardRows advances all rows
-// together) and for a batch of two images (on aarch64 with i8mm, the products
-// with the inputs are computed for all timesteps first). The outputs must be
-// identical.
+// for one image (on aarch64 with i8mm and with AVX512-VNNI, LSTM::ForwardRows
+// advances all rows together) and for a batch of two images (there the
+// products with the inputs are computed for all timesteps first). The outputs
+// must be identical.
 void ExpectSameAsGeneric(NetworkType type, int ni, int ns, int height,
                          int width) {
   TRand random;
@@ -305,10 +305,11 @@ void ExpectSameAsGeneric(NetworkType type, int ni, int ns, int height,
 
 TEST(LstmLayerTest, SameResultsAsGenericCode) {
   for (NetworkType type : {NT_LSTM, NT_LSTM_SUMMARY}) {
-    // ni below, at and above blocks of 16 inputs; ns with and without
-    // padding to a multiple of 8 outputs.
+    // ni below, at and above blocks of 16 inputs (4 for x86); ns with and
+    // without padding to a multiple of 8 outputs, and with more than one set
+    // of output registers of the AVX2 weight layout.
     for (int ni : {5, 16, 20, 48}) {
-      for (int ns : {8, 12, 16}) {
+      for (int ns : {8, 12, 16, 100}) {
         for (int height : {1, 2, 3, 9}) {
           for (int width : {1, 2, 7}) {
             ExpectSameAsGeneric(type, ni, ns, height, width);

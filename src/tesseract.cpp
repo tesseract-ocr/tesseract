@@ -121,6 +121,9 @@ static void PrintVersionInfo() {
   if (tesseract::SIMDDetect::IsAVX512FAvailable()) {
     printf(" Found AVX512F\n");
   }
+  if (tesseract::SIMDDetect::IsAVX512VLAvailable()) {
+    printf(" Found AVX512VL\n");
+  }
   if (tesseract::SIMDDetect::IsAVX512VNNIAvailable()) {
     printf(" Found AVX512VNNI\n");
   }

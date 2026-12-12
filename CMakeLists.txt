@@ -188,6 +188,14 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
     set(AVX512F_COMPILE_FLAGS "/arch:AVX512")
     add_definitions("-DHAVE_AVX512F")
 
+    set(HAVE_AVX512VNNI ON)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+      set(AVX512VNNI_COMPILE_FLAGS "-mavx512vnni -mavx512vl")
+    else()
+      set(AVX512VNNI_COMPILE_FLAGS "/arch:AVX512")
+    endif()
+    add_definitions("-DHAVE_AVX512VNNI")
+
     set(HAVE_FMA ON)
     set(FMA_COMPILE_FLAGS "-D__FMA__")
     add_definitions("-DHAVE_FMA")
@@ -229,6 +237,12 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
       add_definitions("-DHAVE_AVX512F")
     endif()
 
+    check_cxx_compiler_flag("-mavx512vnni -mavx512vl" HAVE_AVX512VNNI)
+    if(HAVE_AVX512VNNI)
+      set(AVX512VNNI_COMPILE_FLAGS "-mavx512vnni -mavx512vl")
+      add_definitions("-DHAVE_AVX512VNNI")
+    endif()
+
     check_cxx_compiler_flag("-mfma" HAVE_FMA)
     if(HAVE_FMA)
       set(FMA_COMPILE_FLAGS "-mfma")
@@ -253,6 +267,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64.*|AARCH64.*")
   set(HAVE_AVX FALSE)
   set(HAVE_AVX2 FALSE)
   set(HAVE_AVX512F FALSE)
+  set(HAVE_AVX512VNNI FALSE)
   set(HAVE_FMA FALSE)
   set(HAVE_SSE4_1 FALSE)
   set(HAVE_NEON TRUE)
@@ -262,6 +277,7 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm.*")
   set(HAVE_AVX FALSE)
   set(HAVE_AVX2 FALSE)
   set(HAVE_AVX512F FALSE)
+  set(HAVE_AVX512VNNI FALSE)
   set(HAVE_FMA FALSE)
   set(HAVE_SSE4_1 FALSE)
 
@@ -275,6 +291,7 @@ else()
   set(HAVE_AVX FALSE)
   set(HAVE_AVX2 FALSE)
   set(HAVE_AVX512F FALSE)
+  set(HAVE_AVX512VNNI FALSE)
   set(HAVE_FMA FALSE)
   set(HAVE_NEON FALSE)
   set(HAVE_SSE4_1 FALSE)
@@ -578,6 +595,7 @@ message(STATUS "Install directory: ${CMAKE_INSTALL_PREFIX}")
 message(STATUS "HAVE_AVX: ${HAVE_AVX}")
 message(STATUS "HAVE_AVX2: ${HAVE_AVX2}")
 message(STATUS "HAVE_AVX512F: ${HAVE_AVX512F}")
+message(STATUS "HAVE_AVX512VNNI: ${HAVE_AVX512VNNI}")
 message(STATUS "HAVE_FMA: ${HAVE_FMA}")
 message(STATUS "HAVE_SSE4_1: ${HAVE_SSE4_1}")
 message(STATUS "MARCH_NATIVE_OPT: ${MARCH_NATIVE_OPT}")
@@ -671,6 +689,12 @@ if(HAVE_AVX512F)
   set_source_files_properties(src/arch/dotproductavx512.cpp
                               PROPERTIES COMPILE_FLAGS ${AVX512F_COMPILE_FLAGS})
 endif(HAVE_AVX512F)
+if(HAVE_AVX2 AND HAVE_AVX512VNNI)
+  list(APPEND arch_files_opt src/arch/intsimdmatrixavx512vnni.cpp)
+  set_source_files_properties(
+    src/arch/intsimdmatrixavx512vnni.cpp
+    PROPERTIES COMPILE_FLAGS ${AVX512VNNI_COMPILE_FLAGS})
+endif()
 if(HAVE_FMA)
   list(APPEND arch_files_opt src/arch/dotproductfma.cpp)
   set_source_files_properties(src/arch/dotproductfma.cpp
@@ -768,6 +792,7 @@ if(ENABLE_PRECOMPILED_HEADERS)
     src/arch/dotproductsse.cpp
     src/arch/dotproductneon.cpp
     src/arch/functionsavx2.cpp
+    src/arch/intsimdmatrixavx512vnni.cpp
     src/arch/functionsneon.cpp
     src/arch/intsimdmatrixi8mm.cpp
     src/arch/intsimdmatrixavx2.cpp

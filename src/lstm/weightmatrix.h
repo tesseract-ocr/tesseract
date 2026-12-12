@@ -146,17 +146,18 @@ public:
   // input.
   void InitFloatFromInt();
   void MatrixDotVector(const int8_t *u, TFloat *v) const;
-#if defined(__aarch64__)
-  // Split of the int8 MatrixDotVector for aarch64 (see intsimdmatrixi8mm.h),
-  // only valid with the NEON weight layout: InputSums computes the int32 sums
-  // of the inputs of the first in_blocks blocks of 16 inputs for num_t
-  // vectors u + t * u_stride, MatrixDotVectorWithSums completes the product
-  // for one vector.
+  // Split of the int8 MatrixDotVector (see intsimdmatrixi8mm.h for aarch64
+  // and intsimdmatrix.h for AVX512-VNNI): InputSums computes the int32 sums
+  // of the inputs of the first in_blocks blocks of inputs for num_t vectors
+  // u + t * u_stride, MatrixDotVectorWithSums completes the product for one
+  // vector. The results are the same as those of MatrixDotVector.
+  // Returns the number of inputs in a block for the selected SIMD code, or 0
+  // if it has no split. The other functions must not be called in that case.
+  static int SplitInputsPerBlock();
   void InputSums(int in_blocks, const int8_t *u, int u_stride, int num_t,
                  int32_t *out, int out_stride) const;
   void MatrixDotVectorWithSums(int in_blocks, const int32_t *pre,
                                const int8_t *u, TFloat *v) const;
-#endif
   // MatrixDotVector for peep weights, MultiplyAccumulate adds the
   // component-wise products of *this[0] and v to inout.
   void MultiplyAccumulate(const TFloat *v, TFloat *inout);

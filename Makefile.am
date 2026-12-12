@@ -189,6 +189,16 @@ libtesseract_la_LIBADD += libtesseract_avx512.la
 noinst_LTLIBRARIES += libtesseract_avx512.la
 endif
 
+if HAVE_AVX2
+if HAVE_AVX512VNNI
+libtesseract_avx512vnni_la_CXXFLAGS = -mavx512vnni -mavx512vl
+libtesseract_avx512vnni_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
+libtesseract_avx512vnni_la_SOURCES = src/arch/intsimdmatrixavx512vnni.cpp
+libtesseract_la_LIBADD += libtesseract_avx512vnni.la
+noinst_LTLIBRARIES += libtesseract_avx512vnni.la
+endif
+endif
+
 if HAVE_FMA
 libtesseract_fma_la_CXXFLAGS = -mfma
 libtesseract_fma_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
@@ -1470,6 +1480,9 @@ intsimdmatrix_test_SOURCES = unittest/intsimdmatrix_test.cc
 intsimdmatrix_test_CPPFLAGS = $(unittest_CPPFLAGS)
 if HAVE_AVX2
 intsimdmatrix_test_CPPFLAGS += -DHAVE_AVX2
+if HAVE_AVX512VNNI
+intsimdmatrix_test_CPPFLAGS += -DHAVE_AVX512VNNI
+endif
 endif
 if HAVE_SSE4_1
 intsimdmatrix_test_CPPFLAGS += -DHAVE_SSE4_1
