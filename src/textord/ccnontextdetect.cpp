@@ -21,6 +21,9 @@
 #endif
 
 #include "ccnontextdetect.h"
+#include <algorithm>         // for std::max, std::min
+#include <utility>           // for std::pair
+#include <vector>            // for std::vector
 #include "helpers.h"         // for IntCastRounded
 #include "imagefind.h"
 #include "strokewidth.h"
@@ -54,6 +57,20 @@ const double kPhotoOffsetFraction = 0.375;
 // of 16. Digital circles are weird and have a minimum ratio of pi/64, not
 // the 1/(4pi) that you would expect.
 const double kMinGoodTextPARatio = 1.5;
+// A grid cell with too many small blobs is tested for text lines in a window
+// that extends this number of grid cells to the left and to the right, and
+// one grid cell up and down.
+const int kTextLineWindowHalfWidth = 3;
+// Min number of empty bands of pixel rows between the small blobs in that
+// window, each followed by a row with blobs, for the blobs to be text lines.
+const int kMinTextLineGaps = 2;
+// Min height of such an empty band in pixel rows and as a fraction of the
+// gridsize. Narrower bands occur by chance between the blobs of noise.
+const int kMinTextLineGapRows = 3;
+const double kMinTextLineGapFraction = 0.1;
+// Max fraction of the pixel rows of the window which may be covered by small
+// blobs for the blobs to be text lines.
+const double kMaxTextLineRowCoverage = 0.8;
 
 CCNonTextDetect::CCNonTextDetect(int gridsize, const ICOORD &bleft, const ICOORD &tright)
     : BlobGrid(gridsize, bleft, tright)
@@ -178,9 +195,76 @@ IntGrid *CCNonTextDetect::ComputeNoiseDensity(bool debug, Image photo_map, BlobG
       }
     }
   }
+  // Faintly printed text breaks up into lots of small blobs, so its noise
+  // density looks like the one of an image. Don't take it for non-text if the
+  // small blobs are arranged in text lines. The cells are reset after the
+  // search, so that the result does not depend on the order of the cells.
+  std::vector<std::pair<int, int>> text_cells;
+  for (int y = 0; y < gridheight(); ++y) {
+    for (int x = 0; x < gridwidth(); ++x) {
+      if (noise_density->GridCellValue(x, y) <= max_noise_count_) {
+        continue;
+      }
+      int left = x * gridsize();
+      int right = left + gridsize();
+      int bottom = height - y * gridsize();
+      int top = bottom - gridsize();
+      if (!ImageFind::BoundsWithinRect(photo_map, &left, &top, &right, &bottom) &&
+          HasTextLineStructure(x, y)) {
+        text_cells.emplace_back(x, y);
+      }
+    }
+  }
+  for (const auto &cell : text_cells) {
+    noise_density->SetGridCell(cell.first, cell.second, 0);
+  }
   delete noise_counts;
   delete good_counts;
   return noise_density;
+}
+
+// Returns true if the small blobs around the given grid cell are arranged
+// in text lines, i.e. if they leave bands of empty pixel rows between them.
+// Faintly printed text breaks up into many small blobs, but keeps that
+// structure, whereas the blobs of an image or of noise cover all rows.
+bool CCNonTextDetect::HasTextLineStructure(int grid_x, int grid_y) {
+  const int window_height = 3 * gridsize();
+  const int window_bottom = bleft().y() + (grid_y - 1) * gridsize();
+  const int window_left = bleft().x() + (grid_x - kTextLineWindowHalfWidth) * gridsize();
+  const TBOX window(window_left, window_bottom,
+                    window_left + (2 * kTextLineWindowHalfWidth + 1) * gridsize(),
+                    window_bottom + window_height);
+  // Mark the pixel rows of the window which are covered by a blob.
+  std::vector<bool> covered(window_height);
+  BlobGridSearch search(this);
+  search.StartRectSearch(window);
+  BLOBNBOX *blob;
+  while ((blob = search.NextRectSearch()) != nullptr) {
+    const TBOX &box = blob->bounding_box();
+    int row_end = std::min<int>(box.top(), window.top()) - window_bottom;
+    for (int row = std::max<int>(box.bottom(), window_bottom) - window_bottom; row < row_end;
+         ++row) {
+      covered[row] = true;
+    }
+  }
+  // Count the covered rows and the empty bands which are followed by a
+  // covered row.
+  const int min_gap = std::max(kMinTextLineGapRows, static_cast<int>(kMinTextLineGapFraction * gridsize()));
+  int num_covered = 0;
+  int num_gaps = 0;
+  int empty_run = 0;
+  for (bool row_covered : covered) {
+    if (row_covered) {
+      ++num_covered;
+      if (empty_run >= min_gap) {
+        ++num_gaps;
+      }
+      empty_run = 0;
+    } else {
+      ++empty_run;
+    }
+  }
+  return num_gaps >= kMinTextLineGaps && num_covered <= kMaxTextLineRowCoverage * window_height;
 }
 
 // Helper to expand a box in one of the 4 directions by the given pad,
