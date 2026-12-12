@@ -287,10 +287,10 @@ void Wordrec::ResetNGramSearch(WERD_RES *word_res, BestChoiceBundle *best_choice
   word_res->ClearWordChoices();
   best_choice_bundle->best_vse = nullptr;
   // Clear out all existing pendings and add a new one for the first column.
-  pending[0].SetColumnClassified();
   for (auto &data : pending) {
     data.Clear();
   }
+  pending[0].SetColumnClassified();
 }
 
 void Wordrec::InitBlamerForSegSearch(WERD_RES *word_res, LMPainPoints *pain_points,
