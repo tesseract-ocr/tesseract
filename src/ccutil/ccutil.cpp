@@ -39,7 +39,7 @@ CCUtil::~CCUtil() = default;
  * @brief Finds the path to the tessdata directory.
  *
  * Order of precedence:
- * 1. `argv0`, if not empty (used as is; for Init from memory it holds the
+ * 1. `datapath`, if not empty (used as is; for an in-memory Init it holds the
  *    language, not a path, so it is deliberately not validated).
  * 2. `TESSDATA_PREFIX` environment variable, if the path exists.
  * 3. Windows only: "tessdata" next to the executable.
@@ -48,13 +48,13 @@ CCUtil::~CCUtil() = default;
  *
  * Never throws: all filesystem queries use the std::error_code overloads.
  */
-static std::filesystem::path find_data_path(const std::string &argv0) {
-  // If argv0 is set, always use it even if it is not a valid directory
-  if (!argv0.empty()) {
-    return std::filesystem::path(argv0);
+static std::filesystem::path find_data_path(const std::string &datapath) {
+  // If datapath is set, always use it even if it is not a valid directory
+  if (!datapath.empty()) {
+    return std::filesystem::path(datapath);
   }
 
-  // Check environment variable if argv0 is not specified
+  // Check environment variable if datapath is not specified
   if (const char *tessdata_prefix = std::getenv("TESSDATA_PREFIX")) {
     std::filesystem::path path(tessdata_prefix);
     std::error_code ec;
@@ -98,13 +98,16 @@ static std::filesystem::path find_data_path(const std::string &argv0) {
 /**
  * @brief CCUtil::main_setup - set location of tessdata and name of image
  *
- * @param argv0 - paths to the directory with language files and config files.
+ * @param datapath directory with language files and config files; when empty,
+ *                 a default location is determined by find_data_path.
+ * @param basename name of image
  */
-void CCUtil::main_setup(const std::string &argv0, const std::string &basename) {
+void CCUtil::main_setup(const std::string &datapath,
+                        const std::string &basename) {
   imagebasename = basename; /**< name of image */
-  // "/ """ guarantees a trailing separator, which string-concatenating
-  // callers (ParamsEditor) rely on.
-  datadir = find_data_path(argv0) / "";
+  // "/ """ keeps a trailing separator so that GetDatapath() stays compatible
+  // with clients that concatenate file names onto it.
+  datadir = find_data_path(datapath) / "";
   try {
     datadir_string = datadir.string();
   } catch (const std::system_error &) {

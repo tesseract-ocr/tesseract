@@ -311,12 +311,11 @@ void TessBaseAPI::PrintVariables(FILE *fp) const {
 }
 
 /**
- * The datapath must be the name of the data directory or
- * some other file in which the data directory resides (for instance argv[0].)
+ * The datapath is the directory containing the tessdata files. If it is
+ * nullptr or empty, the directory is resolved from TESSDATA_PREFIX or the
+ * location of the executable.
  * The language is (usually) an ISO 639-3 string. If it is nullptr or empty,
  * no language data is loaded and Recognize fails.
- * If numeric_mode is true, then only digits and Roman numerals will
- * be returned.
  * @return: 0 on success and -1 on initialization failure.
  */
 int TessBaseAPI::Init(const char *datapath, const char *language, OcrEngineMode oem, char **configs,
@@ -371,11 +370,9 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     }
   }
 
-  // Update datapath and language requested for the last valid initialization.
+  // Remember the datapath and language requested for the last initialization.
+  // The resolved datadir is kept in tesseract_->datadir_string.
   datapath_ = std::move(datapath);
-  if (datapath_.empty() && !tesseract_->datadir.empty()) {
-    datapath_ = tesseract_->datadir.string();
-  }
 
   language_ = language;
   last_oem_requested_ = oem;
@@ -2180,8 +2177,8 @@ int TessBaseAPI::FindLines() {
 
 #ifndef DISABLED_LEGACY_ENGINE
   if (tesseract_->textord_equation_detect) {
-    if (equ_detect_ == nullptr && !datapath_.empty()) {
-      equ_detect_ = new EquationDetect(datapath_.c_str(), nullptr);
+    if (equ_detect_ == nullptr && !tesseract_->datadir_string.empty()) {
+      equ_detect_ = new EquationDetect(tesseract_->datadir_string.c_str(), nullptr);
     }
     if (equ_detect_ == nullptr) {
       tprintf("Warning: Could not set equation detector\n");
@@ -2200,14 +2197,15 @@ int TessBaseAPI::FindLines() {
     } else {
       osd_tesseract_ = new Tesseract;
       TessdataManager mgr(reader_);
-      if (datapath_.empty()) {
+      if (tesseract_->datadir_string.empty()) {
         tprintf(
             "Warning: Auto orientation and script detection requested,"
             " but data path is undefined\n");
         delete osd_tesseract_;
         osd_tesseract_ = nullptr;
-      } else if (osd_tesseract_->init_tesseract(datapath_, "", "osd", OEM_TESSERACT_ONLY,
-                                                nullptr, 0, nullptr, nullptr, false, &mgr) == 0) {
+      } else if (osd_tesseract_->init_tesseract(tesseract_->datadir_string, "", "osd",
+                                                OEM_TESSERACT_ONLY, nullptr, 0, nullptr, nullptr,
+                                                false, &mgr) == 0) {
         osd_tess = osd_tesseract_;
         osd_tesseract_->set_source_resolution(thresholder_->GetSourceYResolution());
       } else {

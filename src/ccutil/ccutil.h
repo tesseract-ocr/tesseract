@@ -48,9 +48,9 @@ public:
   virtual ~CCUtil();
 
 public:
-  // Read the arguments and set up the data path.
-  void main_setup(const std::string &argv0,   // program name
-                  const std::string &basename // name of image
+  // Set the data directory and the image basename.
+  void main_setup(const std::string &datapath, // tessdata directory
+                  const std::string &basename  // name of image
   );
   ParamsVectors *params() {
     return &params_;
