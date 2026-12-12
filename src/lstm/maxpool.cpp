@@ -38,7 +38,11 @@ void Maxpool::Forward(bool /*debug*/, const NetworkIO &input,
                       const TransposedArray * /*input_transpose*/,
                       NetworkScratch * /*scratch*/, NetworkIO *output) {
   output->ResizeScaled(input, x_scale_, y_scale_, no_);
-  maxes_.ResizeNoInit(output->Width(), ni_);
+  // Only Backward needs to know which input was the max at every timestep.
+  // When not training, a single row is reused as working space, so that the
+  // layer doesn't hold on to memory proportional to the size of the line.
+  const bool training = IsTraining();
+  maxes_.ResizeNoInit(training ? output->Width() : 1, ni_);
   back_map_ = input.stride_map();
 
   StrideMap::Index dest_index(output->stride_map());
@@ -49,7 +53,7 @@ void Maxpool::Forward(bool /*debug*/, const NetworkIO &input,
                                dest_index.index(FD_WIDTH) * x_scale_);
     // Find the max input out of x_scale_ groups of y_scale_ inputs.
     // Do it independently for each input dimension.
-    int *max_line = maxes_[out_t];
+    int *max_line = maxes_[training ? out_t : 0];
     int in_t = src_index.t();
     output->CopyTimeStepFrom(out_t, input, in_t);
     for (int i = 0; i < ni_; ++i) {
@@ -70,6 +74,10 @@ void Maxpool::Forward(bool /*debug*/, const NetworkIO &input,
 // See NetworkCpp for a detailed discussion of the arguments.
 bool Maxpool::Backward(bool /*debug*/, const NetworkIO &fwd_deltas, NetworkScratch * /*scratch*/,
                        NetworkIO *back_deltas) {
+  if (!IsTraining()) {
+    // Forward did not save the maxes.
+    return false;
+  }
   back_deltas->ResizeToMap(fwd_deltas.int_mode(), back_map_, ni_);
   back_deltas->MaxpoolBackward(fwd_deltas, maxes_);
   return true;
