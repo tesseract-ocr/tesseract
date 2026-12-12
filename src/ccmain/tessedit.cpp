@@ -23,6 +23,11 @@
 #  include "config_auto.h"
 #endif
 
+#include <algorithm>   // for std::find_if
+#include <filesystem>
+#include <system_error>
+#include <vector>
+
 #include "control.h"
 #include "matchdefs.h"
 #include "pageres.h"
@@ -82,7 +87,7 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
                                          bool set_only_non_debug_params, TessdataManager *mgr) {
   // Set the language data path prefix
   lang = !language.empty() ? language : "eng";
-  language_data_path_prefix = datadir.string();
+  language_data_path_prefix = (datadir / (lang + ".")).string();
   std::filesystem::path tessdata_path = datadir / (lang + "." + kTrainedDataSuffix);
 
   // Initialize TessdataManager.

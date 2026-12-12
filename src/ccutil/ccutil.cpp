@@ -15,6 +15,9 @@
 #include "tprintf.h"  // for tprintf
 
 #include <cstdlib>
+#include <cstring>      // for std::strlen
+#include <system_error> // for std::error_code, std::system_error
+
 
 namespace tesseract {
 
@@ -31,62 +34,63 @@ CCUtil::CCUtil()
 // instead of weak vtables in every compilation unit.
 CCUtil::~CCUtil() = default;
 
+
 /**
  * @brief Finds the path to the tessdata directory.
  *
- * This function determines the location of the tessdata directory based on the
- * following order of precedence:
- * 1. If `argv0` is provided, use it.
- * 2. If `TESSDATA_PREFIX` environment variable is set and the path exists, use
- *    it.
- * 3. On Windows, check for a "tessdata" directory in the executable's directory
- *    and use it.
- * 4. If `TESSDATA_PREFIX` is defined at compile time, use it.
- * 5. Otherwise, use the current working directory.
+ * Order of precedence:
+ * 1. `argv0`, if not empty (used as is; for Init from memory it holds the
+ *    language, not a path, so it is deliberately not validated).
+ * 2. `TESSDATA_PREFIX` environment variable, if the path exists.
+ * 3. Windows only: "tessdata" next to the executable.
+ * 4. Compile-time `TESSDATA_PREFIX`.
+ * 5. The current directory (".").
  *
- * @param argv0 argument to be considered as the data directory path.
- * @return The path to the tessdata directory or current directory.
+ * Never throws: all filesystem queries use the std::error_code overloads.
  */
 static std::filesystem::path find_data_path(const std::string &argv0) {
   // If argv0 is set, always use it even if it is not a valid directory
   if (!argv0.empty()) {
-    std::filesystem::path path(argv0);
-    if (!std::filesystem::is_directory(path)) {
-      tesserr << "Warning (tessdata): '" << argv0 << "' is not a valid directory.\n";
-    }
-    return path;
+    return std::filesystem::path(argv0);
   }
 
   // Check environment variable if argv0 is not specified
   if (const char *tessdata_prefix = std::getenv("TESSDATA_PREFIX")) {
     std::filesystem::path path(tessdata_prefix);
-    if (std::filesystem::exists(path)) {
+    std::error_code ec;
+    if (std::filesystem::exists(path, ec)) {
       return path;
-    } else {
-      tprintf("Warning: TESSDATA_PREFIX %s does not exist, ignoring.\n",
-              tessdata_prefix);
     }
+    tprintf("Warning: TESSDATA_PREFIX %s does not exist, ignoring.\n", tessdata_prefix);
   }
 
 #ifdef _WIN32
-  // Windows-specific: check for 'tessdata' not existing in the executable
-  // directory
   wchar_t path[MAX_PATH];
   if (DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
       length > 0 && length < MAX_PATH) {
-    std::filesystem::path exe_path(path);
-    auto tessdata_subdir = exe_path.parent_path() / "tessdata";
-    if (std::filesystem::exists(tessdata_subdir)) {
-      return tessdata_subdir;
+    auto tessdata_subdir = std::filesystem::path(path).parent_path() / "tessdata";
+    std::error_code ec;
+    if (std::filesystem::exists(tessdata_subdir, ec)) {
+      try {
+        // path::string() throws for characters outside the active code page
+        // (no UTF-8 manifest). Old ANSI code silently fell back; do the same.
+        (void)tessdata_subdir.string();
+        return tessdata_subdir;
+      } catch (const std::system_error &) {
+      }
     }
   }
 #endif
 
   // Fallback to compile-time or current directory
 #ifdef TESSDATA_PREFIX
-  return std::filesystem::path(TESSDATA_PREFIX) / "tessdata";
+  // Some software (for example conda) patches TESSDATA_PREFIX in the binary,
+  // so it might be shorter. Recalculate its length.
+  std::string prefix = TESSDATA_PREFIX "/tessdata/";
+  prefix.resize(std::strlen(prefix.c_str()));
+  return std::filesystem::path(prefix);
 #else
-  return std::filesystem::current_path();
+  return std::filesystem::path("."); // as before ("./"), no throw, stays relative
 #endif
 }
 
@@ -98,6 +102,14 @@ static std::filesystem::path find_data_path(const std::string &argv0) {
  */
 void CCUtil::main_setup(const std::string &argv0, const std::string &basename) {
   imagebasename = basename; /**< name of image */
-  datadir = find_data_path(argv0);
+  // "/ """ guarantees a trailing separator, which string-concatenating
+  // callers (ParamsEditor) rely on.
+  datadir = find_data_path(argv0) / "";
+  try {
+    datadir_string = datadir.string();
+  } catch (const std::system_error &) {
+    // GetDatapath() reports an empty path instead of throwing.
+    datadir_string.clear();
+  }
 }
 } // namespace tesseract

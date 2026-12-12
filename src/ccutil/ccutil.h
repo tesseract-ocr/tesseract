@@ -56,6 +56,7 @@ public:
     return &params_;
   }
   std::filesystem::path datadir; // dir for data files
+  std::string datadir_string;    // datadir as a narrow string for GetDatapath()
   std::string imagebasename;     // name of image
   std::string lang;
   std::string language_data_path_prefix;

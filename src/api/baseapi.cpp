@@ -913,7 +913,11 @@ const char *TessBaseAPI::GetInputName() {
 }
 
 const char *TessBaseAPI::GetDatapath() {
-  return datapath_.c_str();
+  if (tesseract_ == nullptr) {
+    return "";
+  }
+  datadir_cache_ = tesseract_->datadir.string();
+  return datadir_cache_.c_str();
 }
 
 int TessBaseAPI::GetSourceYResolution() {
