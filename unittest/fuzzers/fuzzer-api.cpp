@@ -69,7 +69,7 @@ extern "C" int LLVMFuzzerInitialize(int * /*pArgc*/, char ***pArgv) {
      issue 581720522). This is not the default, because it would also truncate
      the text of normal pages. The parameter does not exist in builds without
      the legacy engine, so the result is ignored. */
-  api->SetVariable("chop_max_classifications_pass", "5000");
+  api->SetVariable("chop_max_classifications_pass", "1000");
 
   /* Bound the run time of the seam search for images like a checkerboard,
      where it uses up the default budget of 500000 evaluations for each pass
