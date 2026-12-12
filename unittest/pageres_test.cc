@@ -357,6 +357,78 @@ TEST(PageIteratorTest, NextAfterRestartRowVisitsEmptyBlock) {
   EXPECT_TRUE(it.PositionedAtSameWord(&empty_it));
 }
 
+// Adds a rejected blob (noise or a diacritic) to a word.
+void AddRejectedBlob(WERD *word, const TBOX &box) {
+  C_BLOB_IT it(word->rej_cblob_list());
+  it.add_to_end(C_BLOB::FakeBlob(box));
+}
+
+// The rows of AddBlock have the baseline at y = 10 and a line height of 35
+// (x-height 20, ascenders 10, descenders -5). With an LSTM model the words of
+// a row are recognized together as a line, unless a word is taller than 1.25
+// times the line height (43.75) or follows a gap wider than twice the line
+// height (70). A word which is added to the line has the flag W_FUZZY_NON.
+
+// A rejected blob far below a word (noise between the text lines, a
+// diacritic of the next line) must not make the word look too tall: it would
+// be cut off from the line and recognized alone, which splits a word of the
+// text if the words of the row are not the words of the text.
+TEST(RowResTest, RejectedBlobDoesNotSplitLine) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({TBOX(40, 10, 60, 40)});
+  AddRejectedBlob(second, TBOX(45, -25, 48, -20));
+  WERD *third = MakeWord({TBOX(70, 10, 90, 40)});
+  AddRow(&blocks, {first, second, third});
+  EXPECT_EQ(second->bounding_box().height(), 65);
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_TRUE(second->flag(W_FUZZY_NON));
+  EXPECT_TRUE(third->flag(W_FUZZY_NON));
+}
+
+// The same for the first word of the line.
+TEST(RowResTest, RejectedBlobOfFirstWordDoesNotSplitLine) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  AddRejectedBlob(first, TBOX(15, 70, 18, 75));
+  WERD *second = MakeWord({TBOX(40, 10, 60, 40)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_TRUE(second->flag(W_FUZZY_NON));
+}
+
+// A rejected blob in a wide gap does not join the words on both sides.
+TEST(RowResTest, RejectedBlobDoesNotBridgeGap) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  AddRejectedBlob(first, TBOX(95, 20, 98, 23));
+  WERD *second = MakeWord({TBOX(105, 10, 125, 40)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// A word whose good blobs are too tall still stays alone.
+TEST(RowResTest, TallWordStaysAlone) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({TBOX(40, 10, 60, 70)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// A word which has only rejected blobs is measured with these.
+TEST(RowResTest, WordOfRejectedBlobsKeepsItsBox) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({});
+  AddRejectedBlob(second, TBOX(40, 10, 60, 70));
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
 } // namespace
 
 } // namespace tesseract
