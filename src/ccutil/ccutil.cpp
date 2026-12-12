@@ -16,6 +16,7 @@
 
 #include <cstdlib>
 #include <cstring>      // for std::strlen
+#include <string>       // for std::wstring
 #include <system_error> // for std::error_code, std::system_error
 
 
@@ -41,8 +42,8 @@ CCUtil::~CCUtil() = default;
  * Order of precedence:
  * 1. `datapath`, if not empty (used as is; for an in-memory Init it holds the
  *    language, not a path, so it is deliberately not validated).
- * 2. `TESSDATA_PREFIX` environment variable, if the path exists.
- * 3. Windows only: "tessdata" next to the executable.
+ * 2. `TESSDATA_PREFIX` environment variable, if it names an existing directory.
+ * 3. Windows only: the "tessdata" directory next to the executable.
  * 4. Compile-time `TESSDATA_PREFIX`.
  * 5. The current directory (".").
  *
@@ -58,27 +59,38 @@ static std::filesystem::path find_data_path(const std::string &datapath) {
   if (const char *tessdata_prefix = std::getenv("TESSDATA_PREFIX")) {
     std::filesystem::path path(tessdata_prefix);
     std::error_code ec;
-    if (std::filesystem::exists(path, ec)) {
+    if (std::filesystem::is_directory(path, ec)) {
       return path;
     }
-    tprintf("Warning: TESSDATA_PREFIX %s does not exist, ignoring.\n", tessdata_prefix);
+    tprintf("Warning: TESSDATA_PREFIX %s is not a directory, ignoring.\n", tessdata_prefix);
   }
 
 #ifdef _WIN32
-  wchar_t path[MAX_PATH];
-  if (DWORD length = GetModuleFileNameW(nullptr, path, MAX_PATH);
-      length > 0 && length < MAX_PATH) {
-    auto tessdata_subdir = std::filesystem::path(path).parent_path() / "tessdata";
-    std::error_code ec;
-    if (std::filesystem::exists(tessdata_subdir, ec)) {
-      try {
-        // path::string() throws for characters outside the active code page
-        // (no UTF-8 manifest). Old ANSI code silently fell back; do the same.
-        (void)tessdata_subdir.string();
-        return tessdata_subdir;
-      } catch (const std::system_error &) {
-      }
+  // GetModuleFileNameW truncates the path and returns the buffer size when it
+  // does not fit, so retry with a larger buffer instead of giving up.
+  std::wstring module_path(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD length =
+        GetModuleFileNameW(nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
+    if (length == 0) {
+      break; // No executable path available.
     }
+    if (length < module_path.size()) {
+      module_path.resize(length);
+      auto tessdata_subdir = std::filesystem::path(module_path).parent_path() / "tessdata";
+      std::error_code ec;
+      if (std::filesystem::is_directory(tessdata_subdir, ec)) {
+        try {
+          // path::string() throws for characters outside the active code page
+          // (no UTF-8 manifest). Old ANSI code silently fell back; do the same.
+          (void)tessdata_subdir.string();
+          return tessdata_subdir;
+        } catch (const std::system_error &) {
+        }
+      }
+      break;
+    }
+    module_path.resize(module_path.size() * 2);
   }
 #endif
 
