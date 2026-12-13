@@ -27,6 +27,7 @@
 #include "matchdefs.h"
 #include "pageres.h"
 #include "params.h"
+#include "simddetect.h"
 #include "stopper.h"
 #include "tesseractclass.h"
 #include "tessvars.h"
@@ -134,6 +135,11 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
       }
     }
   }
+
+  // The parameter dotproduct can select other SIMD code. This has to be done
+  // before a model is loaded, because the layout of its integer weights
+  // depends on that code.
+  SIMDDetect::Update();
 
   if (!tessedit_write_params_to_file.empty()) {
     FILE *params_file = fopen(tessedit_write_params_to_file.c_str(), "wb");
