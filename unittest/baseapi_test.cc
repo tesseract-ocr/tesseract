@@ -23,6 +23,7 @@
 
 #include "gmock/gmock-matchers.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -805,7 +806,8 @@ TEST_F(TesseractTest, PAGEXMLMultiPageUniqueIds) {
   const std::regex id_regex(" id=\"([^\"]*)\"");
   const std::regex ref_regex(" regionRef=\"([^\"]*)\"");
   std::vector<std::string> all_ids;
-  for (int page = 0; page < 2; ++page) {
+  // A negative page number must not give the IDs of the first page.
+  for (int page : {0, 1, -1}) {
     api.SetImage(src_pix);
     std::unique_ptr<const char[]> text(api.GetPAGEText(page));
     ASSERT_TRUE(text != nullptr);
