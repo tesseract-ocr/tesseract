@@ -721,9 +721,6 @@ static int main1(int argc, char **argv) {
   const int init_failed = api.Init(datapath, lang, enginemode, &(argv[arg_i]), argc - arg_i,
                                    &vars_vec, &vars_values, false);
 
-  // SIMD settings might be overridden by config variable.
-  tesseract::SIMDDetect::Update();
-
   if (list_langs) {
     PrintLangsList(api);
     return EXIT_SUCCESS;
