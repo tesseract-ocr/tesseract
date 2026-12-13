@@ -171,6 +171,19 @@ TEST_F(IntSimdMatrixTest, SSE) {
 #endif
 }
 
+TEST_F(IntSimdMatrixTest, SSEExtremeValues) {
+#if defined(HAVE_SSE4_1)
+  if (!SIMDDetect::IsSSEAvailable()) {
+    GTEST_LOG_(INFO) << "No SSE found! Not tested!";
+    GTEST_SKIP();
+  }
+  ExpectEqualResultsForExtremeValues(IntSimdMatrix::intSimdMatrixSSE);
+#else
+  GTEST_LOG_(INFO) << "SSE unsupported! Not tested!";
+  GTEST_SKIP();
+#endif
+}
+
 // Tests that the AVX2 implementation gets the same result as the vanilla.
 TEST_F(IntSimdMatrixTest, AVX2) {
 #if defined(HAVE_AVX2)
