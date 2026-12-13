@@ -105,6 +105,10 @@ public:
   static inline bool IsSSEAvailable() {
     return GetDetector().sse_available_;
   }
+  // Returns true if the relaxed SIMD instructions of WebAssembly are used.
+  static inline bool IsWASMRelaxedSIMDAvailable() {
+    return GetDetector().wasm_relaxed_simd_available_;
+  }
   // Returns true if NEON is available on this system.
   static inline bool IsNEONAvailable() {
     return GetDetector().neon_available_;
@@ -149,6 +153,8 @@ private:
   static TESS_API bool fma_available_;
   // If true, then SSe4.1 has been detected.
   static TESS_API bool sse_available_;
+  // If true, then the program was built for WebAssembly with relaxed SIMD.
+  static TESS_API bool wasm_relaxed_simd_available_;
   // If true, then NEON has been detected.
   static TESS_API bool neon_available_;
   // If true, then the NEON dot product instructions have been detected.

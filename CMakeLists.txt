@@ -133,6 +133,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 include(CheckCXXCompilerFlag)
+include(CheckCXXSourceCompiles)
 
 set(CMAKE_CXX_STANDARD 17)
 if("cxx_std_20" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
@@ -189,6 +190,19 @@ if(EMSCRIPTEN)
   if(HAVE_SSE4_1)
     set(SSE4_1_COMPILE_FLAGS "-msse4.1")
     add_definitions("-DHAVE_SSE4_1")
+    # Relaxed SIMD is used in the same way: only if the build asks for it
+    # (-mrelaxed-simd in CMAKE_CXX_FLAGS).
+    check_cxx_source_compiles(
+      "
+#if !defined(__wasm_relaxed_simd__)
+#error no relaxed SIMD
+#endif
+int main() { return 0; }
+"
+      HAVE_WASM_RELAXED_SIMD)
+    if(HAVE_WASM_RELAXED_SIMD)
+      add_definitions("-DHAVE_WASM_RELAXED_SIMD")
+    endif()
   endif()
 
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
@@ -621,6 +635,9 @@ message(STATUS "HAVE_AVX512F: ${HAVE_AVX512F}")
 message(STATUS "HAVE_AVX512VNNI: ${HAVE_AVX512VNNI}")
 message(STATUS "HAVE_FMA: ${HAVE_FMA}")
 message(STATUS "HAVE_SSE4_1: ${HAVE_SSE4_1}")
+if(EMSCRIPTEN)
+  message(STATUS "HAVE_WASM_RELAXED_SIMD: ${HAVE_WASM_RELAXED_SIMD}")
+endif()
 message(STATUS "MARCH_NATIVE_OPT: ${MARCH_NATIVE_OPT}")
 message(STATUS "HAVE_NEON: ${HAVE_NEON}")
 message(STATUS "Link-time optimization: ${CMAKE_INTERPROCEDURAL_OPTIMIZATION}")
@@ -732,6 +749,9 @@ if(HAVE_SSE4_1)
     src/arch/dotproductsse.cpp src/arch/intsimdmatrixsse.cpp
     PROPERTIES COMPILE_FLAGS ${SSE4_1_COMPILE_FLAGS})
 endif(HAVE_SSE4_1)
+if(HAVE_WASM_RELAXED_SIMD)
+  list(APPEND arch_files_opt src/arch/intsimdmatrixwasm.cpp)
+endif()
 if(HAVE_NEON)
   list(APPEND arch_files_opt src/arch/dotproductneon.cpp
        src/arch/functionsneon.cpp src/arch/intsimdmatrixi8mm.cpp

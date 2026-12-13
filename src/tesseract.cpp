@@ -142,6 +142,9 @@ static void PrintVersionInfo() {
   if (tesseract::SIMDDetect::IsSSEAvailable()) {
     printf(" Found SSE4.1\n");
   }
+  if (tesseract::SIMDDetect::IsWASMRelaxedSIMDAvailable()) {
+    printf(" Found WebAssembly relaxed SIMD\n");
+  }
 #endif
 #ifdef _OPENMP
   printf(" Found OpenMP %d\n", _OPENMP);

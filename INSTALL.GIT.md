@@ -92,6 +92,10 @@ JavaScript engine which runs it:
 * `-msimd128` uses WebAssembly SIMD for the neural network. A module which
   was built with it does not load in an engine without SIMD, because
   WebAssembly cannot detect that at run time.
+* `-mrelaxed-simd` in addition to `-msimd128` uses the relaxed SIMD
+  instructions, which make the neural network faster, most of all on ARM.
+  Such a module needs an engine with relaxed SIMD (Node.js 20 only with the
+  option `--experimental-wasm-relaxed-simd`).
 
 The result is the static library and the `tesseract` program for
 [Node.js](https://nodejs.org/), which uses the files of the host:
