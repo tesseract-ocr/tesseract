@@ -15,6 +15,9 @@
 #include "tprintf.h"  // for tprintf
 
 #include <cstdlib>
+#include <cstring>      // for std::strlen
+#include <string>       // for std::wstring
+#include <system_error> // for std::error_code, std::system_error
 
 namespace tesseract {
 
@@ -47,17 +50,27 @@ CCUtil::~CCUtil() = default;
 static std::filesystem::path find_data_path(const std::string &datapath) {
   // If datapath is set, always use it even if it is not a valid directory
   if (!datapath.empty()) {
-    return std::filesystem::path(datapath);
+    try {
+      return std::filesystem::path(datapath);
+    } catch (const std::system_error &) {
+      tprintf("Warning: datapath cannot be represented as a filesystem path, ignoring.\n");
+    }
   }
 
   // Check environment variable if datapath is not specified
   if (const char *tessdata_prefix = std::getenv("TESSDATA_PREFIX")) {
-    std::filesystem::path path(tessdata_prefix);
-    std::error_code ec;
-    if (std::filesystem::is_directory(path, ec)) {
-      return path;
+    try {
+      std::filesystem::path path(tessdata_prefix);
+      std::error_code ec;
+      if (std::filesystem::is_directory(path, ec)) {
+        return path;
+      }
+    } catch (const std::system_error &) {
+      // Ignore environment values that cannot be represented as paths.
     }
-    tprintf("Warning: TESSDATA_PREFIX %s is not a directory, ignoring.\n", tessdata_prefix);
+    tprintf("Warning: TESSDATA_PREFIX %s is not a directory or cannot be used as one, "
+            "ignoring.\n",
+            tessdata_prefix);
   }
 
 #ifdef _WIN32
@@ -95,7 +108,11 @@ static std::filesystem::path find_data_path(const std::string &datapath) {
   // so it might be shorter. Recalculate its length.
   std::string prefix = TESSDATA_PREFIX "/tessdata/";
   prefix.resize(std::strlen(prefix.c_str()));
-  return std::filesystem::path(prefix);
+  try {
+    return std::filesystem::path(prefix);
+  } catch (const std::system_error &) {
+    return std::filesystem::path(".");
+  }
 #else
   return std::filesystem::path("."); // as before ("./"), no throw, stays relative
 #endif
