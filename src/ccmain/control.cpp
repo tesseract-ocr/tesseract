@@ -25,8 +25,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint> // for int16_t, int32_t
-#include <cstdio>  // for fclose, fopen, FILE
 #include <ctime>   // for clock
+#include <memory>  // for std::make_unique
 #include <utility> // for std::pair
 #include <vector>  // for std::vector
 #include "control.h"
@@ -48,7 +48,6 @@
 #include "tessvars.h"
 #include "werdit.h"
 
-const char *const kBackUpConfigFile = "tempconfigdata.config";
 #ifndef DISABLED_LEGACY_ENGINE
 // Min believable x-height for any text when refitting as a fraction of
 // original x-height
@@ -114,9 +113,6 @@ bool Tesseract::recog_interactive(PAGE_RES_IT *pr_it) {
 //   return true.
 // else
 //   If the word_box and target_word_box overlap or pass <= 1, return true.
-// Note that this function uses a fixed temporary file for storing the previous
-// configs, so it is neither thread-safe, nor process-safe, but the assumption
-// is that it will only be used for one debug window at a time.
 //
 // Since this function is used for debugging (and not to change OCR results)
 // set only debug params from the word config file.
@@ -124,21 +120,15 @@ bool Tesseract::ProcessTargetWord(const TBOX &word_box, const TBOX &target_word_
                                   const char *word_config, int pass) {
   if (word_config != nullptr) {
     if (word_box.major_overlap(target_word_box)) {
-      if (backup_config_file_ == nullptr) {
-        backup_config_file_ = kBackUpConfigFile;
-        FILE *config_fp = fopen(backup_config_file_, "wb");
-        if (config_fp == nullptr) {
-          tprintf("Error, failed to open file \"%s\"\n", backup_config_file_);
-        } else {
-          ParamUtils::PrintParams(config_fp, params());
-          fclose(config_fp);
-        }
+      if (backup_config_ == nullptr) {
+        backup_config_ = std::make_unique<ParamsBackup>();
+        ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_DEBUG_ONLY, params(), backup_config_.get());
         ParamUtils::ReadParamsFile(word_config, SET_PARAM_CONSTRAINT_DEBUG_ONLY, params());
       }
     } else {
-      if (backup_config_file_ != nullptr) {
-        ParamUtils::ReadParamsFile(backup_config_file_, SET_PARAM_CONSTRAINT_DEBUG_ONLY, params());
-        backup_config_file_ = nullptr;
+      if (backup_config_ != nullptr) {
+        ParamUtils::RestoreParams(*backup_config_);
+        backup_config_ = nullptr;
       }
     }
   } else if (pass > 1 && !word_box.major_overlap(target_word_box)) {

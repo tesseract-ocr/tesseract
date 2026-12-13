@@ -9,7 +9,7 @@ gitrev="$(shell git --git-dir=${abs_top_srcdir}/.git --work-tree=${abs_top_srcdi
 .PHONY: winsetup winsetup-capture
 
 Plugins/x86-unicode/INetC.dll:
-	curl -OsS https://nsis.sourceforge.io/mediawiki/images/c/c9/Inetc.zip
+	curl -fsSLO --retry 5 https://nsis.sourceforge.io/mediawiki/images/c/c9/Inetc.zip
 	unzip Inetc.zip $@
 
 winpath_rc.o: $(top_srcdir)/src/tesseract.rc

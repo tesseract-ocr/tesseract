@@ -171,6 +171,15 @@ bool LSTMTrainer::InitNetwork(const char *network_spec, int append_index,
                                    &randomizer_, &network_)) {
     return false;
   }
+  // The training targets and the label counts have one element per network
+  // output and are indexed by the codes of the recoder, so the network must
+  // end in an output layer for this character set. Training a spec without
+  // one (also when it is appended with append_index) would write beyond them.
+  if (network_->NumOutputs() != recoder_.code_range()) {
+    tprintf("Error: network has %d outputs, but the character set needs %d!\n",
+            network_->NumOutputs(), recoder_.code_range());
+    return false;
+  }
   network_str_ += network_spec;
   tprintf("Built network:%s from request %s\n", network_->spec().c_str(),
           network_spec);

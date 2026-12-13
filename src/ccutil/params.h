@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility> // for std::pair
 #include <vector>
 
 namespace tesseract {
@@ -48,6 +49,14 @@ struct ParamsVectors {
   std::vector<BoolParam *> bool_params;
   std::vector<StringParam *> string_params;
   std::vector<DoubleParam *> double_params;
+};
+
+// Values of params saved by ParamUtils::SaveParams (params are not owned).
+struct ParamsBackup {
+  std::vector<std::pair<IntParam *, int32_t>> int_params;
+  std::vector<std::pair<BoolParam *, bool>> bool_params;
+  std::vector<std::pair<StringParam *, std::string>> string_params;
+  std::vector<std::pair<DoubleParam *, double>> double_params;
 };
 
 // Utility functions for working with Tesseract parameters.
@@ -104,6 +113,17 @@ public:
 
   // Print parameters to the given file.
   static void PrintParams(FILE *fp, const ParamsVectors *member_params);
+
+  // Saves the current values of all global and member parameters which
+  // satisfy the given constraint. Unlike the output of PrintParams, which
+  // also contains the parameter descriptions and cannot be read back as a
+  // config file, the backup restores exactly the saved values.
+  // Any values which the backup already holds are discarded.
+  static void SaveParams(SetParamConstraint constraint, const ParamsVectors *member_params,
+                         ParamsBackup *backup);
+
+  // Restores the parameter values which were saved by SaveParams.
+  static void RestoreParams(const ParamsBackup &backup);
 
   // Resets all parameters back to default values;
   static void ResetToDefaults(ParamsVectors *member_params);

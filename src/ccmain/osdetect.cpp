@@ -177,9 +177,9 @@ int orientation_and_script_detection(const char *filename, OSResults *osr,
                                      tesseract::Tesseract *tess) {
   std::string name = filename; // truncated name
 
-  const char *lastdot = strrchr(name.c_str(), '.');
-  if (lastdot != nullptr) {
-    name[lastdot - name.c_str()] = '\0';
+  auto lastdot = name.find_last_of('.');
+  if (lastdot != std::string::npos) {
+    name.resize(lastdot);
   }
 
   ASSERT_HOST(tess->pix_binary() != nullptr);

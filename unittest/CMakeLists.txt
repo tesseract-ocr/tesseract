@@ -51,6 +51,7 @@ set(TRAINING_TESTS
     lstm_recode_test.cc
     lstm_squashed_test.cc
     lstm_test.cc
+    networkbuilder_test.cc
     normstrngs_test.cc
     unichar_test.cc
     unicharcompress_test.cc
