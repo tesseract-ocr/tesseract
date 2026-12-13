@@ -15,7 +15,6 @@
 #include "tprintf.h"  // for tprintf
 
 #include <cstdlib>
-#include <cstring>      // for std::strlen
 #include <string>       // for std::wstring
 #include <system_error> // for std::error_code, std::system_error
 
@@ -105,9 +104,9 @@ static std::filesystem::path find_data_path(const std::string &datapath) {
   // Fallback to compile-time or current directory
 #ifdef TESSDATA_PREFIX
   // Some software (for example conda) patches TESSDATA_PREFIX in the binary,
-  // so it might be shorter. Recalculate its length.
+  // so it might be shorter. The std::string constructor already stops at the
+  // patched NUL terminator.
   std::string prefix = TESSDATA_PREFIX "/tessdata/";
-  prefix.resize(std::strlen(prefix.c_str()));
   try {
     return std::filesystem::path(prefix);
   } catch (const std::system_error &) {
