@@ -257,6 +257,41 @@ int os_detect(TO_BLOCK_LIST *port_blocks, OSResults *osr, tesseract::Tesseract *
   return os_detect_blobs(nullptr, &filtered_list, osr, tess);
 }
 
+// Evaluates the blobs of blob_list with the indices [first, last) of the
+// quasi-random sequence in which the blobs of a list are tried, and updates
+// the best result.
+// Returns the number of blobs evaluated.
+static int DetectBlobsOfSequence(BLOBNBOX_CLIST *blob_list, int first, int last,
+                                 OrientationDetector *o, ScriptDetector *s,
+                                 OSResults *osr, tesseract::Tesseract *tess) {
+  int minCharactersToTry = tess->min_characters_to_try;
+  BLOBNBOX_C_IT filtered_it(blob_list);
+  auto **blobs = new BLOBNBOX *[filtered_it.length()];
+  int number_of_blobs = 0;
+  for (filtered_it.mark_cycle_pt(); !filtered_it.cycled_list();
+       filtered_it.forward()) {
+    blobs[number_of_blobs++] = filtered_it.data();
+  }
+  QRSequenceGenerator sequence(number_of_blobs);
+  for (int i = 0; i < first; ++i) {
+    sequence.GetVal();
+  }
+  int num_blobs_evaluated = 0;
+  for (int i = first; i < last; ++i) {
+    if (os_detect_blob(blobs[sequence.GetVal()], o, s, osr, tess) &&
+        i > minCharactersToTry) {
+      break;
+    }
+    ++num_blobs_evaluated;
+  }
+  delete[] blobs;
+
+  // Make sure the best_result is up-to-date
+  int orientation = o->get_orientation();
+  osr->update_best_script(orientation);
+  return num_blobs_evaluated;
+}
+
 // Detect orientation and script from a list of blobs.
 // Returns a non-zero number of blobs if the list was successfully processed, or
 // zero if the list had too few characters to be reliable.
@@ -288,25 +323,30 @@ int os_detect_blobs(const std::vector<int> *allowed_scripts, BLOBNBOX_CLIST *blo
     return 0;
   }
 
-  auto **blobs = new BLOBNBOX *[filtered_it.length()];
-  int number_of_blobs = 0;
-  for (filtered_it.mark_cycle_pt(); !filtered_it.cycled_list(); filtered_it.forward()) {
-    blobs[number_of_blobs++] = filtered_it.data();
-  }
-  QRSequenceGenerator sequence(number_of_blobs);
-  int num_blobs_evaluated = 0;
-  for (int i = 0; i < real_max; ++i) {
-    if (os_detect_blob(blobs[sequence.GetVal()], &o, &s, osr, tess) && i > minCharactersToTry) {
-      break;
-    }
-    ++num_blobs_evaluated;
-  }
-  delete[] blobs;
+  return DetectBlobsOfSequence(blob_list, 0, real_max, &o, &s, osr, tess);
+}
 
-  // Make sure the best_result is up-to-date
-  int orientation = o.get_orientation();
-  osr->update_best_script(orientation);
-  return num_blobs_evaluated;
+// Continues the detection of os_detect_blobs for the same list of blobs with
+// blobs which have not been evaluated yet: with as many as os_detect_blobs
+// evaluates at most, or with those which are left. num_evaluated is the
+// number of blobs which have been evaluated so far, and osr the result of
+// the detection so far, to which the scores of the blobs are added.
+// Returns the number of blobs which this call has evaluated, zero if there
+// is no blob left.
+int os_detect_more_blobs(const std::vector<int> *allowed_scripts,
+                         BLOBNBOX_CLIST *blob_list, int num_evaluated,
+                         OSResults *osr, tesseract::Tesseract *tess) {
+  int maxCharactersToTry = 5 * tess->min_characters_to_try;
+  int number_of_blobs = blob_list->length();
+  if (num_evaluated < 0 || num_evaluated >= number_of_blobs ||
+      maxCharactersToTry <= 0) {
+    return 0;
+  }
+  OrientationDetector o(allowed_scripts, osr);
+  ScriptDetector s(allowed_scripts, osr, tess);
+  int last = std::min(number_of_blobs, num_evaluated + maxCharactersToTry);
+  return DetectBlobsOfSequence(blob_list, num_evaluated, last, &o, &s, osr,
+                               tess);
 }
 
 // Processes a single blob to estimate script and orientation.
