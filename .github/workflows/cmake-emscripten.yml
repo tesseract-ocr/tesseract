@@ -28,7 +28,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  EMSDK_VERSION: 3.1.69
   # The program does not get the environment of the host, so TESSDATA_PREFIX
   # cannot be used.
   TESSDATA: --tessdata-dir ../inst/share/tessdata
@@ -42,8 +41,10 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - { name: generic, cxxflags: '-fwasm-exceptions' }
-          - { name: simd, cxxflags: '-fwasm-exceptions -msimd128' }
+          - { name: generic, emsdk: 3.1.69, cxxflags: '-fwasm-exceptions' }
+          - { name: simd, emsdk: 3.1.69, cxxflags: '-fwasm-exceptions -msimd128' }
+          # Relaxed SIMD needs a newer Node.js than the one of 3.1.69.
+          - { name: relaxed-simd, emsdk: 7.0.5, cxxflags: '-fwasm-exceptions -msimd128 -mrelaxed-simd' }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,8 +59,8 @@ jobs:
       - name: Install Emscripten
         run: |
           git clone --depth 1 https://github.com/emscripten-core/emsdk ../emsdk
-          ../emsdk/emsdk install ${{ env.EMSDK_VERSION }}
-          ../emsdk/emsdk activate ${{ env.EMSDK_VERSION }}
+          ../emsdk/emsdk install ${{ matrix.config.emsdk }}
+          ../emsdk/emsdk activate ${{ matrix.config.emsdk }}
 
       - name: Build Leptonica
         run: |
