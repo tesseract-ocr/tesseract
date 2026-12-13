@@ -60,8 +60,12 @@ void Tesseract::read_config_file(const char *filename,
   // Use the first existing file or fallback to the last (filename)
   auto config_file = std::find_if(config_paths.begin(), config_paths.end(),
                                   [](const std::filesystem::path &path) {
-                                    std::error_code ec;
-                                    return std::filesystem::exists(path, ec);
+                                    FILE *fp = fopen(path.string().c_str(), "rb");
+                                    if (fp == nullptr) {
+                                      return false;
+                                    }
+                                    fclose(fp);
+                                    return true;
                                   });
   const std::filesystem::path &selected_path =
       (config_file != config_paths.end()) ? *config_file : config_paths.back();
