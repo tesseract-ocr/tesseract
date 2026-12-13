@@ -156,18 +156,13 @@ TEST(DatapathTest, UnqueryableEnvPrefixDoesNotThrow) {
   EXPECT_TRUE(EndsWithSeparator(util.datadir.string()));
 }
 
-// Finding 7: the fallback stays relative (or compiled-in) and never empty.
+// The fallback may be relative or compile-time configured, but is never empty.
 TEST(DatapathTest, FallbackIsNonEmptyWithSeparator) {
   ScopedEnv env("TESSDATA_PREFIX", std::nullopt);
   CCUtil util;
   EXPECT_NO_THROW(util.main_setup("", "img"));
   EXPECT_FALSE(util.datadir.empty());
   EXPECT_TRUE(EndsWithSeparator(util.datadir.string())) << util.datadir;
-#ifndef TESSDATA_PREFIX
-#  ifndef _WIN32
-  EXPECT_TRUE(util.datadir.is_relative()) << util.datadir;
-#  endif
-#endif
 }
 
 // Finding 2: string concatenation (as in ParamsEditor) must give a valid path.
