@@ -53,6 +53,7 @@
 #include <cfloat>  // for FLT_MAX
 #include <cmath>   // for ceil, floor, M_PI
 #include <cstdint> // for INT16_MAX, uint32_t, int32_t, int16_t
+#include <cstring> // for strlen
 #include <memory>
 #include <vector>
 
@@ -415,6 +416,19 @@ void Textord::cleanup_nontext_block(BLOCK *block) {
   }
 }
 
+// Languages whose letters carry dots as an integral part of the glyph.
+// The row-level noise filter counts those dots as noise specks and can
+// silently reject whole rows of ordinary text, so it is skipped for them.
+static bool IsDottedScriptLang(const std::string &lang) {
+  static const char *const kDottedLangs[] = {"ara", "fas", "urd", "pus", "uig", "snd", "ckb", "kmr", "Arabic"};
+  for (const char *dotted : kDottedLangs) {
+    if (lang.compare(0, std::strlen(dotted), dotted) == 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**********************************************************************
  * cleanup_blocks
  *
@@ -429,6 +443,7 @@ void Textord::cleanup_blocks(bool clean_noise, BLOCK_LIST *blocks) {
   int num_rows_all = 0;
   int num_blocks = 0;
   int num_blocks_all = 0;
+  const bool reject_rows = textord_noise_rejrows && !IsDottedScriptLang(ccstruct_->lang);
   for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
     BLOCK *block = block_it.data();
     if (block->pdblk.poly_block() != nullptr && !block->pdblk.poly_block()->IsText()) {
@@ -443,7 +458,7 @@ void Textord::cleanup_blocks(bool clean_noise, BLOCK_LIST *blocks) {
         ROW *row = row_it.data();
         ++num_rows_all;
         clean_small_noise_from_words(row);
-        if ((textord_noise_rejrows && !row->word_list()->empty() && clean_noise_from_row(row)) ||
+        if ((reject_rows && !row->word_list()->empty() && clean_noise_from_row(row)) ||
             row->word_list()->empty()) {
           delete row_it.extract(); // lose empty row.
         } else {
