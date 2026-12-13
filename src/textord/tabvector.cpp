@@ -739,8 +739,11 @@ void TabVector::Evaluate(const ICOORD &vertical, TabFind *finder) {
   if (prev_good_box != nullptr) {
     SetYEnd(prev_good_box->top());
     // Compute the percentage of the vector that is occupied by good boxes.
+    // The boxes are not necessarily sorted by both top and bottom (see
+    // MergeWith and ExtendToBox), so the top of the last good box can be
+    // level with the bottom of the first one, giving a zero length.
     int length = endpt_.y() - startpt_.y();
-    percent_score_ = 100 * good_length / length;
+    percent_score_ = length != 0 ? 100 * good_length / length : 0;
     if (num_deleted_boxes > 0) {
       needs_refit_ = true;
       FitAndEvaluateIfNeeded(vertical, finder);

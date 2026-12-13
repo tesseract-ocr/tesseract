@@ -93,7 +93,7 @@ std::string GetStream(const std::string &pdf, int objnum) {
   }
   size_t size = 0;
   l_uint8 *data =
-      zlibUncompress(reinterpret_cast<const l_uint8 *>(pdf.data()) + pos, length, &size);
+      zlibUncompress(reinterpret_cast<l_uint8 *>(const_cast<char *>(pdf.data())) + pos, length, &size);
   if (data == nullptr) {
     ADD_FAILURE() << "Cannot decode the stream of object " << objnum;
     return "";

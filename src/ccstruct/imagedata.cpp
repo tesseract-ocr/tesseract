@@ -43,15 +43,12 @@ namespace tesseract {
 const int kMaxReadAhead = 8;
 
 ImageData::ImageData() : page_number_(-1), vertical_text_(false) {}
-// Takes ownership of the pix and destroys it.
+// Takes ownership of the pix. The pix is kept as it is, because most callers
+// only use it once for a recognition. It is only encoded if it is serialized.
 ImageData::ImageData(bool vertical, Image pix)
-    : page_number_(0), vertical_text_(vertical) {
-  SetPix(pix);
-}
+    : page_number_(0), internal_pix_(pix), vertical_text_(vertical) {}
 ImageData::~ImageData() {
-#ifdef TESSERACT_IMAGEDATA_AS_PIX
   internal_pix_.destroy();
-#endif
 }
 
 // Builds and returns an ImageData from the basic data. Note that imagedata,
@@ -95,7 +92,19 @@ bool ImageData::Serialize(TFile *fp) const {
   if (!fp->Serialize(&page_number_)) {
     return false;
   }
-  if (!fp->Serialize(image_data_)) {
+  if (internal_pix_ != nullptr) {
+    // The image was not encoded up to now.
+    std::vector<char> image_data;
+    SetPixInternal(internal_pix_.clone(), &image_data);
+    if (image_data.empty()) {
+      tprintf("Error: Failed to encode the image for page %d of %s!\n",
+              page_number_, imagefilename_.c_str());
+      return false;
+    }
+    if (!fp->Serialize(image_data)) {
+      return false;
+    }
+  } else if (!fp->Serialize(image_data_)) {
     return false;
   }
   if (!fp->Serialize(language_)) {
@@ -122,6 +131,8 @@ bool ImageData::DeSerialize(TFile *fp) {
   if (!fp->DeSerialize(&page_number_)) {
     return false;
   }
+  // The image from the file replaces an image which was not encoded.
+  internal_pix_.destroy();
   if (!fp->DeSerialize(image_data_)) {
     return false;
   }
@@ -183,28 +194,31 @@ bool ImageData::SkipDeSerialize(TFile *fp) {
 // In case of missing PNG support in Leptonica use PNM format,
 // which requires more memory.
 void ImageData::SetPix(Image pix) {
+  // The new pix can be the one which is already held. Then it must not be
+  // destroyed before it is used (and not be destroyed twice).
+  Image old_pix = internal_pix_;
+  const bool same_pix = static_cast<Pix *>(old_pix) == static_cast<Pix *>(pix);
+  internal_pix_ = nullptr;
 #ifdef TESSERACT_IMAGEDATA_AS_PIX
   internal_pix_ = pix;
+  image_data_.clear();
 #else
   SetPixInternal(pix, &image_data_);
 #endif
+  if (!same_pix) {
+    old_pix.destroy();
+  }
 }
 
 // Returns the Pix image for *this. Must be pixDestroyed after use.
+// The Pix can share its data with *this, so it must not be modified.
 Image ImageData::GetPix() const {
-#ifdef TESSERACT_IMAGEDATA_AS_PIX
-#  ifdef GRAPHICS_DISABLED
-  /* The only caller of this is the scaling functions to prescale the
-   * source. Thus we can just return a new pointer to the same data. */
-  return internal_pix_.clone();
-#  else
-  /* pixCopy always does an actual copy, so the caller can modify the
-   * changed data. */
-  return internal_pix_.copy();
-#  endif
-#else
+  if (internal_pix_ != nullptr) {
+    // The callers (PreScale and Display) don't modify the image, so a new
+    // reference to the same data is sufficient.
+    return internal_pix_.clone();
+  }
   return GetPixInternal(image_data_);
-#endif
 }
 
 // Gets anything and everything with a non-nullptr pointer, prescaled to a
@@ -266,7 +280,12 @@ Image ImageData::PreScale(int target_height, int max_height,
   return pix;
 }
 
-int ImageData::MemoryUsed() const {
+// Returns the memory which is used for the image: the size of the raster for
+// an image which was not encoded, else the size of the encoded image.
+int64_t ImageData::MemoryUsed() const {
+  if (internal_pix_ != nullptr) {
+    return int64_t{4} * pixGetWpl(internal_pix_) * pixGetHeight(internal_pix_);
+  }
   return image_data_.size();
 }
 
@@ -327,7 +346,6 @@ void ImageData::AddBoxes(const std::vector<TBOX> &boxes,
   }
 }
 
-#ifndef TESSERACT_IMAGEDATA_AS_PIX
 // Saves the given Pix as a PNG-encoded string and destroys it.
 // In case of missing PNG support in Leptonica use PNM format,
 // which requires more memory.
@@ -363,7 +381,6 @@ Image ImageData::GetPixInternal(const std::vector<char> &image_data) {
   }
   return pix;
 }
-#endif
 
 // Parses the text string as a box file and adds any discovered boxes that
 // match the page number. Returns false on error.

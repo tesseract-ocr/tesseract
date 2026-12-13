@@ -454,6 +454,9 @@ protected:
   // mean an index to the shape_table_ and the choices returned are *all* the
   // shape_table_ entries at that index.
   ShapeTable *shape_table_ = nullptr;
+  // Maximum number of unichars over all shapes of shape_table_, computed once
+  // when the shape_table_ is loaded, as it is needed for each classified blob.
+  int shape_table_max_unichars_ = 0;
 
 private:
   // The currently active static classifier.
