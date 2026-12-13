@@ -561,15 +561,21 @@ public:
    */
   char *GetAltoText(int page_number);
 
-   /**
+  /**
    * Make an XML-formatted string with PAGE markup from the internal
    * data structures.
+   * page_number is 0-based. The IDs of page 0 have no prefix, the IDs of
+   * any other page start with "p<page_number>_" (so the second page gets
+   * "p1_"), which makes them unique in a multi-page document.
    */
   char *GetPAGEText(ETEXT_DESC *monitor, int page_number);
 
   /**
    * Make an XML-formatted string with PAGE markup from the internal
    * data structures.
+   * page_number is 0-based. The IDs of page 0 have no prefix, the IDs of
+   * any other page start with "p<page_number>_" (so the second page gets
+   * "p1_"), which makes them unique in a multi-page document.
    */
   char *GetPAGEText(int page_number);
 

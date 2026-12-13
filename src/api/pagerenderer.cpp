@@ -768,7 +768,7 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int page_number) {
   // IDs must be unique in the whole document. The IDs of the first page
   // are unchanged, the IDs of the following pages start with the page number.
   const std::string id_prefix =
-      page_number > 0 ? "p" + std::to_string(page_number) + "_" : "";
+      page_number != 0 ? "p" + std::to_string(page_number) + "_" : "";
 
   if (input_file_.empty()) {
     SetInputName(nullptr);

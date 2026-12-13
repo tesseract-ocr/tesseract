@@ -414,7 +414,8 @@ TESS_API char *TessBaseAPIGetAltoText(TessBaseAPI *handle, int page_number);
  * The caller is responsible for freeing the returned string using TessDeleteText().
  *
  * @param handle The TessBaseAPI instance.
- * @param page_number The page number (0-based).
+ * @param page_number The page number (0-based). The IDs of page 0 have no
+ * prefix, the IDs of any other page start with "p<page_number>_".
  * @return A newly allocated string, or NULL on error.
  */
 TESS_API char *TessBaseAPIGetPAGEText(TessBaseAPI *handle, int page_number);
