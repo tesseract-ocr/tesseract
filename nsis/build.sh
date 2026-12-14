@@ -214,16 +214,80 @@ install_and_stage() {
   cp nsis/winpath.exe "$SIGN_DIR"/
 }
 
+# Build libtiff without support for JBIG compression.
+#
+# The libtiff of MSYS2 needs the JBIG-KIT library (libjbig-0.dll), which is
+# licensed under the GNU General Public License. An installer with that
+# library would have to meet the conditions of that license as a whole.
+# Therefore the installer gets a libtiff which was built from the same
+# source code and with the same options as the one of MSYS2, but without
+# JBIG. Such a libtiff cannot read TIFF images with JBIG compression.
+# Leptonica and Tesseract are still built with the headers and the import
+# library of MSYS2, which are the same for both builds.
+#
+# The source code is taken from the source package of MSYS2 for the
+# installed binary package, so it is always the same release. MSYS2 signs
+# its source packages with the keys which pacman already uses for the
+# binary packages.
+build_libtiff() {
+  local package pkgver srcpkg
+  package=$(pacman --query --owns --quiet "$MINGW/bin/libtiff-6.dll")
+  # Version of the package, for example 4.7.2-2.
+  pkgver=$(pacman --query "$package" | sed 's/^.* //')
+  # Version of libtiff without epoch and package release.
+  TIFF_VERSION=$(echo "$pkgver" | sed 's/^[0-9]*://; s/-[^-]*$//')
+  # The colon of an epoch is replaced in file names.
+  srcpkg=mingw-w64-libtiff-${pkgver//:/\~}.src.tar.zst
+  TIFF_URL=https://mirror.msys2.org/mingw/sources/$srcpkg
+  TIFF_BINDIR=$PWD/libtiff/install/bin
+  if [ ! -f "$TIFF_BINDIR/libtiff-6.dll" ]; then
+    rm -rf libtiff
+    mkdir -p libtiff/build
+    curl --fail --location --retry 5 --silent --show-error \
+      --output "libtiff/$srcpkg" "$TIFF_URL" \
+      --output "libtiff/$srcpkg.sig" "$TIFF_URL.sig"
+    $SUDO pacman-key --verify "libtiff/$srcpkg.sig" "libtiff/$srcpkg"
+    tar --extract --zstd --file "libtiff/$srcpkg" --directory libtiff \
+      --no-same-owner
+    tar --extract --gzip --directory libtiff --no-same-owner \
+      --file "libtiff/mingw-w64-libtiff/tiff-$TIFF_VERSION.tar.gz"
+    build_libtiff_dll
+  fi
+}
+
+build_libtiff_dll() {
+  (
+    cd libtiff/build
+    "../tiff-$TIFF_VERSION/configure" --host="$HOST" \
+      --prefix="$(dirname "$TIFF_BINDIR")" \
+      CC="$HOST-clang" CXX="$HOST-clang++" \
+      CFLAGS="-g -O2 -fno-strict-aliasing" \
+      --disable-static --enable-shared --disable-cxx \
+      --disable-jbig --enable-lerc --enable-libdeflate --enable-webp \
+      --disable-docs --disable-tools --disable-tests --disable-contrib
+    make -j"$(nproc)"
+    make install-strip
+  )
+  test -f "$TIFF_BINDIR/libtiff-6.dll"
+}
+
 # Create the symbolic links for the DLL files that are needed by the
-# installer. This includes the DLL files of the compiler (C++ standard
+# installer. The DLL for libtiff is the one from build_libtiff. This includes the DLL files of the compiler (C++ standard
 # library, unwinder, threads). They are part of the MSYS2 environment which
 # was used as sysroot. They are not signed.
 make_dll_links() {
   test -d venv || python3 -m venv venv
   source venv/bin/activate
   pip install pefile
+  build_libtiff
+  rm -rf dll
   mkdir -p dll
-  ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
+  ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$TIFF_BINDIR" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
+  # The library which is the reason for build_libtiff must not be included.
+  if [ -e dll/libjbig-0.dll ]; then
+    echo "The installer would include libjbig-0.dll." >&2
+    exit 1
+  fi
 }
 
 # Build the NSIS installer from the installed binaries: a single makensis pass
