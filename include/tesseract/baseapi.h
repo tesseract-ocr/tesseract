@@ -108,12 +108,13 @@ public:
   int GetSourceYResolution();
 
   /**
-   * Returns the tessdata directory resolved by the most recent Init() call,
-   * including a trailing directory separator.
+   * Returns the tessdata directory resolved by the most recent Init() attempt,
+   * including a trailing directory separator. A failed Init() attempt is also
+   * reflected in the returned string.
    *
    * The returned string is owned by the API and remains valid until the next
-   * call to Init(), Clear() or End(). Returns an empty string if Init() has
-   * not been called yet.
+   * call to Init() or End(). Returns an empty string if Init() has not been
+   * called yet.
    */
   const char *GetDatapath();
 

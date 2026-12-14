@@ -223,8 +223,10 @@ TESS_API void TessBaseAPISetInputImage(TessBaseAPI *handle, struct Pix *pix);
 TESS_API struct Pix *TessBaseAPIGetInputImage(TessBaseAPI *handle);
 
 TESS_API int TessBaseAPIGetSourceYResolution(TessBaseAPI *handle);
-/* Returns the resolved tessdata directory, including a trailing separator.
- * The string is owned by the handle and is valid until the next Init, Clear or End. */
+/* Returns the tessdata directory resolved by the most recent Init attempt,
+ * including a trailing separator. Failed Init attempts are also reflected.
+ * The string is owned by the handle and is valid until the next Init or End.
+ * Returns an empty string if Init has not been called yet. */
 TESS_API const char *TessBaseAPIGetDatapath(TessBaseAPI *handle);
 
 TESS_API void TessBaseAPISetOutputName(TessBaseAPI *handle, const char *name);
