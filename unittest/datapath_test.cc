@@ -15,8 +15,16 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <random>
+#include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#  include <process.h>
+#else
+#  include <unistd.h>
+#endif
 
 namespace tesseract {
 
@@ -61,11 +69,26 @@ private:
 class TempDir {
 public:
   TempDir() {
-    static int counter = 0;
-    path_ = fs::temp_directory_path() /
-            ("tess_datapath_test_" + std::to_string(::testing::UnitTest::GetInstance()->random_seed()) +
-             "_" + std::to_string(counter++));
-    fs::create_directories(path_);
+    const auto process_id =
+#ifdef _WIN32
+        _getpid();
+#else
+        getpid();
+#endif
+    std::random_device random;
+    const fs::path temp_root = fs::temp_directory_path();
+    for (int attempt = 0; attempt < 100; ++attempt) {
+      path_ = temp_root / ("tess_datapath_test_" + std::to_string(process_id) + "_" +
+                           std::to_string(random()));
+      std::error_code ec;
+      if (fs::create_directory(path_, ec)) {
+        return;
+      }
+      if (ec) {
+        throw fs::filesystem_error("Failed to create temporary directory", path_, ec);
+      }
+    }
+    throw std::runtime_error("Failed to create a unique datapath test directory");
   }
   ~TempDir() {
     std::error_code ec;
