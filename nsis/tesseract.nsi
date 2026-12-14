@@ -314,6 +314,10 @@ Section -Main SEC0000
   File ${SRCDIR}\AUTHORS
   File ${SRCDIR}\LICENSE
   File ${SRCDIR}\README.md
+!ifdef SBOM
+  ; Software bill of materials for the installer (see nsis/make_sbom.py).
+  File /oname=sbom.spdx.json "${SBOM}"
+!endif
 ##  File ${SRCDIR}\ReleaseNotes
 SectionEnd
 
@@ -1318,6 +1322,7 @@ Section -un.Main UNSEC0000
   Delete "$INSTDIR\doc\AUTHORS"
   Delete "$INSTDIR\doc\LICENSE"
   Delete "$INSTDIR\doc\README.md"
+  Delete "$INSTDIR\doc\sbom.spdx.json"
   RMDir "$INSTDIR\doc"
   RMDir /r "$INSTDIR\tessdata"
   RMDir "$INSTDIR"
