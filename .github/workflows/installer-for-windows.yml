@@ -91,6 +91,30 @@ jobs:
         packages: >-
           curl-winssl giflib icu leptonica libarchive libidn2 openjpeg2
           openssl pango libpng libtiff libwebp
+    # Cache the files which the build downloads, so that a server which
+    # fails does not stop the build. The Makefile rules only download a file
+    # which does not exist yet, so a cache hit skips the download.
+    # The versions and URLs of the ScrollView jars are fixed in
+    # java/Makefile.am, so the key is derived from that file.
+    - name: Cache ScrollView jars
+      uses: actions/cache@v6
+      with:
+        path: |
+          bin/ndebug/${{ steps.cross.outputs.host }}/java/piccolo2d-core-*.jar
+          bin/ndebug/${{ steps.cross.outputs.host }}/java/piccolo2d-extras-*.jar
+          bin/ndebug/${{ steps.cross.outputs.host }}/java/jaxb-api-*.jar
+        key: scrollview-jars-${{ hashFiles('java/Makefile.am') }}
+    # The URL of the INetC plugin for NSIS (see nsis/Makefile.am) has no
+    # version, so the key also includes the month. A new version of the
+    # plugin is therefore used after one month at the latest.
+    - name: Get month for cache key
+      id: month
+      run: echo "month=$(date -u +%Y-%m)" >> "$GITHUB_OUTPUT"
+    - name: Cache INetC plugin for NSIS
+      uses: actions/cache@v6
+      with:
+        path: bin/ndebug/${{ steps.cross.outputs.host }}/nsis/Plugins/x86-unicode/INetC.dll
+        key: nsis-inetc-${{ hashFiles('nsis/Makefile.am') }}-${{ steps.month.outputs.month }}
     - name: Check SignPath configuration
       if: inputs.sign != 'none'
       run: |
