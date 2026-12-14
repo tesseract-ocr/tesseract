@@ -18,6 +18,24 @@
 ; TODO:
 ; * Add Tesseract icon and images for installer.
 
+; Command line options of the installer:
+;
+;   /S              Silent installation without any dialog.
+;   /AllUsers       Install for all users (needs administrator rights).
+;   /CurrentUser    Install for the current user.
+;   /LANGUAGES=list Download additional language or script files. The list
+;                   is separated by commas and uses the names of the files
+;                   in tessdata_fast without the extension, for example
+;                   /LANGUAGES=deu,por,script/Latin
+;                   This works with and without /S.
+;   /D=directory    Installation directory. This must be the last option,
+;                   and the directory must not be quoted, even if it
+;                   contains spaces.
+;
+; Example:
+;
+;   tesseract-ocr-w64-setup.exe /S /LANGUAGES=deu,por /D=C:\Tools\Tesseract
+
 ; Compressor. The default final installer is compressed with lzma (the
 ; highest-ratio compressor) for the smallest download. The capture pass of the
 ; two-pass signing build (see below) defines NOSOLID, in which case zlib is
@@ -172,7 +190,8 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MULTIUSER_INSTALLMODE_COMMANDLINE
 !define MULTIUSER_INSTALLMODE_INSTDIR ${PRODUCT_NAME}
 !define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_KEY "${REGKEY}"
-!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUE "Path"
+!define MULTIUSER_INSTALLMODE_INSTDIR_REGISTRY_VALUENAME "Path"
+!define MULTIUSER_INSTALLMODE_FUNCTION InstallModeSelected
 !ifdef W64
 !define MULTIUSER_USE_PROGRAMFILES64
 !endif
@@ -192,7 +211,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION ShowReadme
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Show README"
 !endif
-!define MUI_STARTMENUPAGE_REGISTRY_ROOT HKLM
+!define MUI_STARTMENUPAGE_REGISTRY_ROOT SHCTX
 !define MUI_STARTMENUPAGE_REGISTRY_KEY ${REGKEY}
 !define MUI_STARTMENUPAGE_REGISTRY_VALUENAME StartMenuGroup
 !define MUI_STARTMENUPAGE_DEFAULTFOLDER ${PRODUCT_NAME}
@@ -205,12 +224,22 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include Sections.nsh
 !include MUI2.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
 !include winmessages.nsh # include for some of the windows messages defines
 
 # Variables
 Var StartMenuGroup
 ; Define user variables
 Var OLD_KEY
+; Install mode for which UninstallOldVersion was already called.
+Var ReinstallCheckedMode
+; 1 if the uninstaller belongs to a registered installation, see un.onInit.
+Var UninstallRegistered
+; Installation directory from the command line (/D=directory) or empty.
+Var CmdLineInstDir
+; List of the language files which were downloaded. Each name is followed
+; by a comma.
+Var DownloadedLangs
 
 # Installer pages
 !insertmacro MUI_PAGE_WELCOME
@@ -255,6 +284,7 @@ CRCCheck On  # Do a CRC check before installing
     StrCmp $0 "OK" +2
     MessageBox MB_OK|MB_ICONEXCLAMATION \
       "Download error. Status of ${Lang}: $0. Click OK to continue." /SD IDOK
+    StrCpy $DownloadedLangs "$DownloadedLangs${Lang},"
 !macroend
 
 Section -Main SEC0000
@@ -306,24 +336,31 @@ Section -post SEC0001
 !ifdef W64
   SetRegView 64
 !endif
-  ;Store installation folder - we always use HKLM!
-  WriteRegStr HKLM "${REGKEY}" "Path" "$INSTDIR"
-  WriteRegStr HKLM "${REGKEY}" "Mode" $MultiUser.InstallMode
-  WriteRegStr HKLM "${REGKEY}" "InstallDir" "$INSTDIR"
-  WriteRegStr HKLM "${REGKEY}" "CurrentVersion" "${VERSION}"
-  WriteRegStr HKLM "${REGKEY}" "Uninstaller" "${UNINST_EXE}"
+  ; Store installation folder.
+  ; SHCTX is HKLM for an installation for all users and HKCU for an
+  ; installation for the current user, which must not need administrator
+  ; rights. MultiUser.nsh selects it together with the shell folders.
+  WriteRegStr SHCTX "${REGKEY}" "Path" "$INSTDIR"
+  WriteRegStr SHCTX "${REGKEY}" "Mode" $MultiUser.InstallMode
+  ; MultiUser.nsh reads this value to get the default mode of the
+  ; installer and the mode of the uninstaller.
+  WriteRegStr SHCTX "${REGKEY}" \
+    "${MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME}" $MultiUser.InstallMode
+  WriteRegStr SHCTX "${REGKEY}" "InstallDir" "$INSTDIR"
+  WriteRegStr SHCTX "${REGKEY}" "CurrentVersion" "${VERSION}"
+  WriteRegStr SHCTX "${REGKEY}" "Uninstaller" "${UNINST_EXE}"
   ;WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\App Paths\tesseract.exe" "$INSTDIR\tesseract.exe"
   ;WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Tesseract-OCR" "$INSTDIR\tesseract.exe"
   ; Register to Add/Remove program in control panel
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME} - open source OCR engine"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
-  WriteRegStr HKLM "${UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
-  WriteRegStr HKLM "${UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "DisplayIcon" "${UNINST_EXE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "UninstallString" "${UNINST_EXE}"
-  WriteRegStr HKLM "${UNINST_KEY}" "QuietUninstallString" '"${UNINST_EXE}" /S'
-  WriteRegDWORD HKLM "${UNINST_KEY}" "NoModify" 1
-  WriteRegDWORD HKLM "${UNINST_KEY}" "NoRepair" 1
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayName" "${PRODUCT_NAME} - open source OCR engine"
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "URLInfoAbout" "${PRODUCT_WEB_SITE}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "DisplayIcon" "${UNINST_EXE}"
+  WriteRegStr SHCTX "${UNINST_KEY}" "UninstallString" '"${UNINST_EXE}"'
+  WriteRegStr SHCTX "${UNINST_KEY}" "QuietUninstallString" '"${UNINST_EXE}" /S'
+  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoModify" 1
+  WriteRegDWORD SHCTX "${UNINST_KEY}" "NoRepair" 1
   ;Create uninstaller
   WriteUninstaller "${UNINST_EXE}"
   ;ExecShell "open" "https://github.com/tesseract-ocr/tesseract"
@@ -555,10 +592,16 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
 
   ; The language names are documented here:
   ; https://github.com/tesseract-ocr/tesseract/blob/main/doc/tesseract.1.asc#languages
+  ; The sections are sorted by the names which the installer shows.
 
   Section /o "Afrikaans" SecLang_afr
     AddSize 2530
     !insertmacro Download_Lang_Data afr
+  SectionEnd
+
+  Section /o "Albanian" SecLang_sqi
+    AddSize 1790
+    !insertmacro Download_Lang_Data sqi
   SectionEnd
 
   Section /o "Amharic" SecLang_amh
@@ -569,6 +612,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
   Section /o "Arabic" SecLang_ara
     AddSize 1370
     !insertmacro Download_Lang_Data ara
+  SectionEnd
+
+  Section /o "Armenian" SecLang_hye
+    AddSize 3300
+    !insertmacro Download_Lang_Data hye
   SectionEnd
 
   Section /o "Assamese" SecLang_asm
@@ -586,6 +634,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data aze_cyrl
   SectionEnd
 
+  Section /o "Basque" SecLang_eus
+    AddSize 4940
+    !insertmacro Download_Lang_Data eus
+  SectionEnd
+
   Section /o "Belarusian" SecLang_bel
     AddSize 3520
     !insertmacro Download_Lang_Data bel
@@ -594,11 +647,6 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
   Section /o "Bengali" SecLang_ben
     AddSize 836
     !insertmacro Download_Lang_Data ben
-  SectionEnd
-
-  Section /o "Tibetan" SecLang_bod
-    AddSize 1880
-    !insertmacro Download_Lang_Data bod
   SectionEnd
 
   Section /o "Bosnian" SecLang_bos
@@ -616,6 +664,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data bul
   SectionEnd
 
+  Section /o "Burmese" SecLang_mya
+    AddSize 4430
+    !insertmacro Download_Lang_Data mya
+  SectionEnd
+
   Section /o "Catalan" SecLang_cat
     AddSize 1090
     !insertmacro Download_Lang_Data cat
@@ -626,9 +679,14 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data ceb
   SectionEnd
 
-  Section /o "Czech" SecLang_ces
-    AddSize 3620
-    !insertmacro Download_Lang_Data ces
+  Section /o "Central Khmer" SecLang_khm
+    AddSize 1380
+    !insertmacro Download_Lang_Data khm
+  SectionEnd
+
+  Section /o "Cherokee" SecLang_chr
+    AddSize 366
+    !insertmacro Download_Lang_Data chr
   SectionEnd
 
   Section /o "Chinese (Simplified)" SecLang_chi_sim
@@ -651,19 +709,19 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data chi_tra_vert
   SectionEnd
 
-  Section /o "Cherokee" SecLang_chr
-    AddSize 366
-    !insertmacro Download_Lang_Data chr
-  SectionEnd
-
   Section /o "Corsican" SecLang_cos
     AddSize 2190
     !insertmacro Download_Lang_Data cos
   SectionEnd
 
-  Section /o "Welsh" SecLang_cym
-    AddSize 2110
-    !insertmacro Download_Lang_Data cym
+  Section /o "Croatian" SecLang_hrv
+    AddSize 3910
+    !insertmacro Download_Lang_Data hrv
+  SectionEnd
+
+  Section /o "Czech" SecLang_ces
+    AddSize 3620
+    !insertmacro Download_Lang_Data ces
   SectionEnd
 
   Section /o "Danish" SecLang_dan
@@ -671,29 +729,19 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data dan
   SectionEnd
 
-  Section /o "German" SecLang_deu
-    AddSize 1450
-    !insertmacro Download_Lang_Data deu
-  SectionEnd
-
- Section /o "German Fraktur" SecLang_deu_latf
-    AddSize 6130
-    !insertmacro Download_Lang_Data deu_latf
-  SectionEnd
-
   Section /o "Divehi" SecLang_div
     AddSize 1690
     !insertmacro Download_Lang_Data div
   SectionEnd
 
+  Section /o "Dutch; Flemish" SecLang_nld
+    AddSize 5770
+    !insertmacro Download_Lang_Data nld
+  SectionEnd
+
   Section /o "Dzongkha" SecLang_dzo
     AddSize 439
     !insertmacro Download_Lang_Data dzo
-  SectionEnd
-
-  Section /o "Greek" SecLang_ell
-    AddSize 1350
-    !insertmacro Download_Lang_Data ell
   SectionEnd
 
   Section /o "English - Middle (1100-1500)" SecLang_enm
@@ -711,19 +759,9 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data est
   SectionEnd
 
-  Section /o "Basque" SecLang_eus
-    AddSize 4940
-    !insertmacro Download_Lang_Data eus
-  SectionEnd
-
   Section /o "Faroese" SecLang_fao
     AddSize 3280
     !insertmacro Download_Lang_Data fao
-  SectionEnd
-
-  Section /o "Persian" SecLang_fas
-    AddSize 421
-    !insertmacro Download_Lang_Data fas
   SectionEnd
 
   Section /o "Filipino" SecLang_fil
@@ -756,14 +794,34 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data gla
   SectionEnd
 
-  Section /o "Irish" SecLang_gle
-    AddSize 1130
-    !insertmacro Download_Lang_Data gle
-  SectionEnd
-
   Section /o "Galician" SecLang_glg
     AddSize 2440
     !insertmacro Download_Lang_Data glg
+  SectionEnd
+
+  Section /o "Georgian" SecLang_kat
+    AddSize 2410
+    !insertmacro Download_Lang_Data kat
+  SectionEnd
+
+  Section /o "Georgian (Old)" SecLang_kat_old
+    AddSize 413
+    !insertmacro Download_Lang_Data kat_old
+  SectionEnd
+
+  Section /o "German" SecLang_deu
+    AddSize 1450
+    !insertmacro Download_Lang_Data deu
+  SectionEnd
+
+ Section /o "German Fraktur" SecLang_deu_latf
+    AddSize 6130
+    !insertmacro Download_Lang_Data deu_latf
+  SectionEnd
+
+  Section /o "Greek" SecLang_ell
+    AddSize 1350
+    !insertmacro Download_Lang_Data ell
   SectionEnd
 
   Section /o "Greek, Ancient (-1453)" SecLang_grc
@@ -791,24 +849,14 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data hin
   SectionEnd
 
-  Section /o "Croatian" SecLang_hrv
-    AddSize 3910
-    !insertmacro Download_Lang_Data hrv
-  SectionEnd
-
   Section /o "Hungarian" SecLang_hun
     AddSize 5050
     !insertmacro Download_Lang_Data hun
   SectionEnd
 
-  Section /o "Armenian" SecLang_hye
-    AddSize 3300
-    !insertmacro Download_Lang_Data hye
-  SectionEnd
-
-  Section /o "Inuktitut" SecLang_iku
-    AddSize 2670
-    !insertmacro Download_Lang_Data iku
+  Section /o "Icelandic" SecLang_isl
+    AddSize 2170
+    !insertmacro Download_Lang_Data isl
   SectionEnd
 
   Section /o "Indonesian" SecLang_ind
@@ -816,9 +864,14 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data ind
   SectionEnd
 
-  Section /o "Icelandic" SecLang_isl
-    AddSize 2170
-    !insertmacro Download_Lang_Data isl
+  Section /o "Inuktitut" SecLang_iku
+    AddSize 2670
+    !insertmacro Download_Lang_Data iku
+  SectionEnd
+
+  Section /o "Irish" SecLang_gle
+    AddSize 1130
+    !insertmacro Download_Lang_Data gle
   SectionEnd
 
   Section /o "Italian" SecLang_ita
@@ -831,11 +884,6 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data ita_old
   SectionEnd
 
-  Section /o "Javanese" SecLang_jav
-    AddSize 2840
-    !insertmacro Download_Lang_Data jav
-  SectionEnd
-
   Section /o "Japanese" SecLang_jpn
     AddSize 2360
     !insertmacro Download_Lang_Data jpn
@@ -846,29 +894,19 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data jpn_vert
   SectionEnd
 
+  Section /o "Javanese" SecLang_jav
+    AddSize 2840
+    !insertmacro Download_Lang_Data jav
+  SectionEnd
+
   Section /o "Kannada" SecLang_kan
     AddSize 3440
     !insertmacro Download_Lang_Data kan
   SectionEnd
 
-  Section /o "Georgian" SecLang_kat
-    AddSize 2410
-    !insertmacro Download_Lang_Data kat
-  SectionEnd
-
-  Section /o "Georgian (Old)" SecLang_kat_old
-    AddSize 413
-    !insertmacro Download_Lang_Data kat_old
-  SectionEnd
-
   Section /o "Kazakh" SecLang_kaz
     AddSize 4520
     !insertmacro Download_Lang_Data kaz
-  SectionEnd
-
-  Section /o "Central Khmer" SecLang_khm
-    AddSize 1380
-    !insertmacro Download_Lang_Data khm
   SectionEnd
 
   Section /o "Kirghiz" SecLang_kir
@@ -911,34 +949,9 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data ltz
   SectionEnd
 
-  Section /o "Malayalam" SecLang_mal
-    AddSize 5030
-    !insertmacro Download_Lang_Data mal
-  SectionEnd
-
-  Section /o "Marathi" SecLang_mar
-    AddSize 2020
-    !insertmacro Download_Lang_Data mar
-  SectionEnd
-
   Section /o "Macedonian" SecLang_mkd
     AddSize 1530
     !insertmacro Download_Lang_Data mkd
-  SectionEnd
-
-  Section /o "Maltese" SecLang_mlt
-    AddSize 2200
-    !insertmacro Download_Lang_Data mlt
-  SectionEnd
-
-  Section /o "Mongolian" SecLang_mon
-    AddSize 2040
-    !insertmacro Download_Lang_Data mon
-  SectionEnd
-
-  Section /o "Maori" SecLang_mri
-    AddSize 843
-    !insertmacro Download_Lang_Data mri
   SectionEnd
 
   Section /o "Malay" SecLang_msa
@@ -946,19 +959,34 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data msa
   SectionEnd
 
-  Section /o "Burmese" SecLang_mya
-    AddSize 4430
-    !insertmacro Download_Lang_Data mya
+  Section /o "Malayalam" SecLang_mal
+    AddSize 5030
+    !insertmacro Download_Lang_Data mal
+  SectionEnd
+
+  Section /o "Maltese" SecLang_mlt
+    AddSize 2200
+    !insertmacro Download_Lang_Data mlt
+  SectionEnd
+
+  Section /o "Maori" SecLang_mri
+    AddSize 843
+    !insertmacro Download_Lang_Data mri
+  SectionEnd
+
+  Section /o "Marathi" SecLang_mar
+    AddSize 2020
+    !insertmacro Download_Lang_Data mar
+  SectionEnd
+
+  Section /o "Mongolian" SecLang_mon
+    AddSize 2040
+    !insertmacro Download_Lang_Data mon
   SectionEnd
 
   Section /o "Nepali" SecLang_nep
     AddSize 979
     !insertmacro Download_Lang_Data nep
-  SectionEnd
-
-  Section /o "Dutch; Flemish" SecLang_nld
-    AddSize 5770
-    !insertmacro Download_Lang_Data nld
   SectionEnd
 
   Section /o "Norwegian" SecLang_nor
@@ -979,6 +1007,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
   Section /o "Panjabi / Punjabi" SecLang_pan
     AddSize 4860
     !insertmacro Download_Lang_Data pan
+  SectionEnd
+
+  Section /o "Persian" SecLang_fas
+    AddSize 421
+    !insertmacro Download_Lang_Data fas
   SectionEnd
 
   Section /o "Polish" SecLang_pol
@@ -1016,6 +1049,21 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data san
   SectionEnd
 
+  Section /o "Serbian" SecLang_srp
+    AddSize 2050
+    !insertmacro Download_Lang_Data srp
+  SectionEnd
+
+  Section /o "Serbian (Latin)" SecLang_srp_latn
+    AddSize 3130
+    !insertmacro Download_Lang_Data srp_latn
+  SectionEnd
+
+  Section /o "Sindhi" SecLang_snd
+    AddSize 1620
+    !insertmacro Download_Lang_Data snd
+  SectionEnd
+
   Section /o "Sinhala / Sinhalese" SecLang_sin
     AddSize 1650
     !insertmacro Download_Lang_Data sin
@@ -1031,11 +1079,6 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data slv
   SectionEnd
 
-  Section /o "Sindhi" SecLang_snd
-    AddSize 1620
-    !insertmacro Download_Lang_Data snd
-  SectionEnd
-
   Section /o "Spanish" SecLang_spa
     AddSize 2190
     !insertmacro Download_Lang_Data spa
@@ -1044,21 +1087,6 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
   Section /o "Spanish (Old)" SecLang_spa_old
     AddSize 2760
     !insertmacro Download_Lang_Data spa_old
-  SectionEnd
-
-  Section /o "Albanian" SecLang_sqi
-    AddSize 1790
-    !insertmacro Download_Lang_Data sqi
-  SectionEnd
-
-  Section /o "Serbian" SecLang_srp
-    AddSize 2050
-    !insertmacro Download_Lang_Data srp
-  SectionEnd
-
-  Section /o "Serbian (Latin)" SecLang_srp_latn
-    AddSize 3130
-    !insertmacro Download_Lang_Data srp_latn
   SectionEnd
 
   Section /o "Sundanese" SecLang_sun
@@ -1081,6 +1109,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data syr
   SectionEnd
 
+  Section /o "Tajik" SecLang_tgk
+    AddSize 2480
+    !insertmacro Download_Lang_Data tgk
+  SectionEnd
+
  Section /o "Tamil" SecLang_tam
     AddSize 3090
     !insertmacro Download_Lang_Data tam
@@ -1096,14 +1129,14 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data tel
   SectionEnd
 
-  Section /o "Tajik" SecLang_tgk
-    AddSize 2480
-    !insertmacro Download_Lang_Data tgk
-  SectionEnd
-
   Section /o "Thai" SecLang_tha
     AddSize 1020
     !insertmacro Download_Lang_Data tha
+  SectionEnd
+
+  Section /o "Tibetan" SecLang_bod
+    AddSize 1880
+    !insertmacro Download_Lang_Data bod
   SectionEnd
 
   Section /o "Tigrinya" SecLang_tir
@@ -1151,6 +1184,11 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
     !insertmacro Download_Lang_Data vie
   SectionEnd
 
+  Section /o "Welsh" SecLang_cym
+    AddSize 2110
+    !insertmacro Download_Lang_Data cym
+  SectionEnd
+
   Section /o "Yiddish" SecLang_yid
     AddSize 533
     !insertmacro Download_Lang_Data yid
@@ -1162,6 +1200,32 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
   SectionEnd
 
 SectionGroupEnd
+
+; Download the language and script files which were requested on the
+; command line (/LANGUAGES=deu,por,script/Latin).
+Section -CmdLineLanguages SecCmdLineLangs
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/LANGUAGES=" $R1
+  ${IfNot} ${Errors}
+    ${DoWhile} $R1 != ""
+      ; Move the first name of the list from $R1 to $R2.
+      StrCpy $R2 ""
+      ${Do}
+        StrCpy $R3 $R1 1
+        StrCpy $R1 $R1 "" 1
+        ${If} $R3 == ","
+        ${OrIf} $R3 == ""
+          ${ExitDo}
+        ${EndIf}
+        StrCpy $R2 "$R2$R3"
+      ${Loop}
+      ${If} $R2 != ""
+        Call DownloadCmdLineLang
+      ${EndIf}
+    ${Loop}
+  ${EndIf}
+SectionEnd
 
 ;--------------------------------
 ;Descriptions
@@ -1234,18 +1298,20 @@ Section -un.Main UNSEC0000
   SetRegView 64
 !endif
   DetailPrint "Removing everything"
-  Delete "$SMPROGRAMS\${PRODUCT_NAME}\*.*"
-  RMDir  "$SMPROGRAMS\${PRODUCT_NAME}"
-  DetailPrint "Removing registry info"
-  DeleteRegKey HKLM "Software\Tesseract-OCR"
-  SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=1000
+  ; The shortcuts and the registry keys can belong to another installation
+  ; if this one is not the registered one. Then only remove the files.
+  ${If} $UninstallRegistered == 1
+    Delete "$SMPROGRAMS\${PRODUCT_NAME}\*.*"
+    RMDir  "$SMPROGRAMS\${PRODUCT_NAME}"
+    DetailPrint "Removing registry info"
+    ; SHCTX is HKLM or HKCU, see un.onInit.
+    DeleteRegKey SHCTX "${REGKEY}"
+    SendMessage ${HWND_BROADCAST} ${WM_WININICHANGE} 0 "STR:Environment" /TIMEOUT=1000
 
-  # remove the Add/Remove information
-  DeleteRegKey HKLM "${UNINST_KEY}"
+    # remove the Add/Remove information
+    DeleteRegKey SHCTX "${UNINST_KEY}"
+  ${EndIf}
   Delete "${UNINST_EXE}"
-  DeleteRegValue HKLM "${REGKEY}" Path
-  DeleteRegKey /IfEmpty HKLM "${REGKEY}\Components"
-  DeleteRegKey /IfEmpty HKLM "${REGKEY}"
   Delete "$INSTDIR\*.dll"
   Delete "$INSTDIR\*.exe"
   Delete "$INSTDIR\*.html"
@@ -1258,59 +1324,195 @@ Section -un.Main UNSEC0000
 SectionEnd
 
 Function PageReinstall
-
+  ; This page has no dialog. It follows the page which selects the install
+  ; mode, so the installation which is replaced is known here.
+  Call UninstallOldVersion
 FunctionEnd
 
 Function PageLeaveReinstall
 
 FunctionEnd
 
-!macro REMOVE_REGKEY OLD_KEY
-  StrCmp ${OLD_KEY} HKLM 0 +3
-    DeleteRegKey HKLM "${REGKEY}"
-    Goto End
-  DeleteRegKey HKCU "${REGKEY}"
-  End:
-!macroend
+; MultiUser.nsh calls this function when it has selected an install mode
+; (at the start of the installer and on the page for the install mode).
+Function InstallModeSelected
+!ifdef W64
+  SetRegView 64
+!endif
+  ; Older installers registered an installation for the current user in
+  ; HKLM. MultiUser.nsh takes the directory for all users from there, but
+  ; an installation for all users must not use the directory of a user.
+  StrCmp $MultiUser.InstallMode "AllUsers" 0 InstallModeSelectedEnd
+  Push $R0
+  ReadRegStr $R0 HKLM "${REGKEY}" "Mode"
+  StrCmp $R0 "CurrentUser" 0 +2
+!ifdef W64
+    StrCpy $INSTDIR "$PROGRAMFILES64\${MULTIUSER_INSTALLMODE_INSTDIR}"
+!else
+    StrCpy $INSTDIR "$PROGRAMFILES\${MULTIUSER_INSTALLMODE_INSTDIR}"
+!endif
+  Pop $R0
+  InstallModeSelectedEnd:
+  ; MultiUser.nsh has set $INSTDIR to the default for the install mode or
+  ; to the directory of the installed version. A directory from the
+  ; command line has priority.
+  StrCmp $CmdLineInstDir "" +2
+    StrCpy $INSTDIR $CmdLineInstDir
+FunctionEnd
+
+; Offer to uninstall an installed version before the new one is installed.
+; An installation for all users and an installation for the current user can
+; exist at the same time. Only the one of the selected install mode is
+; replaced, so only that one is uninstalled.
+Function UninstallOldVersion
+!ifdef W64
+  SetRegView 64
+!endif
+  ; Ask only once for each install mode.
+  StrCmp $ReinstallCheckedMode $MultiUser.InstallMode 0 +2
+    Return
+  StrCpy $ReinstallCheckedMode $MultiUser.InstallMode
+  ; is tesseract already installed?
+  ${If} $MultiUser.InstallMode == "AllUsers"
+    ; This includes an installation for the current user which an older
+    ; installer registered in HKLM (Mode is CurrentUser): the new
+    ; installation replaces its registry entries.
+    StrCpy $OLD_KEY HKLM
+    ReadRegStr $R0 HKLM "${REGKEY}" "CurrentVersion"
+  ${Else}
+    StrCpy $OLD_KEY HKCU
+    ReadRegStr $R0 HKCU "${REGKEY}" "CurrentVersion"
+    ${If} $R0 == ""
+      ; Older installers wrote the registry entries of an installation for
+      ; the current user to HKLM.
+      ReadRegStr $R1 HKLM "${REGKEY}" "Mode"
+      ${If} $R1 == "CurrentUser"
+        StrCpy $OLD_KEY HKLM
+        ReadRegStr $R0 HKLM "${REGKEY}" "CurrentVersion"
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+  StrCmp $R0 "" 0 +2
+    Return
+  ; $R2 is the directory of the installed version. It can be different
+  ; from $INSTDIR, which is the default for the current install mode.
+  ; $R4 is the install mode of the installed version.
+  ${If} $OLD_KEY == "HKLM"
+    ReadRegStr $R1 HKLM "${UNINST_KEY}" "UninstallString"
+    ReadRegStr $R2 HKLM "${REGKEY}" "InstallDir"
+    ReadRegStr $R4 HKLM "${REGKEY}" "Mode"
+  ${Else}
+    ReadRegStr $R1 HKCU "${UNINST_KEY}" "UninstallString"
+    ReadRegStr $R2 HKCU "${REGKEY}" "InstallDir"
+    ReadRegStr $R4 HKCU "${REGKEY}" "Mode"
+  ${EndIf}
+  StrCmp $R2 "" 0 +2
+    StrCpy $R2 $INSTDIR
+  MessageBox MB_YESNO|MB_ICONEXCLAMATION \
+    "Tesseract-ocr version $R0 is installed (in $OLD_KEY)! Do you want to uninstall it first?$\nUninstall will delete all files in '$R2'!" \
+     /SD IDYES IDNO SkipUnInstall
+  ; Older installers wrote the uninstaller without quotes.
+  StrCpy $R3 $R1 1
+  StrCmp $R3 '"' 0 +3
+    StrCpy $R1 $R1 "" 1
+    StrCpy $R1 $R1 -1
+  ; A silent installer must not show the dialogs of the uninstaller.
+  StrCpy $R3 ""
+  IfSilent 0 +2
+    StrCpy $R3 " /S"
+  ; Tell the uninstaller the mode of its installation. The uninstaller of
+  ; an older installer would otherwise take it from the privileges and
+  ; from the registry, where it can find the other installation, and
+  ; remove the shortcuts of that one.
+  StrCmp $R4 "AllUsers" 0 +2
+    StrCpy $R3 "$R3 /AllUsers"
+  StrCmp $R4 "CurrentUser" 0 +2
+    StrCpy $R3 "$R3 /CurrentUser"
+  ; ExecWait does not set $0 if it cannot start the uninstaller.
+  StrCpy $0 1
+  ExecWait '"$R1"$R3 _?=$R2' $0
+  ; Check if unstaller finished ok. If yes, then try to remove it from installer.
+  ${If} $0 == 0
+    ; The old uninstaller was run in its directory (_?=) and therefore
+    ; could not remove itself and that directory.
+    Delete "$R2\tesseract-uninstall.exe"
+    RMDir "$R2"
+    ${If} $OLD_KEY == "HKLM"
+      DeleteRegKey HKLM "${REGKEY}"
+    ${Else}
+      DeleteRegKey HKCU "${REGKEY}"
+    ${EndIf}
+  ${Else}
+    MessageBox MB_OK "Uninstaller failed:\n$0\n\nYou need to remove program manually." /SD IDOK
+  ${EndIf}
+  SkipUnInstall:
+FunctionEnd
+
+; Test whether the string $R5 contains the string $R6 (ignoring case).
+; The result in $R7 is 1 or 0. This also changes $R8 and $R9.
+Function StrContains
+  StrLen $R8 $R6
+  StrCpy $R9 0
+  ${Do}
+    StrCpy $R7 $R5 $R8 $R9
+    ${If} $R7 == ""
+      ; End of $R5.
+      StrCpy $R7 0
+      Return
+    ${EndIf}
+    ${If} $R7 == $R6
+      StrCpy $R7 1
+      Return
+    ${EndIf}
+    IntOp $R9 $R9 + 1
+  ${Loop}
+FunctionEnd
+
+; Download the language file with the name in $R2 (from the command line)
+; unless one of the sections already did that.
+; This changes $0, $R3 and the variables of StrContains.
+Function DownloadCmdLineLang
+  ; The name is part of a URL and of a filename. Accept only letters,
+  ; digits, "_", "-" and "/" (for names like script/Latin).
+  StrCpy $R5 "abcdefghijklmnopqrstuvwxyz0123456789_-/"
+  StrCpy $R3 0
+  ${Do}
+    StrCpy $R6 $R2 1 $R3
+    ${If} $R6 == ""
+      ${ExitDo}
+    ${EndIf}
+    Call StrContains
+    ${If} $R7 == 0
+      DetailPrint "Invalid name of language file: $R2"
+      MessageBox MB_OK|MB_ICONEXCLAMATION \
+        "Invalid name '$R2' in /LANGUAGES. Click OK to continue." /SD IDOK
+      Return
+    ${EndIf}
+    IntOp $R3 $R3 + 1
+  ${Loop}
+  StrCpy $R5 ",$DownloadedLangs"
+  StrCpy $R6 ",$R2,"
+  Call StrContains
+  ${If} $R7 == 0
+    !insertmacro Download_Lang_Data $R2
+  ${EndIf}
+FunctionEnd
 
 Function .onInit
 !ifdef W64
   SetRegView 64
 !endif
   Call PreventMultipleInstances
+  ; $INSTDIR is empty here unless the command line has /D=directory.
+  StrCpy $CmdLineInstDir $INSTDIR
   !insertmacro MUI_LANGDLL_DISPLAY
   ;RequestExecutionLevel admin
   !insertmacro MULTIUSER_INIT
 
-  ; is tesseract already installed?
-  ReadRegStr $R0 HKCU "${REGKEY}" "CurrentVersion"
-  StrCpy $OLD_KEY HKCU
-  StrCmp $R0 "" TestHKLM AskUninstall
-  TestHKLM:
-    ReadRegStr $R0 HKLM "${REGKEY}" "CurrentVersion"
-    StrCpy $OLD_KEY HKLM
-    StrCmp $R0 "" SkipUnInstall
-  AskUninstall:
-    MessageBox MB_YESNO|MB_ICONEXCLAMATION \
-      "Tesseract-ocr version $R0 is installed (in $OLD_KEY)! Do you want to uninstall it first?$\nUninstall will delete all files in '$INSTDIR'!" \
-       /SD IDYES IDNO SkipUnInstall IDYES UnInstall
-  UnInstall:
-    StrCmp $OLD_KEY "HKLM" UnInst_hklm
-       DetailPrint "Uninstall: current user"
-       readRegStr $R1 HKCU "${UNINST_KEY}" "UninstallString"
-       Goto try_uninstall
-    UnInst_hklm:
-       DetailPrint "UnInstall: all users"
-       readRegStr $R1 HKLM "${UNINST_KEY}" "UninstallString"
-    try_uninstall:
-      ClearErrors
-      ExecWait '$R1 _?=$INSTDIR'$0
-      ; Check if unstaller finished ok. If yes, then try to remove it from installer.
-      StrCmp $0 0 0 +3
-        !insertmacro REMOVE_REGKEY ${OLD_KEY}
-        Goto SkipUnInstall
-      messagebox mb_ok "Uninstaller failed:\n$0\n\nYou need to remove program manually."
-  SkipUnInstall:
+  ; A silent installer shows no pages, so the install mode is final here.
+  ; Otherwise PageReinstall does this after the install mode was selected.
+  IfSilent 0 +2
+    Call UninstallOldVersion
     ;InitPluginsDir
     ;File /oname=$PLUGINSDIR\splash.bmp "${NSISDIR}\Contrib\Graphics\Header\nsis.bmp"
     ;File /oname=$PLUGINSDIR\splash.bmp "new.bmp"
@@ -1496,8 +1698,46 @@ Function .onInit
 FunctionEnd
 
 Function un.onInit
+!ifdef W64
+  SetRegView 64
+!endif
   !insertmacro MUI_LANGDLL_DISPLAY
+  ; MULTIUSER_UNINIT sets $INSTDIR to the directory in the registry for the
+  ; mode which it selects. That can be another installation than the one
+  ; which this uninstaller belongs to, so restore the directory.
+  Push $INSTDIR
   !insertmacro MULTIUSER_UNINIT
+  Pop $INSTDIR
+  ; An installation for all users and an installation for the current user
+  ; can exist at the same time. Select the mode of the installation which
+  ; this uninstaller belongs to, so that it removes the right shortcuts and
+  ; the right registry keys (SHCTX).
+  ReadRegStr $R0 HKCU "${REGKEY}" "InstallDir"
+  ReadRegStr $R1 HKLM "${REGKEY}" "InstallDir"
+  StrCpy $UninstallRegistered 1
+  ; The functions which select the mode set $INSTDIR from the registry
+  ; value Path, too, so restore it again. A user can write that value in
+  ; HKCU without administrator rights.
+  Push $INSTDIR
+  ${If} $R0 == $INSTDIR
+    Call un.MultiUser.InstallMode.CurrentUser
+  ${ElseIf} $R1 == $INSTDIR
+    ; This does nothing without administrator rights. The uninstaller
+    ; would then remove the shortcuts and the registry keys of an
+    ; installation for the current user.
+    Call un.MultiUser.InstallMode.AllUsers
+    ${If} $MultiUser.InstallMode != "AllUsers"
+      MessageBox MB_OK|MB_ICONSTOP \
+        "Administrator rights are needed to uninstall the installation for all users in '$R1'." \
+        /SD IDOK
+      Abort
+    ${EndIf}
+  ${Else}
+    ; This installation is not registered, for example because a newer
+    ; one in another directory replaced the registry entries.
+    StrCpy $UninstallRegistered 0
+  ${EndIf}
+  Pop $INSTDIR
   ;!insertmacro SELECT_UNSECTION Main ${UNSEC0000}
   ;!insertmacro MUI_UNGETLANGUAGE
 FunctionEnd

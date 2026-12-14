@@ -27,8 +27,13 @@ def find_dependencies(binary, search_path, analyzed_deps):
                 print(f'skip {name} (already analyzed)')
             continue
         analyzed_deps.add(name)
-        fullpath = os.path.join(search_path, name)
-        if not os.path.exists(fullpath):
+        fullpath = None
+        for directory in search_path:
+            candidate = os.path.join(directory, name)
+            if os.path.exists(candidate):
+                fullpath = candidate
+                break
+        if fullpath is None:
             # Not found, maybe system DLL. Skip it.
             if VERBOSE:
                 print(f'skip {name} (not found, maybe system DLL)')
@@ -45,17 +50,20 @@ def main():
 
     parser = argparse.ArgumentParser(description='Find and copy DLL dependencies')
     parser.add_argument('files', nargs='+', help='Paths to executable or library files')
-    parser.add_argument('--dlldir', dest='dlldir', default='/clang64/bin/',
-                        help='path to dll files')
+    parser.add_argument('--dlldir', dest='dlldir', action='append',
+                        help='path to dll files (default /clang64/bin/), '
+                             'can be given several times, the first '
+                             'directory with a DLL file is used')
 
     args = parser.parse_args()
 
     # try:
     # Find dependencies
+    dlldir = args.dlldir or ['/clang64/bin/']
     analyzed_deps = set()
     for binary in args.files:
         if True:
-            analyzed_deps = find_dependencies(binary, args.dlldir, analyzed_deps)
+            analyzed_deps = find_dependencies(binary, dlldir, analyzed_deps)
         # except:
         #    print(f'error: failed to find dependencies for {binary}')
 

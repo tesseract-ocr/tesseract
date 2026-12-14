@@ -1315,6 +1315,7 @@ check_PROGRAMS += textlineprojection_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += tfile_test
 check_PROGRAMS += thresholder_test
+check_PROGRAMS += tprintf_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1717,6 +1718,10 @@ tfile_test_LDADD = $(TESS_LIBS)
 thresholder_test_SOURCES = unittest/thresholder_test.cc
 thresholder_test_CPPFLAGS = $(unittest_CPPFLAGS)
 thresholder_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
+
+tprintf_test_SOURCES = unittest/tprintf_test.cc
+tprintf_test_CPPFLAGS = $(unittest_CPPFLAGS)
+tprintf_test_LDADD = $(TESS_LIBS)
 
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)
