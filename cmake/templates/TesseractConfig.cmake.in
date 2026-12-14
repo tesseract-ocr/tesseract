@@ -22,6 +22,9 @@
 
 include(CMakeFindDependencyMacro)
 find_dependency(Leptonica)
+if(UNIX AND NOT CYGWIN)
+  find_dependency(Threads)
+endif()
 
 include(${CMAKE_CURRENT_LIST_DIR}/TesseractTargets.cmake)
 
