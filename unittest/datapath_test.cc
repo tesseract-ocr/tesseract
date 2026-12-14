@@ -16,6 +16,7 @@
 #include <iterator>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,6 +35,17 @@ namespace {
 
 bool EndsWithSeparator(const std::string &s) {
   return !s.empty() && (s.back() == '/' || s.back() == '\\');
+}
+
+bool HasWarningLine(const std::string &text) {
+  std::istringstream lines(text);
+  std::string line;
+  while (std::getline(lines, line)) {
+    if (line.rfind("Warning:", 0) == 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Sets or unsets an environment variable for the lifetime of the object.
@@ -138,7 +150,7 @@ TEST(DatapathTest, NonDirectoryArgvDoesNotWarn) {
   ::testing::internal::CaptureStderr();
   util.main_setup("eng", "img");
   const std::string err = ::testing::internal::GetCapturedStderr();
-  EXPECT_EQ(err.find("not a valid directory"), std::string::npos) << err;
+  EXPECT_FALSE(HasWarningLine(err)) << err;
   EXPECT_EQ(util.datadir, fs::path("eng") / "");
 }
 
@@ -261,7 +273,7 @@ TEST_F(DatapathApiTest, InitFromMemoryDoesNotWarn) {
                           0, nullptr, nullptr, false, nullptr);
   const std::string err = ::testing::internal::GetCapturedStderr();
   EXPECT_EQ(rc, 0);
-  EXPECT_EQ(err.find("not a valid directory"), std::string::npos) << err;
+  EXPECT_FALSE(HasWarningLine(err)) << err;
   api.End();
 }
 
