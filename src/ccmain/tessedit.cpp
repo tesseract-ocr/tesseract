@@ -51,19 +51,31 @@ namespace tesseract {
 void Tesseract::read_config_file(const char *filename,
                                  SetParamConstraint constraint) {
   // Construct potential config file paths
-  std::vector<std::filesystem::path> config_paths = {
-      datadir / "configs" / filename,
-      datadir / "tessconfigs" / filename,
-      std::filesystem::path(filename)};
+  std::vector<std::filesystem::path> config_paths;
+  try {
+    config_paths = {datadir / "configs" / filename,
+                    datadir / "tessconfigs" / filename,
+                    std::filesystem::path(filename)};
+  } catch (const std::system_error &) {
+    // An invalid narrow filename is equivalent to a missing config file.
+    return;
+  }
 
   // Read the first available config file, or report failure for the filename.
   for (const auto &path : config_paths) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      continue;
+    }
     bool opened;
     ParamUtils::ReadParamsFile(path.string().c_str(), constraint, this->params(), &opened);
     if (opened) {
-      break;
+      return;
     }
   }
+  // Preserve the usual diagnostic when none of the candidate paths exists.
+  bool opened;
+  ParamUtils::ReadParamsFile(config_paths.back().string().c_str(), constraint, this->params(), &opened);
 }
 
 // Returns false if a unicharset file for the specified language was not found
@@ -83,8 +95,14 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
                                          bool set_only_non_debug_params, TessdataManager *mgr) {
   // Set the language data path prefix
   lang = !language.empty() ? language : "eng";
-  language_data_path_prefix = (datadir / (lang + ".")).string();
-  std::filesystem::path tessdata_path = datadir / (lang + "." + kTrainedDataSuffix);
+  std::filesystem::path tessdata_path;
+  try {
+    language_data_path_prefix = (datadir / (lang + ".")).string();
+    tessdata_path = datadir / (lang + "." + kTrainedDataSuffix);
+  } catch (const std::system_error &) {
+    // Treat an unrepresentable language name as missing traineddata.
+    return false;
+  }
 
   // Initialize TessdataManager.
   if (!mgr->is_loaded() && !mgr->Init(tessdata_path.string().c_str())) {
