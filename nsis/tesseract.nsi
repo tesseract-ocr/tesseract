@@ -1615,7 +1615,7 @@ Function .onInit
             Goto lang_end
     Dutch: !insertmacro SelectSection ${SecLang_nld}
             Goto lang_end
-    Estonian: !insertmacro SelectSection ${SecLang_hrv}
+    Estonian: !insertmacro SelectSection ${SecLang_est}
             Goto lang_end
     German: !insertmacro SelectSection ${SecLang_deu}
             Goto lang_end
@@ -1623,16 +1623,15 @@ Function .onInit
             !insertmacro SelectSection ${SecLang_grc}
             Goto lang_end
     Finnish: !insertmacro SelectSection ${SecLang_fin}
-            !insertmacro SelectSection ${SecLang_frm}
             Goto lang_end
     French: !insertmacro SelectSection ${SecLang_fra}
             Goto lang_end
     Hebrew: !insertmacro SelectSection ${SecLang_heb}
             ;!insertmacro SelectSection ${SecLang_heb_com}
             Goto lang_end
-    Hungarian: !insertmacro SelectSection ${SecLang_hin}
+    Hungarian: !insertmacro SelectSection ${SecLang_hun}
             Goto lang_end
-    Hindi: !insertmacro SelectSection ${SecLang_hun}
+    Hindi: !insertmacro SelectSection ${SecLang_hin}
             Goto lang_end
     Icelandic: !insertmacro SelectSection ${SecLang_isl}
             Goto lang_end
@@ -1653,9 +1652,9 @@ Function .onInit
             Goto lang_end
     Macedonian: !insertmacro SelectSection ${SecLang_mkd}
             Goto lang_end
-    Malayalam: !insertmacro SelectSection ${SecLang_msa}
+    Malayalam: !insertmacro SelectSection ${SecLang_mal}
             Goto lang_end
-    Malay: !insertmacro SelectSection ${SecLang_mal}
+    Malay: !insertmacro SelectSection ${SecLang_msa}
             Goto lang_end
     Maltese: !insertmacro SelectSection ${SecLang_mlt}
             Goto lang_end
