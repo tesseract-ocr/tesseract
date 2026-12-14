@@ -29,6 +29,12 @@ function(check_leptonica_tiff_support)
   "  return ret_val;}\n")
   if(${CMAKE_VERSION} VERSION_LESS "3.25")
     message(STATUS "Testing TIFF support in Leptonica is available with CMake >= 3.25 (you have ${CMAKE_VERSION}))")
+  elseif(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+    # try_run() cannot execute a binary built for the target, and CMake stops
+    # with an error asking for LEPT_TIFF_RESULT. Skip the run-time test: TIFF
+    # support then follows DISABLE_TIFF and find_package(TIFF) as before.
+    message(STATUS "Cross-compiling without CMAKE_CROSSCOMPILING_EMULATOR: "
+                   "not testing Leptonica for TIFF support")
   else()
     set(CMAKE_TRY_COMPILE_CONFIGURATION ${CMAKE_BUILD_TYPE})
     try_run(
