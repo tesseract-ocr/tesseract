@@ -18,6 +18,24 @@
 ; TODO:
 ; * Add Tesseract icon and images for installer.
 
+; Command line options of the installer:
+;
+;   /S              Silent installation without any dialog.
+;   /AllUsers       Install for all users (needs administrator rights).
+;   /CurrentUser    Install for the current user.
+;   /LANGUAGES=list Download additional language or script files. The list
+;                   is separated by commas and uses the names of the files
+;                   in tessdata_fast without the extension, for example
+;                   /LANGUAGES=deu,por,script/Latin
+;                   This works with and without /S.
+;   /D=directory    Installation directory. This must be the last option,
+;                   and the directory must not be quoted, even if it
+;                   contains spaces.
+;
+; Example:
+;
+;   tesseract-ocr-w64-setup.exe /S /LANGUAGES=deu,por /D=C:\Tools\Tesseract
+
 ; Compressor. The default final installer is compressed with lzma (the
 ; highest-ratio compressor) for the smallest download. The capture pass of the
 ; two-pass signing build (see below) defines NOSOLID, in which case zlib is
@@ -206,6 +224,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !include Sections.nsh
 !include MUI2.nsh
 !include LogicLib.nsh
+!include FileFunc.nsh
 !include winmessages.nsh # include for some of the windows messages defines
 
 # Variables
@@ -216,6 +235,11 @@ Var OLD_KEY
 Var ReinstallCheckedMode
 ; 1 if the uninstaller belongs to a registered installation, see un.onInit.
 Var UninstallRegistered
+; Installation directory from the command line (/D=directory) or empty.
+Var CmdLineInstDir
+; List of the language files which were downloaded. Each name is followed
+; by a comma.
+Var DownloadedLangs
 
 # Installer pages
 !insertmacro MUI_PAGE_WELCOME
@@ -260,6 +284,7 @@ CRCCheck On  # Do a CRC check before installing
     StrCmp $0 "OK" +2
     MessageBox MB_OK|MB_ICONEXCLAMATION \
       "Download error. Status of ${Lang}: $0. Click OK to continue." /SD IDOK
+    StrCpy $DownloadedLangs "$DownloadedLangs${Lang},"
 !macroend
 
 Section -Main SEC0000
@@ -1176,6 +1201,32 @@ SectionGroup "Additional language data (download)" SecGrp_ALD
 
 SectionGroupEnd
 
+; Download the language and script files which were requested on the
+; command line (/LANGUAGES=deu,por,script/Latin).
+Section -CmdLineLanguages SecCmdLineLangs
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/LANGUAGES=" $R1
+  ${IfNot} ${Errors}
+    ${DoWhile} $R1 != ""
+      ; Move the first name of the list from $R1 to $R2.
+      StrCpy $R2 ""
+      ${Do}
+        StrCpy $R3 $R1 1
+        StrCpy $R1 $R1 "" 1
+        ${If} $R3 == ","
+        ${OrIf} $R3 == ""
+          ${ExitDo}
+        ${EndIf}
+        StrCpy $R2 "$R2$R3"
+      ${Loop}
+      ${If} $R2 != ""
+        Call DownloadCmdLineLang
+      ${EndIf}
+    ${Loop}
+  ${EndIf}
+SectionEnd
+
 ;--------------------------------
 ;Descriptions
   ; At first we need to localize installer for languages which supports well in tesseract: Eng, Spa, Ger, Ita, Dutch + Russian (it is authors native language)
@@ -1282,7 +1333,8 @@ Function PageLeaveReinstall
 
 FunctionEnd
 
-; MultiUser.nsh calls this function when it has selected an install mode.
+; MultiUser.nsh calls this function when it has selected an install mode
+; (at the start of the installer and on the page for the install mode).
 Function InstallModeSelected
 !ifdef W64
   SetRegView 64
@@ -1301,6 +1353,11 @@ Function InstallModeSelected
 !endif
   Pop $R0
   InstallModeSelectedEnd:
+  ; MultiUser.nsh has set $INSTDIR to the default for the install mode or
+  ; to the directory of the installed version. A directory from the
+  ; command line has priority.
+  StrCmp $CmdLineInstDir "" +2
+    StrCpy $INSTDIR $CmdLineInstDir
 FunctionEnd
 
 ; Offer to uninstall an installed version before the new one is installed.
@@ -1391,11 +1448,63 @@ Function UninstallOldVersion
   SkipUnInstall:
 FunctionEnd
 
+; Test whether the string $R5 contains the string $R6 (ignoring case).
+; The result in $R7 is 1 or 0. This also changes $R8 and $R9.
+Function StrContains
+  StrLen $R8 $R6
+  StrCpy $R9 0
+  ${Do}
+    StrCpy $R7 $R5 $R8 $R9
+    ${If} $R7 == ""
+      ; End of $R5.
+      StrCpy $R7 0
+      Return
+    ${EndIf}
+    ${If} $R7 == $R6
+      StrCpy $R7 1
+      Return
+    ${EndIf}
+    IntOp $R9 $R9 + 1
+  ${Loop}
+FunctionEnd
+
+; Download the language file with the name in $R2 (from the command line)
+; unless one of the sections already did that.
+; This changes $0, $R3 and the variables of StrContains.
+Function DownloadCmdLineLang
+  ; The name is part of a URL and of a filename. Accept only letters,
+  ; digits, "_", "-" and "/" (for names like script/Latin).
+  StrCpy $R5 "abcdefghijklmnopqrstuvwxyz0123456789_-/"
+  StrCpy $R3 0
+  ${Do}
+    StrCpy $R6 $R2 1 $R3
+    ${If} $R6 == ""
+      ${ExitDo}
+    ${EndIf}
+    Call StrContains
+    ${If} $R7 == 0
+      DetailPrint "Invalid name of language file: $R2"
+      MessageBox MB_OK|MB_ICONEXCLAMATION \
+        "Invalid name '$R2' in /LANGUAGES. Click OK to continue." /SD IDOK
+      Return
+    ${EndIf}
+    IntOp $R3 $R3 + 1
+  ${Loop}
+  StrCpy $R5 ",$DownloadedLangs"
+  StrCpy $R6 ",$R2,"
+  Call StrContains
+  ${If} $R7 == 0
+    !insertmacro Download_Lang_Data $R2
+  ${EndIf}
+FunctionEnd
+
 Function .onInit
 !ifdef W64
   SetRegView 64
 !endif
   Call PreventMultipleInstances
+  ; $INSTDIR is empty here unless the command line has /D=directory.
+  StrCpy $CmdLineInstDir $INSTDIR
   !insertmacro MUI_LANGDLL_DISPLAY
   ;RequestExecutionLevel admin
   !insertmacro MULTIUSER_INIT
