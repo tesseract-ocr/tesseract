@@ -23,7 +23,6 @@
 #  include "config_auto.h"
 #endif
 
-#include <algorithm>   // for std::find_if
 #include <filesystem>
 #include <system_error>
 #include <vector>
@@ -57,21 +56,14 @@ void Tesseract::read_config_file(const char *filename,
       datadir / "tessconfigs" / filename,
       std::filesystem::path(filename)};
 
-  // Use the first existing file or fallback to the last (filename)
-  auto config_file = std::find_if(config_paths.begin(), config_paths.end(),
-                                  [](const std::filesystem::path &path) {
-                                    FILE *fp = fopen(path.string().c_str(), "rb");
-                                    if (fp == nullptr) {
-                                      return false;
-                                    }
-                                    fclose(fp);
-                                    return true;
-                                  });
-  const std::filesystem::path &selected_path =
-      (config_file != config_paths.end()) ? *config_file : config_paths.back();
-
-  ParamUtils::ReadParamsFile(selected_path.string().c_str(), constraint,
-                             this->params());
+  // Read the first available config file, or report failure for the filename.
+  for (const auto &path : config_paths) {
+    bool opened;
+    ParamUtils::ReadParamsFile(path.string().c_str(), constraint, this->params(), &opened);
+    if (opened) {
+      break;
+    }
+  }
 }
 
 // Returns false if a unicharset file for the specified language was not found
