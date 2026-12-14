@@ -253,6 +253,7 @@ build_libtiff() {
       --file "libtiff/mingw-w64-libtiff/tiff-$TIFF_VERSION.tar.gz"
     build_libtiff_dll
   fi
+  TIFF_SHA256=$(sha256sum "libtiff/$srcpkg" | cut -d' ' -f1)
 }
 
 build_libtiff_dll() {
@@ -290,13 +291,56 @@ make_dll_links() {
   fi
 }
 
+# Create the software bill of materials (SBOM) for the installer. It lists
+# Tesseract and the packages of the DLL files from make_dll_links with the
+# versions which were installed by pacman. The installer includes the SBOM,
+# therefore it must be created before makensis is run. It is created again
+# in each pass, so the checksums of the Tesseract binaries are those of the
+# signed binaries in the last pass.
+make_sbom() {
+  local version setup
+  # The Makefile for the installer uses the same version.
+  version=$(git -C "$ROOTDIR" describe --always --tags | sed s/^v//)
+  case "$HOST" in
+    aarch64-*) setup=tesseract-ocr-arm64-setup ;;
+    x86_64-*) setup=tesseract-ocr-w64-setup ;;
+    *) setup=tesseract-ocr-w32-setup ;;
+  esac
+  # Remove any SBOM of an earlier version.
+  rm -f nsis/*.spdx.json
+  SBOM=nsis/$setup-$version.spdx.json
+  # The installer uses the INetC plugin and installs winpath.exe, which is
+  # not in the installation directory.
+  make -C nsis Plugins/x86-unicode/INetC.dll winpath.exe
+  "$ROOTDIR/nsis/make_sbom.py" \
+    --source-sbom "$ROOTDIR/sbom.spdx.json" \
+    --name "$setup-$version" --version "$version" \
+    --commit "$(git -C "$ROOTDIR" rev-parse HEAD)" \
+    --prefix "$MINGW" --dlldir dll --bindir "$MINGW_INSTALL/bin" \
+    --file nsis/winpath.exe \
+    --jardir "$MINGW_INSTALL/share/tessdata" \
+    --compiler "$HOST-clang" \
+    --plugin nsis/Plugins/x86-unicode/INetC.dll \
+    --tiff-version "$TIFF_VERSION" --tiff-url "$TIFF_URL" \
+    --tiff-sha256 "$TIFF_SHA256" \
+    --output "$SBOM"
+  # Check the SBOM. A license from MSYS2 which is not a valid SPDX license
+  # expression makes the SBOM invalid, but must not stop the build.
+  # make_dll_links activated the Python environment.
+  pip install spdx-tools
+  if ! pyspdxtools --infile "$SBOM"; then
+    echo "::warning::The SBOM $SBOM is not a valid SPDX document"
+  fi
+}
+
 # Build the NSIS installer from the installed binaries: a single makensis pass
 # that does not recompile the binaries, so that signed binaries that were
 # copied back in the meantime are preserved. No SIGN_DIR is passed, so the
 # uninstaller is embedded unsigned (the manual build).
 build_installer() {
   make_dll_links
-  make -C nsis winsetup prefix="$MINGW_INSTALL"
+  make_sbom
+  make -C nsis winsetup prefix="$MINGW_INSTALL" SBOM="$PWD/$SBOM"
 }
 
 # First pass of the two-pass uninstaller-signing build: build the installer
@@ -305,7 +349,8 @@ build_installer() {
 # installer built here is discarded; only the captured uninstaller is kept.
 build_installer_capture() {
   make_dll_links
-  make -C nsis winsetup-capture prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+  make_sbom
+  make -C nsis winsetup-capture prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR" SBOM="$PWD/$SBOM"
 }
 
 # Embed pass of the two-pass uninstaller-signing build: the binaries in the
@@ -314,7 +359,8 @@ build_installer_capture() {
 # SIGN_DIR) before it is embedded.
 build_installer_embed() {
   make_dll_links
-  make -C nsis winsetup prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+  make_sbom
+  make -C nsis winsetup prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR" SBOM="$PWD/$SBOM"
 }
 
 case "$MODE" in
