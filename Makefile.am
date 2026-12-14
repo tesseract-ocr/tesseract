@@ -11,7 +11,7 @@ if MINGW
 SUBDIRS += nsis
 endif
 
-EXTRA_DIST = README.md LICENSE
+EXTRA_DIST = README.md LICENSE sbom.spdx.json
 EXTRA_DIST += aclocal.m4 config configure.ac autogen.sh
 EXTRA_DIST += tesseract.pc.in doc
 if !GRAPHICS_DISABLED
