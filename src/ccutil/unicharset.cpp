@@ -1177,6 +1177,15 @@ int UNICHARSET::get_script_id_from_name(const char *script_name) const {
   return 0; // 0 is always the null_script
 }
 
+bool UNICHARSET::HasDottedScript() const {
+  for (const char *name : {"Arabic", "Syriac", "Thaana"}) {
+    if (get_script_id_from_name(name) != 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Removes/replaces content that belongs in rendered text, but not in the
 // unicharset.
 /* static */
