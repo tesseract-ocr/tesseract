@@ -135,6 +135,81 @@ void ExpectEachWordOwnedOnce(ROW_RES *row_res) {
 const std::vector<TBOX> kInputBlobs = {
     TBOX(10, 10, 20, 30), TBOX(25, 10, 35, 30), TBOX(40, 10, 50, 30)};
 
+TEST(PageResTest, BackupCharacterStaysInSourceRow) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  const TBOX glyph(10, 30, 20, 45);
+  WERD *lower = MakeWord({TBOX(10, 5, 35, 20)});
+  AddBlock(&blocks, {{MakeWord({glyph})}, {lower}});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+  auto *result = MakeLSTMWord({glyph, TBOX(25, 10, 35, 48)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(result);
+  it.ReplaceCurrentWord(&words);
+
+  EXPECT_GT(result->word->bounding_box().bottom(), lower->bounding_box().top());
+  ASSERT_EQ(2u, result->box_word->length());
+  EXPECT_EQ(glyph, result->box_word->BlobBox(0));
+  EXPECT_EQ(TBOX(25, 30, 35, 45), result->box_word->BlobBox(1));
+}
+
+TEST(PageResTest, MatchedCharactersKeepGlyphExtents) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  const TBOX glyph(10, 20, 20, 35);
+  const TBOX descender(25, 14, 35, 32);
+  AddRow(&blocks, {MakeWord({glyph, descender})});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+  auto *result =
+      MakeLSTMWord({TBOX(10, 5, 20, 45), TBOX(25, 5, 35, 45)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(result);
+  it.ReplaceCurrentWord(&words);
+
+  ASSERT_EQ(2u, result->box_word->length());
+  EXPECT_EQ(glyph, result->box_word->BlobBox(0));
+  EXPECT_EQ(descender, result->box_word->BlobBox(1));
+}
+
+TEST(PageResTest, BackupCharacterRespectsComponentBounds) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 20, 30, 35)});
+  WERD *second = MakeWord({TBOX(60, 10, 70, 45)});
+  second->set_flag(W_FUZZY_NON, true);
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+  ASSERT_TRUE(it.word()->combination);
+  auto *result =
+      MakeLSTMWord({TBOX(10, 5, 25, 48), TBOX(26, 5, 30, 48)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(result);
+  words.push_back(MakeLSTMWord({second->bounding_box()}, unicharset));
+  it.ReplaceCurrentWord(&words);
+
+  ASSERT_EQ(2u, result->box_word->length());
+  EXPECT_EQ(TBOX(26, 20, 30, 35), result->box_word->BlobBox(1));
+}
+
+TEST(PageResTest, DisjointBackupCharacterKeepsPredictedBounds) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  AddRow(&blocks, {MakeWord({TBOX(10, 30, 20, 45)})});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+  const TBOX backup(25, 5, 35, 20);
+  auto *result = MakeLSTMWord({TBOX(10, 5, 20, 20), backup}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(result);
+  it.ReplaceCurrentWord(&words);
+
+  ASSERT_EQ(2u, result->box_word->length());
+  EXPECT_EQ(backup, result->box_word->BlobBox(1));
+}
+
 // With several languages, classify_word_and_language can replace a word
 // with LSTM words of one language mixed with the whole input word of
 // another, which shares the input WERD. ReplaceCurrentWord must not link
