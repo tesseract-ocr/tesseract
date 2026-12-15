@@ -628,7 +628,8 @@ TEST_F(ResultIteratorTest, ParagraphDirectionTieFollowsPrimaryLanguageTest) {
   const auto num_rtl = std::count(dirs.begin(), dirs.end(), DIR_RIGHT_TO_LEFT);
   if (num_rtl == 0 || num_ltr != num_rtl ||
       dirs.front() == DIR_RIGHT_TO_LEFT || dirs.back() == DIR_LEFT_TO_RIGHT) {
-    GTEST_SKIP() << "this model does not recognize the line as the ambiguous case";
+    GTEST_SKIP()
+        << "this model does not recognize the line as the ambiguous case";
   }
 
   ASSERT_FALSE(it->ParagraphIsLtr());
@@ -665,8 +666,9 @@ TEST_F(ResultIteratorTest, ParagraphDirectionOfNeutralWordsIsLtrTest) {
   // failing when this model does not produce that case.
   const std::vector<StrongScriptDirection> dirs = WordDirections(*it);
   if (dirs.size() < 2 ||
-      std::any_of(dirs.begin(), dirs.end(),
-                  [](StrongScriptDirection dir) { return dir != DIR_NEUTRAL; })) {
+      std::any_of(dirs.begin(), dirs.end(), [](StrongScriptDirection dir) {
+        return dir != DIR_NEUTRAL;
+      })) {
     GTEST_SKIP() << "this model does not recognize the line as neutral words";
   }
 

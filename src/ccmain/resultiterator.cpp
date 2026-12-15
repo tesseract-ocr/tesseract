@@ -119,10 +119,10 @@ bool ResultIterator::CurrentParagraphIsLtr() const {
     return num_ltr > num_rtl;
   }
   if (num_rtl == 0) {
-    // No word has a strong direction: the words are neutral or mixed, for
-    // example numbers or a word such as "ה-DNA".  The bidi algorithm resolves
-    // mixed words later, so keeping the order of the image is the least
-    // surprising choice here.
+    // Either no word has a strong direction (for example, numbers) or mixed
+    // words (for example, a Hebrew prefix joined to a Latin word by a hyphen)
+    // count for neither side.  Keeping such a paragraph LTR preserves image
+    // order as a known limit.
     return true;
   }
   // A tie has no majority to follow.  Follow the direction of the primary
