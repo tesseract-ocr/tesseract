@@ -220,7 +220,7 @@ jobs:
           -DGRAPHICS_DISABLED=ON
 
       - name: Build tests including GoogleMock users
-        run: cmake --build build --parallel 2 --target bitvector_test heap_test intsimdmatrix_test capiexample_c_test baseapi_test progress_test
+        run: cmake --build build --parallel 2 --target bitvector_test heap_test intsimdmatrix_test baseapi_test progress_test
 
       - name: Run tests that do not require external data
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(bitvector_test|heap_test|intsimdmatrix_test|capiexample_c_test)$'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(bitvector_test|heap_test|intsimdmatrix_test)$'

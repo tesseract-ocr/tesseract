@@ -22,8 +22,11 @@ on:
       - 'unittest/lstm_layer_test.cc'
       - '**/CMakeLists.txt'
       - 'cmake/**'
-      # CMakeLists.txt reads VERSION and substitutes tesseract.pc.cmake.
+      # CMakeLists.txt reads VERSION, configures
+      # include/tesseract/version.h.in and substitutes tesseract.pc.cmake.
       - VERSION
+      - 'include/**'
+      - '**.in'
       - tesseract.pc.cmake
       - '.github/workflows/cmake-aarch64.yml'
   push:
@@ -39,8 +42,11 @@ on:
       - 'unittest/lstm_layer_test.cc'
       - '**/CMakeLists.txt'
       - 'cmake/**'
-      # CMakeLists.txt reads VERSION and substitutes tesseract.pc.cmake.
+      # CMakeLists.txt reads VERSION, configures
+      # include/tesseract/version.h.in and substitutes tesseract.pc.cmake.
       - VERSION
+      - 'include/**'
+      - '**.in'
       - tesseract.pc.cmake
       - '.github/workflows/cmake-aarch64.yml'
   workflow_dispatch:
