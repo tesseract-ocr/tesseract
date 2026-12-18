@@ -987,8 +987,7 @@ public:
 
   //// ambigsrecog.cpp /////////////////////////////////////////////////////////
   FILE *init_recog_training(const char *filename);
-  void recog_training_segmented(const char *filename, PAGE_RES *page_res,
-                                FILE *output_file);
+  bool recog_training_segmented(const char *filename, PAGE_RES *page_res, FILE *output_file);
   void ambigs_classify_and_output(const char *label, PAGE_RES_IT *pr_it, FILE *output_file);
 
 private:

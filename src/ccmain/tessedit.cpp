@@ -24,6 +24,7 @@
 #endif
 
 #include "control.h"
+#include "langconfig.h"
 #include "matchdefs.h"
 #include "pageres.h"
 #include "params.h"
@@ -110,9 +111,25 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
 #endif // ndef DISABLED_LEGACY_ENGINE
 
   // If a language specific config file (lang.config) exists, load it in.
+  // It is stored in the traineddata, which is untrusted input, so only the
+  // parameters that official langdata configs set are allowed. The command
+  // line, -c and user config files are read through the same parser without
+  // the filter and can set any parameter.
   TFile fp;
   if (mgr->GetComponent(TESSDATA_LANG_CONFIG, &fp)) {
-    ParamUtils::ReadParamsFromFp(SET_PARAM_CONSTRAINT_NONE, &fp, this->params());
+    ParamUtils::ReadParamsFromFp(SET_PARAM_CONSTRAINT_NONE, &fp, this->params(),
+                                 &IsAllowedLangConfigParam);
+    // These values are appended to the path of the language data or opened
+    // relative to it, so make sure an untrusted config cannot put a path in
+    // them.
+    if (!IsValidLangConfigSublangs(tessedit_load_sublangs.c_str())) {
+      tprintf("Warning: Ignoring invalid value for tessedit_load_sublangs\n");
+      tessedit_load_sublangs.set_value("");
+    }
+    if (!IsValidLangConfigUserWordsSuffix(getDict().user_words_suffix.c_str())) {
+      tprintf("Warning: Ignoring invalid value for user_words_suffix\n");
+      getDict().user_words_suffix.set_value("");
+    }
   }
 
   SetParamConstraint set_params_constraint =

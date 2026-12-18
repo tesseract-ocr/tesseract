@@ -238,6 +238,7 @@ libtesseract_la_SOURCES += src/arch/simddetect.cpp
 
 noinst_HEADERS += src/ccmain/control.h
 noinst_HEADERS += src/ccmain/fontstyle.h
+noinst_HEADERS += src/ccmain/langconfig.h
 noinst_HEADERS += src/ccmain/mutableiterator.h
 noinst_HEADERS += src/ccmain/output.h
 noinst_HEADERS += src/ccmain/paragraphs.h
