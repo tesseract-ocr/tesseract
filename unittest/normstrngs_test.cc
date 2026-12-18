@@ -11,11 +11,10 @@
 
 #include "normstrngs.h"
 #include <tesseract/unichar.h>
+#include <cstdint>
 #include "include_gunit.h"
 #include "normstrngs_test.h"
-#ifdef INCLUDE_TENSORFLOW
-#  include "util/utf8/unilib.h" // for UniLib
-#endif
+#include "util/utf8/unilib.h" // for UniLib
 
 #include "include_gunit.h"
 
@@ -372,7 +371,6 @@ TEST(NormstrngsTest, SpanUTF8TruncatedPrefix) {
 // Test that the method clones the util/utf8/unilib definition of
 // interchange validity.
 TEST(NormstrngsTest, IsInterchangeValid) {
-#ifdef INCLUDE_TENSORFLOW
   const int32_t kMinUnicodeValue = 33;
   const int32_t kMaxUnicodeValue = 0x10FFFF;
   for (int32_t ch = kMinUnicodeValue; ch <= kMaxUnicodeValue; ++ch) {
@@ -381,15 +379,12 @@ TEST(NormstrngsTest, IsInterchangeValid) {
     SCOPED_TRACE(text);
     EXPECT_EQ(UniLib::IsInterchangeValid(ch), IsInterchangeValid(ch));
   }
-#else
-  GTEST_SKIP();
-#endif
 }
 
 // Test that the method clones the util/utf8/unilib definition of
 // 7-bit ASCII interchange validity.
 TEST(NormstrngsTest, IsInterchangeValid7BitAscii) {
-#if defined(MISSING_CODE) && defined(INCLUDE_TENSORFLOW)
+#if defined(MISSING_CODE)
   const int32_t kMinUnicodeValue = 33;
   const int32_t kMaxUnicodeValue = 0x10FFFF;
   for (int32_t ch = kMinUnicodeValue; ch <= kMaxUnicodeValue; ++ch) {
@@ -400,7 +395,8 @@ TEST(NormstrngsTest, IsInterchangeValid7BitAscii) {
     EXPECT_EQ(UniLib::IsInterchangeValid7BitAscii(str), IsInterchangeValid7BitAscii(ch));
   }
 #else
-  // Skipped because of missing UniLib::IsInterchangeValid7BitAscii.
+  // Skipped because UniLib::IsInterchangeValid7BitAscii is not available in
+  // unittest/util/utf8/unilib.h.
   GTEST_SKIP();
 #endif
 }
@@ -415,8 +411,8 @@ TEST(NormstrngsTest, FullwidthToHalfwidth) {
   // U+FFE6 -> U+20A9 (won sign)
   EXPECT_EQ(0x20A9, FullwidthToHalfwidth(0xFFE6));
 
-#if defined(MISSING_CODE) && defined(INCLUDE_TENSORFLOW)
-  // Skipped because of missing UniLib::FullwidthToHalfwidth.
+#if defined(MISSING_CODE)
+  // Compare against UniLib::FullwidthToHalfwidth where it is available.
   const int32_t kMinUnicodeValue = 33;
   const int32_t kMaxUnicodeValue = 0x10FFFF;
   for (int32_t ch = kMinUnicodeValue; ch <= kMaxUnicodeValue; ++ch) {

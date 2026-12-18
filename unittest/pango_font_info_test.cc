@@ -11,15 +11,14 @@
 
 #include "pango_font_info.h"
 #include <pango/pango.h>
+#include <cctype> // for std::isspace
 #include <cstdio>
 #include <string>
 #include "commandlineflags.h"
 #include "fileio.h"
 #include "gmock/gmock-matchers.h" // for EXPECT_THAT
 #include "include_gunit.h"
-#ifdef INCLUDE_TENSORFLOW
-#  include "util/utf8/unicodetext.h" // for UnicodeText
-#endif
+#include "util/utf8/unicodetext.h" // for UnicodeText
 
 namespace tesseract {
 
@@ -203,22 +202,16 @@ protected:
     pango_cairo_font_map_set_default(PANGO_CAIRO_FONT_MAP(font_map));
   }
 
-#ifdef INCLUDE_TENSORFLOW
   void CountUnicodeChars(const char *utf8_text, std::unordered_map<char32, int64_t> *ch_map) {
     ch_map->clear();
     UnicodeText ut;
     ut.PointToUTF8(utf8_text, strlen(utf8_text));
     for (UnicodeText::const_iterator it = ut.begin(); it != ut.end(); ++it) {
-#  if 0
-      if (UnicodeProps::IsWhitespace(*it)) continue;
-#  else
       if (std::isspace(*it))
         continue;
-#  endif
       ++(*ch_map)[*it];
     }
   }
-#endif
 };
 
 TEST_F(FontUtilsTest, DoesFindAvailableFonts) {
@@ -252,7 +245,6 @@ TEST_F(FontUtilsTest, DoesListAvailableFonts) {
   }
 }
 
-#ifdef INCLUDE_TENSORFLOW
 TEST_F(FontUtilsTest, DoesFindBestFonts) {
   std::string fonts_list;
   std::unordered_map<char32, int64_t> ch_map;
@@ -271,7 +263,6 @@ TEST_F(FontUtilsTest, DoesFindBestFonts) {
   EXPECT_EQ(1, font_flags.size());
   EXPECT_STREQ("UnBatang", font_flags[0].first);
 }
-#endif
 
 TEST_F(FontUtilsTest, DoesSelectFont) {
   const char *kLangText[] = {kArabicText, kEngText, kHinText, kKorText, nullptr};
