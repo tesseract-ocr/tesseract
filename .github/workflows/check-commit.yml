@@ -155,14 +155,21 @@ jobs:
           # author is cleared only when every commit they made in this PR is an
           # ancestor of an approving review's commit. A later push therefore
           # needs a fresh approval instead of inheriting an old one.
-          mapfile -t approvals < <(
-            gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
-              --jq '.[] | select(.state == "APPROVED")
-                        | select(.author_association == "MEMBER"
-                                 or .author_association == "OWNER"
-                                 or .author_association == "COLLABORATOR")
-                        | .commit_id'
-          )
+          # Capture the review list so a failed API call fails the check with a
+          # diagnostic instead of looking like a PR without approvals.
+          approvals_output=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/reviews" \
+            --jq '.[] | select(.state == "APPROVED")
+                      | select(.author_association == "MEMBER"
+                               or .author_association == "OWNER"
+                               or .author_association == "COLLABORATOR")
+                      | .commit_id') || {
+            echo "::error::Could not read reviews for pull request #${PR_NUMBER}."
+            exit 1
+          }
+          approvals=()
+          if [ -n "$approvals_output" ]; then
+            mapfile -t approvals <<< "$approvals_output"
+          fi
 
           unapproved=()
           for key in "${suspicious[@]}"; do
