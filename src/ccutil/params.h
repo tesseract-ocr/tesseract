@@ -74,6 +74,16 @@ public:
   static bool ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
                                ParamsVectors *member_params);
 
+  // Read parameters from the given file pointer, calling allow_name with the
+  // name of every parameter line in the file. A name for which allow_name
+  // returns false is ignored without calling SetParam or setting an error, so
+  // a caller can read a file from untrusted input with a default-deny filter.
+  // If allow_name is null, all parameters are read. The filter runs inside
+  // the read loop so the file does not need to be parsed twice.
+  static bool ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
+                               ParamsVectors *member_params,
+                               bool (*allow_name)(const char *name));
+
   // Set a parameters to have the given value.
   static bool SetParam(const char *name, const char *value, SetParamConstraint constraint,
                        ParamsVectors *member_params);

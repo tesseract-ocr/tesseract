@@ -50,6 +50,12 @@ bool ParamUtils::ReadParamsFile(const char *file, SetParamConstraint constraint,
 
 bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
                                   ParamsVectors *member_params) {
+  return ReadParamsFromFp(constraint, fp, member_params, nullptr);
+}
+
+bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
+                                  ParamsVectors *member_params,
+                                  bool (*allow_name)(const char *name)) {
   char line[MAX_PATH]; // input line
   bool anyerr = false; // true if any error
   bool foundit;        // found parameter
@@ -58,6 +64,15 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
   while (fp->FGets(line, MAX_PATH) != nullptr) {
     if (line[0] != '\r' && line[0] != '\n' && line[0] != '#') {
       chomp_string(line); // remove newline
+      // Skip blank lines and comment lines, including indented ones, before
+      // asking the filter about them.
+      const char *first = line;
+      while (*first == ' ' || *first == '\t') {
+        ++first;
+      }
+      if (*first == '\0' || *first == '#') {
+        continue;
+      }
       for (valptr = line; *valptr && *valptr != ' ' && *valptr != '\t'; valptr++) {
         ;
       }
@@ -66,6 +81,10 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
         do {
           valptr++; // find end of blanks
         } while (*valptr == ' ' || *valptr == '\t');
+      }
+      if (allow_name != nullptr && !allow_name(line)) {
+        tprintf("Warning: Ignoring parameter: %s\n", line);
+        continue;
       }
       foundit = SetParam(line, valptr, constraint, member_params);
 
