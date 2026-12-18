@@ -201,6 +201,7 @@ doc/                   # Documentation
 ### Validation Requirements
 
 Pull requests (depending on the changed files) trigger:
+
 - **CMake builds** (`cmake.yml`) on Ubuntu 22.04/24.04 (GCC 12/14, Clang 15) and macOS (Clang, GCC 15), plus the CMake unit test job, for changes to C/C++ sources, headers, CMake files or their test inputs
 - **Windows CMake builds** (`cmake-win64.yml`) for changes to C/C++ sources, headers, CMake files or their test inputs
 - **aarch64 CMake tests** (`cmake-aarch64.yml`) for changes to `src/arch`, `src/lstm`, `src/ccmain/thresholder.*`, related unit tests, `CMakeLists.txt`, `cmake/`, version or package inputs or the workflow itself
@@ -212,6 +213,7 @@ Pull requests (depending on the changed files) trigger:
 - **Commit author check** (`check-commit.yml`) on every pull request
 
 Scheduled or manual workflows, which do not run on pull requests:
+
 - `autotools-macos.yml`, `unittest-macos.yml`, `msys2.yml`, `vcpkg.yml` and `autotools-openmp.yml` (daily)
 - `sw.yml` (weekly)
 - `installer-for-windows.yml` (manual `workflow_dispatch` only)
