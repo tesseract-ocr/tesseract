@@ -207,7 +207,10 @@ protected:
     UnicodeText ut;
     ut.PointToUTF8(utf8_text, strlen(utf8_text));
     for (UnicodeText::const_iterator it = ut.begin(); it != ut.end(); ++it) {
-      if (std::isspace(*it))
+      // std::isspace is only defined for values representable as unsigned char
+      // or EOF. The test text uses ASCII whitespace, so restrict the check to
+      // ASCII before calling it.
+      if (*it >= 0 && *it < 0x80 && std::isspace(static_cast<unsigned char>(*it)))
         continue;
       ++(*ch_map)[*it];
     }
