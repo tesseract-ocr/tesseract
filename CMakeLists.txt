@@ -394,13 +394,24 @@ add_definitions("-DCMAKE_BUILD")
 # Setup ccache if available and enabled
 if(ENABLE_CCACHE)
   find_program(CCACHE_PROGRAM ccache)
-  if(CCACHE_PROGRAM)
+  if(CCACHE_PROGRAM AND (CMAKE_CXX_COMPILER_LAUNCHER OR CMAKE_C_COMPILER_LAUNCHER))
+    # A toolchain file, a preset or the command line already supplied a
+    # launcher (distcc, a wrapper script, ...). Replacing it here would
+    # silently drop it, so ccache is left off in that case.
+    message(STATUS "ccache found, but a compiler launcher is already set: "
+                   "CMAKE_CXX_COMPILER_LAUNCHER=${CMAKE_CXX_COMPILER_LAUNCHER} "
+                   "CMAKE_C_COMPILER_LAUNCHER=${CMAKE_C_COMPILER_LAUNCHER}")
+  elseif(CCACHE_PROGRAM)
     message(STATUS "Found ccache: ${CCACHE_PROGRAM}")
-    set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
-    set(CMAKE_C_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
-    # Configure ccache for better performance
-    set(ENV{CCACHE_SLOPPINESS} "pch_defines,time_macros")
-    set(ENV{CCACHE_CPP2} "true")
+    # The compiler launcher runs in the build tool's environment, so the ccache
+    # settings have to be part of the launch command. set(ENV{...}) would only
+    # reach the configure process and be gone before any compilation starts.
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${CMAKE_COMMAND}" "-E" "env"
+        "CCACHE_SLOPPINESS=pch_defines,time_macros" "CCACHE_CPP2=true"
+        "${CCACHE_PROGRAM}")
+    set(CMAKE_C_COMPILER_LAUNCHER "${CMAKE_COMMAND}" "-E" "env"
+        "CCACHE_SLOPPINESS=pch_defines,time_macros" "CCACHE_CPP2=true"
+        "${CCACHE_PROGRAM}")
   else()
     message(STATUS "ccache not found, disabling ccache support")
     set(ENABLE_CCACHE OFF)
