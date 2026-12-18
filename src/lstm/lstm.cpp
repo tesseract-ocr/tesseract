@@ -35,9 +35,6 @@
 
 #include "fullyconnected.h"
 #include "functions.h"
-#if defined(__aarch64__)
-#  include "intsimdmatrixi8mm.h" // for kI8MMInputsPerBlock
-#endif
 #include "networkscratch.h"
 #include "tprintf.h"
 
@@ -310,12 +307,11 @@ bool LSTM::DeSerialize(TFile *fp) {
   return true;
 }
 
-#if defined(__aarch64__)
 // Forward for an input of several independent rows of the same length (for
 // example the columns which a y-direction LSTM sees), with the inputs from the
 // previous layer already in source_. All rows advance together, one timestep
 // after the other, so the gate products (input and recurrent part) of all rows
-// are one matrix product for each timestep (InputSums with SMMLA), and the
+// are one matrix product for each timestep (WeightMatrix::InputSums), and the
 // activations and state updates work on one long vector for all rows. Each
 // value is computed with the same operations as in the loop of Forward, so
 // the results are identical.
@@ -334,8 +330,10 @@ bool LSTM::ForwardRows(int ro, NetworkIO *output) {
   if (width > 1 && StrideMap::Index(input_map_, 0, 0, 1).t() != t0 + 1) {
     return false;
   }
-  const int all_blocks =
-      gate_weights_[CI].RoundInputs(na_) / kI8MMInputsPerBlock;
+  // All inputs, rounded up to complete blocks. source_ and the weights are
+  // padded up to them.
+  const int inputs_per_block = WeightMatrix::SplitInputsPerBlock();
+  const int all_blocks = (na_ + inputs_per_block - 1) / inputs_per_block;
   const int row_stride = static_cast<int>(source_.i(1) - source_.i(0));
   const int gates[] = {CI, GI, GF1, GO};
   const size_t n = static_cast<size_t>(rows) * ns_;
@@ -410,7 +408,6 @@ bool LSTM::ForwardRows(int ro, NetworkIO *output) {
   }
   return true;
 }
-#endif
 
 // Runs forward propagation of activations on the input line.
 // See NetworkCpp for a detailed discussion of the arguments.
@@ -471,32 +468,32 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
   }
   NetworkScratch::FloatVec curr_input;
   curr_input.Init(na_, scratch);
-#if defined(__aarch64__)
-  // aarch64 with i8mm: the products of the weights with the inputs from the
+  // With SIMD code which can split the matrix product (aarch64 with i8mm,
+  // AVX512-VNNI): the products of the weights with the inputs from the
   // previous layer do not depend on the recurrence, so they are computed for
-  // all timesteps at once with SMMLA before the loop over the timesteps.
-  // The loop only adds the products with the recurrent inputs. The int32
-  // sums are exact, so the results are identical.
+  // all timesteps at once before the loop over the timesteps. The loop only
+  // adds the products with the recurrent inputs. The int32 sums are exact, so
+  // the results are identical.
+  const int inputs_per_block = WeightMatrix::SplitInputsPerBlock();
   const bool split_gates =
       source_.int_mode() && !Is2D() && softmax_ == nullptr && nf_ == 0 &&
-      !IsTraining() && ni_ > 0 && SIMDDetect::IsI8MMAvailable() &&
-      IntSimdMatrix::intSimdMatrix == &IntSimdMatrix::intSimdMatrixNEONDotProd;
+      !IsTraining() && ni_ > 0 && inputs_per_block > 0;
   if (split_gates) {
     for (int t = 0; t < input.Width(); ++t) {
       source_.CopyTimeStepGeneral(t, 0, ni_, input, t, 0);
     }
     if (ForwardRows(ro, output)) {
-#  ifndef GRAPHICS_DISABLED
+#ifndef GRAPHICS_DISABLED
       if (debug) {
         DisplayForward(*output);
       }
-#  endif
+#endif
       return;
     }
   }
-  // Number of blocks of 16 inputs which only contain inputs from the
-  // previous layer.
-  const int in_blocks = ni_ / kI8MMInputsPerBlock;
+  // Number of blocks of inputs which only contain inputs from the previous
+  // layer.
+  const int in_blocks = split_gates ? ni_ / inputs_per_block : 0;
   const bool use_input_sums = split_gates && in_blocks > 0 && input.Width() > 1;
   std::vector<int32_t> input_sums[WT_COUNT];
   if (use_input_sums) {
@@ -519,12 +516,6 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
       gate_weights_[w].MatrixDotVector(source_.i(t), v);
     }
   };
-#else
-  const bool split_gates = false;
-  auto gate_product = [&](int w, int t, TFloat *v) {
-    gate_weights_[w].MatrixDotVector(source_.i(t), v);
-  };
-#endif
   StrideMap::Index src_index(input_map_);
   // Used only by NT_LSTM_SUMMARY.
   StrideMap::Index dest_index(output->stride_map());
