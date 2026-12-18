@@ -466,12 +466,29 @@ else()
 endif(NOT Leptonica_FOUND)
 include_directories(${Leptonica_INCLUDE_DIRS})
 
-check_leptonica_tiff_support()
-if ((NOT LEPT_TIFF_RESULT EQUAL 0) AND LEPT_TIFF_COMPILE_SUCCESS)
-  message(NOTICE "Leptonica was build without TIFF support! Disabling TIFF support...")
-  set(DISABLE_TIFF ON)
-elseif(NOT ${CMAKE_VERSION} VERSION_LESS "3.25")
-  message(STATUS "Leptonica was build with TIFF support.")
+if(CMAKE_CROSSCOMPILING)
+  # The probe is a try_run: it has to execute the test binary, which cannot be
+  # done while cross-compiling, so its inconclusive result is not trusted and
+  # TIFF support is assumed to be present. Set -DDISABLE_TIFF=ON when the
+  # target's Leptonica was itself built without TIFF: that cannot be detected
+  # here, and with TIFF enabled tesseract would link libtiff while leptonica's
+  # pixReadTiff cannot decode anything.
+  message(STATUS "Cross-compiling: assuming Leptonica has TIFF support. "
+                 "Pass -DDISABLE_TIFF=ON if it was built without.")
+else()
+  check_leptonica_tiff_support()
+  if(NOT LEPT_TIFF_COMPILE_SUCCESS)
+    # The probe could not be compiled, or it was skipped because this CMake is
+    # older than 3.25. Nothing is known about the Leptonica build, so report the
+    # check as inconclusive instead of claiming support.
+    message(STATUS "Could not determine TIFF support in Leptonica; "
+                   "assuming it is available.")
+  elseif(LEPT_TIFF_RESULT EQUAL 0)
+    message(STATUS "Leptonica was built with TIFF support.")
+  else()
+    message(NOTICE "Leptonica was built without TIFF support! Disabling TIFF support...")
+    set(DISABLE_TIFF ON)
+  endif()
 endif()
 
 # Check for optional libraries.
