@@ -133,8 +133,8 @@ endforeach()
 # unit can include capi.h and link against libtesseract. The `*.cc` glob above
 # deliberately skips it, so it is declared explicitly.
 add_executable(capiexample_c_test capiexample_c_test.c)
-target_include_directories(capiexample_c_test BEFORE PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_compile_definitions(capiexample_c_test PRIVATE ${COMMON_COMPILE_DEFINITIONS})
+target_include_directories(capiexample_c_test BEFORE PRIVATE ${COMMON_INCLUDE_DIRS})
 target_link_libraries(capiexample_c_test PRIVATE libtesseract)
 # libtesseract is C++, so the C sources still have to be linked by the C++
 # driver to pull in the C++ runtime.
