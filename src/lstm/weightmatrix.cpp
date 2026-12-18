@@ -113,6 +113,11 @@ static bool Serialize(TFile *fp, const GENERIC_2D_ARRAY<TFloat> &tfloat_array) {
 #endif
 }
 
+// Returns true if both arrays have the same dimensions.
+static bool SameSize(const GENERIC_2D_ARRAY<TFloat> &a, const GENERIC_2D_ARRAY<TFloat> &b) {
+  return a.dim1() == b.dim1() && a.dim2() == b.dim2();
+}
+
 // Computes matrix.vector v = Wu.
 // u is of size W.dim2() - add_bias_fwd and the output v is of size
 // W.dim1() - skip_bias_back.
@@ -387,11 +392,14 @@ bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
     }
     if (training) {
       InitBackward();
-      if (!tesseract::DeSerialize(fp, updates_)) {
+      // Update() combines the arrays with dw_, which has the size of the
+      // weights, and reads beyond its end if one of them is larger. So reject
+      // a corrupt checkpoint with arrays of a different size.
+      if (!tesseract::DeSerialize(fp, updates_) || !SameSize(updates_, wf_)) {
         return false;
       }
       if (use_adam_) {
-        if (!tesseract::DeSerialize(fp, dw_sq_sum_)) {
+        if (!tesseract::DeSerialize(fp, dw_sq_sum_) || !SameSize(dw_sq_sum_, wf_)) {
           return false;
         }
       }
@@ -461,6 +469,10 @@ bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
       return false;
     }
     FloatToDouble(float_array, updates_);
+    // See DeSerialize.
+    if (!int_mode_ && !SameSize(updates_, wf_)) {
+      return false;
+    }
     // Errs was only used in int training, which is now dead.
     if (!float_array.DeSerialize(fp)) {
       return false;
