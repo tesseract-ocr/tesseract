@@ -50,7 +50,7 @@ FILE *Tesseract::init_recog_training(const char *filename) {
   FILE *output_file = fopen(output_fname.c_str(), "a+");
   if (output_file == nullptr) {
     tprintf("Error: Could not open file %s\n", output_fname.c_str());
-    ASSERT_HOST(output_file);
+    return nullptr;
   }
   return output_file;
 }
@@ -83,7 +83,7 @@ static bool read_t(PAGE_RES_IT *page_res_it, TBOX *tbox) {
 // match to those specified by the input box file. For each word (ngram in a
 // single bounding box from the input box file) it outputs the ocred result,
 // the correct label, rating and certainty.
-void Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_res,
+bool Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_res,
                                          FILE *output_file) {
   // Start fresh budgets of the legacy engine for this page, as
   // recog_all_words() does.
@@ -99,7 +99,7 @@ void Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_re
   FILE *box_file = fopen(box_fname.c_str(), "r");
   if (box_file == nullptr) {
     tprintf("Error: Could not open file %s\n", box_fname.c_str());
-    ASSERT_HOST(box_file);
+    return false;
   }
 
   PAGE_RES_IT page_res_it(page_res);
@@ -159,6 +159,7 @@ void Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_re
         " It examined only a small fraction of the ambigs image.\n");
   }
   tprintf("recog_training_segmented: examined %d / %d words.\n", examined_words, total_words);
+  return true;
 }
 
 // Helper prints the given set of blob choices.
