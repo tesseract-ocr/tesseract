@@ -201,18 +201,20 @@ doc/                   # Documentation
 ### Validation Requirements
 
 Pull requests (depending on the changed files) trigger:
-- **CMake builds** (`cmake.yml`) on Ubuntu 22.04/24.04 (GCC 12/14, Clang 15) and macOS (Clang, GCC 15), plus CMake unit tests, when `CMakeLists.txt` or `cmake/` changes
-- **Windows CMake build** (`cmake-win64.yml`) when `CMakeLists.txt` or `cmake/` changes
-- **aarch64 CMake tests** (`cmake-aarch64.yml`) for changes to `src/arch`, `src/lstm`, related unit tests, `CMakeLists.txt`, `cmake/` or the workflow itself
-- **Autotools unit tests** with ASAN and UBSAN (`unittest.yml`) for changes to C++ sources, headers, `Makefile.am` or `configure.ac`
-- **CodeQL** security scan for C++ sources, headers, build scripts and its workflow
-- **CIFuzz** for C++ source and header changes
+- **CMake builds** (`cmake.yml`) on Ubuntu 22.04/24.04 (GCC 12/14, Clang 15) and macOS (Clang, GCC 15), plus the CMake unit test job, for changes to C/C++ sources, headers, CMake files or their test inputs
+- **Windows CMake builds** (`cmake-win64.yml`) for changes to C/C++ sources, headers, CMake files or their test inputs
+- **aarch64 CMake tests** (`cmake-aarch64.yml`) for changes to `src/arch`, `src/lstm`, `src/ccmain/thresholder.*`, related unit tests, `CMakeLists.txt`, `cmake/`, version or package inputs or the workflow itself
+- **Autotools builds and unit tests** (`autotools.yml`) on Ubuntu GCC 11/12/14 and Clang 15 for changes to C/C++ sources, headers, `Makefile.am`, `configure.ac`, build inputs, test assets, `tessdata/`, `doc/` or the workflow
+- **Autotools unit tests** with ASAN and UBSAN (`unittest.yml`) for changes to C/C++ sources, headers, `Makefile.am`, `configure.ac`, build or test inputs, `tessdata/` or the workflow
+- **Disable-legacy unit tests** (`unittest-disablelegacy.yml`, `--disable-legacy`) for changes to C/C++ sources, headers, `Makefile.am`, `configure.ac`, build or test inputs, `tessdata/` or the workflow
+- **CodeQL** security scan for C/C++ sources, headers, CMake and Autotools files and its workflow
+- **CIFuzz** for C/C++ source and header changes
 - **Commit author check** (`check-commit.yml`) on every pull request
 
 Scheduled or manual workflows, which do not run on pull requests:
-- `autotools.yml` (Ubuntu GCC 11/12/14 and Clang 15), `autotools-macos.yml` and `unittest-macos.yml`
-- `unittest-disablelegacy.yml` (`--disable-legacy`), `msys2.yml` and `vcpkg.yml`
-- `sw.yml` (weekly), `autotools-openmp.yml` and `installer-for-windows.yml` (manual `workflow_dispatch` only)
+- `autotools-macos.yml`, `unittest-macos.yml`, `msys2.yml`, `vcpkg.yml` and `autotools-openmp.yml` (daily)
+- `sw.yml` (weekly)
+- `installer-for-windows.yml` (manual `workflow_dispatch` only)
 
 **Expect ~10-30 minutes** for full CI validation.
 
