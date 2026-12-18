@@ -72,6 +72,12 @@ your question has been asked (and has been answered) many times before...
 
 You should always make sure your changes build and run successfully.
 
+Note that a separate `Check Commit Authors` workflow reviews the author names
+of the commits in a PR. If it asks for confirmation, a maintainer can approve
+the pull request after the latest push. The approval covers the commits that
+existed when it was given, so a later push needs a fresh approval. Use a real
+name in your git configuration.
+
 For that, your clone needs to have all submodules (`googletest`, `test`) included. To do so, either specify `--recurse-submodules` during the initial clone, or run `git submodule update --init --recursive NAME` for each `NAME` later. If `configure` already created those directories (blocking the clone), remove them first (or `make distclean`), then clone and reconfigure.
 
 Have a look at [the README](./README.md) and [testing README](https://github.com/tesseract-ocr/test/blob/main/README.md) and the [documentation](https://tesseract-ocr.github.io/tessdoc/Compiling-%E2%80%93-GitInstallation.html#unit-test-builds) on installation.

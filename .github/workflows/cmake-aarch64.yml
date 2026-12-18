@@ -22,6 +22,9 @@ on:
       - 'unittest/lstm_layer_test.cc'
       - '**/CMakeLists.txt'
       - 'cmake/**'
+      # CMakeLists.txt reads VERSION and substitutes tesseract.pc.cmake.
+      - VERSION
+      - tesseract.pc.cmake
       - '.github/workflows/cmake-aarch64.yml'
   push:
     branches: [main]
@@ -36,6 +39,9 @@ on:
       - 'unittest/lstm_layer_test.cc'
       - '**/CMakeLists.txt'
       - 'cmake/**'
+      # CMakeLists.txt reads VERSION and substitutes tesseract.pc.cmake.
+      - VERSION
+      - tesseract.pc.cmake
       - '.github/workflows/cmake-aarch64.yml'
   workflow_dispatch:
 
