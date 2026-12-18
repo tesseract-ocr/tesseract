@@ -258,7 +258,8 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
     FloatToInt8Vector = FloatToInt8VectorAVX2;
   }
 #endif
-#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64)
+#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
+    (defined(HAVE_NEON) || defined(__aarch64__))
   // The integer matrices for NEON are only selected for a CPU with NEON.
   if (m == &IntSimdMatrix::intSimdMatrixNEON ||
       m == &IntSimdMatrix::intSimdMatrixNEONDotProd) {
@@ -269,7 +270,8 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
 #endif
   RowDotProductsFunction rows = RowDotProductsGeneric;
   CrossDotProductsFunction cross = CrossDotProductsGeneric;
-#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64)
+#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
+    (defined(HAVE_NEON) || defined(__aarch64__))
   if (f == DotProductNEON) {
     rows = RowDotProductsNEON;
     cross = CrossDotProductsNEON;
