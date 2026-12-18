@@ -378,6 +378,7 @@ set(TESSERACT_HDR_INTERNAL
     src/ccmain/equationdetect.h
     src/ccmain/fixspace.h
     src/ccmain/fontstyle.h
+    src/ccmain/langconfig.h
     src/ccmain/mutableiterator.h
     src/ccmain/output.h
     src/ccmain/paragraphs.h
