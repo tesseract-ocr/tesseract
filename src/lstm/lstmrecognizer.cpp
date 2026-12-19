@@ -243,6 +243,14 @@ bool LSTMRecognizer::LoadRecoder(TFile *fp) {
       tprintf("Space was garbled in recoding!!\n");
       return false;
     }
+    // The position of a code in the recoder is the unichar-id which it
+    // decodes to, and the decoded ids are looked up in the unicharset. Both
+    // are read from the model independently.
+    if (recoder_.size() > GetUnicharset().size()) {
+      tprintf("Error: recoder with %zu entries for a unicharset of size %zu\n", recoder_.size(),
+              static_cast<size_t>(GetUnicharset().size()));
+      return false;
+    }
   } else {
     recoder_.SetupPassThrough(GetUnicharset());
     training_flags_ |= TF_COMPRESS_UNICHARSET;
