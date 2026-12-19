@@ -2158,6 +2158,11 @@ static PROTOTYPE *TestEllipticalProto(CLUSTERER *Clusterer, CLUSTERCONFIG *Confi
   }
   --Fx;
   int Fy = TotalDims - EssentialN - 1;
+  if (Fy < 1) {
+    // The F table starts at one residual degree of freedom. Skip the
+    // Hotelling test when no residual variance remains.
+    return nullptr;
+  }
   if (Fy > FTABLE_Y) {
     Fy = FTABLE_Y;
   }
