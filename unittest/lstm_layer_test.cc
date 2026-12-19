@@ -29,6 +29,7 @@
 #include "stridemap.h"
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -338,6 +339,42 @@ TEST(LstmLayerTest, SameResultsAsGenericCode) {
       }
     }
   }
+}
+
+// Writes the network and reads it again as a model file is read.
+// Returns nullptr if the reader rejects it.
+std::unique_ptr<Network> WriteAndRead(const Network &network) {
+  std::vector<char> bytes;
+  TFile writer;
+  writer.OpenWrite(&bytes);
+  if (!network.Serialize(&writer)) {
+    return nullptr;
+  }
+  TFile reader;
+  if (!reader.Open(bytes.data(), bytes.size())) {
+    return nullptr;
+  }
+  return std::unique_ptr<Network>(Network::CreateFromFile(&reader));
+}
+
+// An Input layer passes its input on, so it has as many outputs as the shape
+// has depth.
+TEST(InputLayerTest, AcceptsOutputsEqualToDepth) {
+  StaticShape shape;
+  shape.SetShape(1, 36, 0, 1);
+  Input input("Input", shape);
+  auto network = WriteAndRead(input);
+  ASSERT_NE(network, nullptr);
+  EXPECT_EQ(network->NumOutputs(), 1);
+  EXPECT_EQ(network->InputShape().depth(), 1);
+}
+
+// The number of outputs in the header of the layer is independent of the
+// shape in the file. Other layers and the recognizer rely on it.
+TEST(InputLayerTest, RejectsOutputsWhichDifferFromDepth) {
+  // This constructor leaves the shape empty (depth 0).
+  Input input("Input", 36, 5);
+  EXPECT_EQ(WriteAndRead(input), nullptr);
 }
 
 } // namespace

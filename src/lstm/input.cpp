@@ -21,6 +21,7 @@
 #include "imagedata.h"
 #include "pageres.h"
 #include "scrollview.h"
+#include "tprintf.h"
 
 namespace tesseract {
 
@@ -53,6 +54,13 @@ bool Input::DeSerialize(TFile *fp) {
       (shape_.height() != 1 && shape_.depth() != 1 && shape_.depth() != 3)) {
     tprintf("Error: invalid Input parameters: height=%d depth=%d\n", shape_.height(),
             shape_.depth());
+    return false;
+  }
+  // Forward passes the input on unchanged, so the number of outputs is the
+  // depth of the shape. The following layers and the checks of the recognizer
+  // rely on NumOutputs, which comes from the header of the layer.
+  if (no_ != shape_.depth()) {
+    tprintf("Error: Input layer with %d outputs, but depth %d\n", no_, shape_.depth());
     return false;
   }
   return true;
