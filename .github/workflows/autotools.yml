@@ -3,6 +3,32 @@ name: autotools
 # run command line tests, basicapitest and unittests. '--disable-openmp'
 on:
   #push:
+  pull_request:
+    paths:
+      - '**.cpp'
+      - '**.h'
+      - '**Makefile.am'
+      - 'configure.ac'
+      - 'autogen.sh'
+      - 'm4/**'
+      # Configure inputs: version.h.in and tesseract.pc.in are templates that
+      # only autotools consumes, and they end in .in rather than .h or .pc.
+      - '**.in'
+      # configure.ac falls back to VERSION when git describe yields nothing.
+      - VERSION
+      # Submodule gitlinks: a bump of the test assets or of googletest changes
+      # these single paths, not anything inside them.
+      - 'test'
+      - 'unittest/third_party/googletest'
+      - 'unittest/**.c'
+      - 'unittest/**.cc'
+      # The unit test run sets LSAN_OPTIONS to this suppression file.
+      - 'unittest/tesseract_leaksanitizer.supp'
+      # The install target copies the configs and files under tessdata.
+      - 'tessdata/**'
+      # The docs job builds the man pages and the manual from doc.
+      - 'doc/**'
+      - '.github/workflows/autotools.yml'
   schedule:
     - cron: 0 20 * * *
   workflow_dispatch:
