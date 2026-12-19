@@ -133,8 +133,6 @@ void ConvertToOutlineFeatures(MFOUTLINE Outline, FEATURE_SET FeatureSet) {
  */
 void NormalizeOutlineX(FEATURE_SET FeatureSet) {
   int i;
-  FEATURE Feature;
-  float Length;
   float TotalX = 0.0;
   float TotalWeight = 0.0;
   float Origin;
@@ -144,15 +142,15 @@ void NormalizeOutlineX(FEATURE_SET FeatureSet) {
   }
 
   for (i = 0; i < FeatureSet->NumFeatures; i++) {
-    Feature = FeatureSet->Features[i];
-    Length = Feature->Params[OutlineFeatLength];
+    FEATURE Feature = FeatureSet->Features[i];
+    float Length = Feature->Params[OutlineFeatLength];
     TotalX += Feature->Params[OutlineFeatX] * Length;
     TotalWeight += Length;
   }
   Origin = TotalX / TotalWeight;
 
   for (i = 0; i < FeatureSet->NumFeatures; i++) {
-    Feature = FeatureSet->Features[i];
+    FEATURE Feature = FeatureSet->Features[i];
     Feature->Params[OutlineFeatX] -= Origin;
   }
 } /* NormalizeOutlineX */
