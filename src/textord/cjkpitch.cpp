@@ -632,13 +632,13 @@ void FPRow::EstimatePitch(bool pass1) {
     return;
   }
 
-  int32_t cx0, cx1;
+  int32_t cx0;
   bool prev_was_good = is_good(0);
   cx0 = center_x(0);
 
   heights_.Add(box(0).height());
   for (size_t i = 1; i < num_chars(); i++) {
-    cx1 = center_x(i);
+    int32_t cx1 = center_x(i);
     int32_t pitch = cx1 - cx0;
     int32_t gap = std::max(0, real_body(i - 1).x_gap(real_body(i)));
 
