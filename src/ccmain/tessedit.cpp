@@ -23,12 +23,17 @@
 #  include "config_auto.h"
 #endif
 
+#include <filesystem>
+#include <system_error>
+#include <vector>
+
 #include "control.h"
 #include "matchdefs.h"
 #include "pageres.h"
 #include "params.h"
 #include "stopper.h"
 #include "tesseractclass.h"
+#include "tesserrstream.h"  // for tesserr
 #include "tessvars.h"
 #include "tprintf.h"
 #ifndef DISABLED_LEGACY_ENGINE
@@ -43,24 +48,34 @@ namespace tesseract {
 // Read a "config" file containing a set of variable, value pairs.
 // Searches the standard places: tessdata/configs, tessdata/tessconfigs
 // and also accepts a relative or absolute path name.
-void Tesseract::read_config_file(const char *filename, SetParamConstraint constraint) {
-  std::string path = datadir;
-  path += "configs/";
-  path += filename;
-  FILE *fp;
-  if ((fp = fopen(path.c_str(), "rb")) != nullptr) {
-    fclose(fp);
-  } else {
-    path = datadir;
-    path += "tessconfigs/";
-    path += filename;
-    if ((fp = fopen(path.c_str(), "rb")) != nullptr) {
-      fclose(fp);
-    } else {
-      path = filename;
+void Tesseract::read_config_file(const char *filename,
+                                 SetParamConstraint constraint) {
+  // Construct potential config file paths
+  std::vector<std::filesystem::path> config_paths;
+  try {
+    config_paths = {datadir / "configs" / filename,
+                    datadir / "tessconfigs" / filename,
+                    std::filesystem::path(filename)};
+  } catch (const std::system_error &) {
+    // An invalid narrow filename is equivalent to a missing config file.
+    return;
+  }
+
+  // Read the first available config file, or report failure for the filename.
+  for (const auto &path : config_paths) {
+    std::error_code ec;
+    if (!std::filesystem::exists(path, ec)) {
+      continue;
+    }
+    bool opened;
+    ParamUtils::ReadParamsFile(path.string().c_str(), constraint, this->params(), &opened);
+    if (opened) {
+      return;
     }
   }
-  ParamUtils::ReadParamsFile(path.c_str(), constraint, this->params());
+  // Preserve the usual diagnostic when none of the candidate paths exists.
+  bool opened;
+  ParamUtils::ReadParamsFile(config_paths.back().string().c_str(), constraint, this->params(), &opened);
 }
 
 // Returns false if a unicharset file for the specified language was not found
@@ -80,17 +95,20 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
                                          bool set_only_non_debug_params, TessdataManager *mgr) {
   // Set the language data path prefix
   lang = !language.empty() ? language : "eng";
-  language_data_path_prefix = datadir;
-  language_data_path_prefix += lang;
-  language_data_path_prefix += ".";
+  std::filesystem::path tessdata_path;
+  try {
+    language_data_path_prefix = (datadir / (lang + ".")).string();
+    tessdata_path = datadir / (lang + "." + kTrainedDataSuffix);
+  } catch (const std::system_error &) {
+    // Treat an unrepresentable language name as missing traineddata.
+    return false;
+  }
 
   // Initialize TessdataManager.
-  std::string tessdata_path = language_data_path_prefix + kTrainedDataSuffix;
-  if (!mgr->is_loaded() && !mgr->Init(tessdata_path.c_str())) {
-    tprintf("Error opening data file %s\n", tessdata_path.c_str());
-    tprintf(
+  if (!mgr->is_loaded() && !mgr->Init(tessdata_path.string().c_str())) {
+    tesserr << "Error opening data file " << tessdata_path.string() << '\n' <<
         "Please make sure the TESSDATA_PREFIX environment variable is set"
-        " to your \"tessdata\" directory.\n");
+        " to your \"tessdata\" directory.\n";
     return false;
   }
 #ifdef DISABLED_LEGACY_ENGINE
@@ -199,10 +217,8 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
   }
 #ifndef DISABLED_LEGACY_ENGINE
   else if (!mgr->GetComponent(TESSDATA_UNICHARSET, &fp) || !unicharset.load_from_file(&fp, false)) {
-    tprintf(
-        "Error: Tesseract (legacy) engine requested, but components are "
-        "not present in %s!!\n",
-        tessdata_path.c_str());
+    tesserr << "Error: Tesseract (legacy) engine requested, but components are "
+        "not present in " << tessdata_path.string() << "!!\n";
     return false;
   }
 #endif // ndef DISABLED_LEGACY_ENGINE
