@@ -495,6 +495,15 @@ ScriptDetector::ScriptDetector(const std::vector<int> *allowed_scripts, OSResult
   korean_id_ = tess_->unicharset.add_script("Korean");
 }
 
+// Adds value to the score of a script. A unicharset can have more scripts
+// than there are scores, so the id of a script which the constructor had to
+// add to the unicharset can be too large.
+static void AddScriptScore(float *scores, int script_id, float value) {
+  if (script_id >= 0 && script_id < kMaxNumberOfScripts) {
+    scores[script_id] += value;
+  }
+}
+
 // Score the given blob and return true if it is now sure of the script after
 // adding this blob.
 void ScriptDetector::detect_blob(BLOB_CHOICE_LIST *scores) {
@@ -576,24 +585,24 @@ void ScriptDetector::detect_blob(BLOB_CHOICE_LIST *scores) {
           //       prev_unichar);
           if (fi.is_fraktur()) {
             osr_->scripts_na[i][prev_id] -= 1.0;
-            osr_->scripts_na[i][fraktur_id_] += 1.0;
+            AddScriptScore(osr_->scripts_na[i], fraktur_id_, 1.0);
           }
         }
       }
 
       // Update Japanese / Korean pseudo-scripts
       if (prev_id == katakana_id_) {
-        osr_->scripts_na[i][japanese_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, 1.0);
       }
       if (prev_id == hiragana_id_) {
-        osr_->scripts_na[i][japanese_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, 1.0);
       }
       if (prev_id == hangul_id_) {
-        osr_->scripts_na[i][korean_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], korean_id_, 1.0);
       }
       if (prev_id == han_id_) {
-        osr_->scripts_na[i][korean_id_] += kHanRatioInKorean;
-        osr_->scripts_na[i][japanese_id_] += kHanRatioInJapanese;
+        AddScriptScore(osr_->scripts_na[i], korean_id_, kHanRatioInKorean);
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, kHanRatioInJapanese);
       }
     }
   } // iterate over each orientation
