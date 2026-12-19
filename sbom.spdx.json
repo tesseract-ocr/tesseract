@@ -2,11 +2,11 @@
   "spdxVersion": "SPDX-2.3",
   "dataLicense": "CC0-1.0",
   "SPDXID": "SPDXRef-DOCUMENT",
-  "name": "tesseract-5.5.5",
-  "documentNamespace": "https://github.com/tesseract-ocr/tesseract/sbom/tesseract-5.5.5",
+  "name": "tesseract-5.5.6",
+  "documentNamespace": "https://github.com/tesseract-ocr/tesseract/sbom/tesseract-5.5.6",
   "comment": "Software bill of materials for the source code of Tesseract OCR. It lists the code which is bundled with the source code, the pinned Git submodules and the external software which is needed to build, run and test Tesseract. External software is not part of the source code. The versions which are used depend on the build environment, therefore only minimum versions are given in the package comments. This file is maintained manually: update the version of Tesseract with each release and the commits of the Git submodules whenever they change.",
   "creationInfo": {
-    "created": "2026-12-14T00:00:00Z",
+    "created": "2026-12-19T18:40:37Z",
     "creators": [
       "Organization: Tesseract OCR project"
     ]
@@ -25,12 +25,12 @@
     {
       "SPDXID": "SPDXRef-Package-tesseract",
       "name": "tesseract",
-      "versionInfo": "5.5.5",
+      "versionInfo": "5.5.6",
       "summary": "Tesseract Open Source OCR Engine",
       "primaryPackagePurpose": "APPLICATION",
       "supplier": "Organization: Tesseract OCR project",
       "homepage": "https://github.com/tesseract-ocr/tesseract",
-      "downloadLocation": "git+https://github.com/tesseract-ocr/tesseract.git@5.5.5",
+      "downloadLocation": "git+https://github.com/tesseract-ocr/tesseract.git@5.5.6",
       "filesAnalyzed": false,
       "licenseDeclared": "Apache-2.0",
       "licenseConcluded": "Apache-2.0 AND MIT",
@@ -40,12 +40,12 @@
         {
           "referenceCategory": "PACKAGE-MANAGER",
           "referenceType": "purl",
-          "referenceLocator": "pkg:github/tesseract-ocr/tesseract@5.5.5"
+          "referenceLocator": "pkg:github/tesseract-ocr/tesseract@5.5.6"
         },
         {
           "referenceCategory": "SECURITY",
           "referenceType": "cpe23Type",
-          "referenceLocator": "cpe:2.3:a:tesseract-ocr:tesseract_ocr:5.5.5:*:*:*:*:*:*:*"
+          "referenceLocator": "cpe:2.3:a:tesseract-ocr:tesseract_ocr:5.5.6:*:*:*:*:*:*:*"
         }
       ]
     },
