@@ -440,6 +440,10 @@ if(ENABLE_NINJA_POOL AND CMAKE_GENERATOR STREQUAL "Ninja")
     set(CMAKE_JOB_POOL_COMPILE compile)
     set(CMAKE_JOB_POOL_LINK link)
     message(STATUS "Ninja job pools: compile=${COMPILE_JOBS}, link=${LINK_JOBS}")
+  else()
+    # The targets must not use pools which are not defined: Ninja would fail.
+    set(ENABLE_NINJA_POOL OFF)
+    message(STATUS "Ninja job pools: not used (less than two processors)")
   endif()
 endif()
 
