@@ -8,7 +8,9 @@
 //              and Perm Config[] union branches. Reading keeps the font
 //              tables of the classifier and maps the font ids of the
 //              adapted configs to them, and adapted templates can be
-//              saved, read back and saved again.
+//              saved, read back and saved again. Files which are truncated
+//              or have inconsistent font tables, class ids or configs are
+//              rejected.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -66,22 +68,28 @@ std::vector<char> MakeAdaptedClassRecord(int32_t num_temp_protos, int32_t num_co
   return data;
 }
 
-// Appends a permanent config without ambiguities and with the given font id
-// as WritePermConfig writes it.
-void AppendPermConfig(int32_t font_id, std::vector<char> *record) {
-  record->push_back(0); // NumAmbigs
-  const char *b = reinterpret_cast<const char *>(&font_id);
+// Appends a permanent config with the given font id and ambiguities as
+// WritePermConfig writes it.
+void AppendPermConfig(int32_t font_id, std::vector<char> *record,
+                      const std::vector<UNICHAR_ID> &ambigs = {}) {
+  record->push_back(static_cast<char>(ambigs.size())); // NumAmbigs
+  const char *b = reinterpret_cast<const char *>(ambigs.data());
+  record->insert(record->end(), b, b + ambigs.size() * sizeof(UNICHAR_ID));
+  b = reinterpret_cast<const char *>(&font_id);
   record->insert(record->end(), b, b + sizeof(font_id));
 }
 
-// Appends a temporary config without protos and with the given font id as
-// WriteTempConfig writes it.
-void AppendTempConfig(int32_t font_id, std::vector<char> *record) {
+// Appends a temporary config with the given font id as WriteTempConfig writes
+// it: the raw struct and then the proto_vector_size words of its proto bit
+// vector, all zero.
+void AppendTempConfig(int32_t font_id, std::vector<char> *record, uint8_t proto_vector_size = 1,
+                      PROTO_ID max_proto_id = 0) {
   TEMP_CONFIG_STRUCT config(0, font_id);
-  // No words of the proto bit vector follow the struct in the record.
-  config.ProtoVectorSize = 0;
+  config.ProtoVectorSize = proto_vector_size;
+  config.MaxProtoId = max_proto_id;
   const char *b = reinterpret_cast<const char *>(&config);
   record->insert(record->end(), b, b + sizeof(config));
+  record->insert(record->end(), proto_vector_size * sizeof(uint32_t), 0);
 }
 
 class ReadAdaptedClassTest : public testing::Test {
@@ -124,7 +132,7 @@ TEST_F(ReadAdaptedClassTest, RejectPathDoesNotWalkFileTempProtos) {
   EXPECT_EQ(Class, nullptr);
 }
 
-// Success path where the file marks every config permanent but loads none
+// Reject path where the file marks every config permanent but has none
 // (NumConfigs = 0). The destructor takes the Perm branch for all 64 slots
 // the load loop never filled, so it must read the (aliased, nulled) Perm
 // member rather than delete a file-controlled pointer.
@@ -133,8 +141,34 @@ TEST_F(ReadAdaptedClassTest, PermBranchDoesNotDeleteFilePointers) {
   auto record = MakeAdaptedClassRecord(/*num_temp_protos=*/0, /*num_configs=*/0, /*fill=*/0x42,
                                        perm_configs);
   ADAPT_CLASS_STRUCT *Class = Read(record);
-  EXPECT_NE(Class, nullptr);
+  EXPECT_EQ(Class, nullptr);
   delete Class;
+}
+
+// A config which is marked as permanent must be in the file. A temporary
+// config which is added later would take its slot and would be deleted as a
+// permanent one.
+TEST_F(ReadAdaptedClassTest, RejectsPermanentBitWithoutConfig) {
+  const int kNumConfigs = 2;
+  for (int bit = 0; bit < MAX_NUM_CONFIGS; bit++) {
+    std::vector<uint32_t> perm_configs(WordsInVectorOfSize(MAX_NUM_CONFIGS), 0);
+    SET_BIT(perm_configs.data(), bit);
+    auto record = MakeAdaptedClassRecord(/*num_temp_protos=*/0, kNumConfigs, /*fill=*/0x42,
+                                         perm_configs);
+    for (int i = 0; i < kNumConfigs; i++) {
+      if (i == bit) {
+        AppendPermConfig(/*font_id=*/0, &record);
+      } else {
+        AppendTempConfig(/*font_id=*/0, &record);
+      }
+    }
+    ADAPT_CLASS_STRUCT *Class = Read(record);
+    EXPECT_EQ(Class != nullptr, bit < kNumConfigs) << bit;
+    if (Class != nullptr) {
+      TempConfigFor(Class, kNumConfigs) = new TEMP_CONFIG_STRUCT(0, 0);
+      delete Class;
+    }
+  }
 }
 
 // The font ids of the configs index the font table of the classifier which
@@ -175,6 +209,67 @@ TEST_F(ReadAdaptedClassTest, MapsFontIdsOfConfigs) {
   }
 }
 
+// The file holds the raw struct of a temporary config. The size of its proto
+// bit vector must not exceed the one for MAX_NUM_PROTOS, and MaxProtoId, the
+// bound for the proto ids which are looked up in that vector, must be a bit
+// of it.
+TEST_F(ReadAdaptedClassTest, RejectsInvalidProtoVector) {
+  const std::vector<uint32_t> perm_configs(WordsInVectorOfSize(MAX_NUM_CONFIGS), 0);
+  const uint8_t max_words = WordsInVectorOfSize(MAX_NUM_PROTOS);
+  const struct {
+    uint8_t proto_vector_size;
+    int max_proto_id;
+    bool valid;
+  } kTests[] = {
+      {1, 0, true},
+      {1, BITSINLONG - 1, true},
+      {max_words, MAX_NUM_PROTOS - 1, true},
+      {0, 0, false},
+      {1, BITSINLONG, false},
+      {1, -1, false},
+      {max_words, MAX_NUM_PROTOS, false},
+      {static_cast<uint8_t>(max_words + 1), 0, false},
+      {UINT8_MAX, 0, false},
+  };
+  for (const auto &test : kTests) {
+    // The second of two configs is the one which is tested.
+    auto record = MakeAdaptedClassRecord(/*num_temp_protos=*/0, /*num_configs=*/2, /*fill=*/0x42,
+                                         perm_configs);
+    AppendTempConfig(/*font_id=*/0, &record);
+    AppendTempConfig(/*font_id=*/0, &record, test.proto_vector_size, test.max_proto_id);
+    ADAPT_CLASS_STRUCT *Class = Read(record);
+    EXPECT_EQ(Class != nullptr, test.valid)
+        << "ProtoVectorSize=" << +test.proto_vector_size << " MaxProtoId=" << test.max_proto_id;
+    delete Class;
+  }
+}
+
+// A record which ends too early is rejected, wherever it ends.
+TEST_F(ReadAdaptedClassTest, RejectsTruncatedRecord) {
+  // The first config is permanent, the second one is temporary.
+  std::vector<uint32_t> perm_configs(WordsInVectorOfSize(MAX_NUM_CONFIGS), 0);
+  perm_configs[0] = 1;
+  auto record = MakeAdaptedClassRecord(/*num_temp_protos=*/1, /*num_configs=*/0, /*fill=*/0x42,
+                                       perm_configs);
+  // Replace the number of configs by the temporary proto and the real number.
+  record.resize(record.size() - sizeof(int32_t) + sizeof(TEMP_PROTO_STRUCT));
+  const int32_t num_configs = 2;
+  const char *b = reinterpret_cast<const char *>(&num_configs);
+  record.insert(record.end(), b, b + sizeof(num_configs));
+  AppendPermConfig(/*font_id=*/0, &record, /*ambigs=*/{1, 2});
+  AppendTempConfig(/*font_id=*/0, &record);
+  ADAPT_CLASS_STRUCT *Class = Read(record);
+  ASSERT_NE(Class, nullptr);
+  EXPECT_EQ(Class->Config[0].Perm->Ambigs[1], 2);
+  EXPECT_EQ(Class->Config[0].Perm->Ambigs[2], -1);
+  delete Class;
+  for (size_t size = 1; size < record.size(); size++) {
+    Class = Read(std::vector<char>(record.begin(), record.begin() + size));
+    EXPECT_EQ(Class, nullptr) << size << " of " << record.size() << " bytes";
+    delete Class;
+  }
+}
+
 // ReadAdaptedTemplates has the same one-line-too-late reset: a truncated
 // ADAPT_TEMPLATES_STRUCT record takes the FRead != 1 reject path with
 // Templates->Templates (offset 0) still holding file bytes, and the Class[]
@@ -197,9 +292,13 @@ class ReadAdaptedTemplatesTest : public testing::Test {
   // Pre-adapted templates as Classify::WriteAdaptedTemplates writes them for
   // an empty unicharset: the raw ADAPT_TEMPLATES_STRUCT, then integer
   // templates in the current (version -5) layout without class pruners and
-  // classes, followed by their font tables: one font "F" without spacing
-  // info and one font set which holds only font_id.
-  std::vector<char> MakeRecordWithFontTables(int32_t font_id) {
+  // classes, followed by their font tables: num_fonts fonts "F" without
+  // spacing info and one font set which holds only font_id. The table with
+  // the spacing info has num_spacing_infos entries and says that it has
+  // space for spacing_reserved entries.
+  std::vector<char> MakeRecordWithFontTables(int32_t font_id, int32_t num_fonts = 1,
+                                             int32_t num_spacing_infos = 1,
+                                             int32_t spacing_reserved = 1) {
     std::vector<char> data(sizeof(ADAPT_TEMPLATES_STRUCT), 0);
     auto append = [&data](const void *p, size_t n) {
       const char *b = static_cast<const char *>(p);
@@ -214,12 +313,18 @@ class ReadAdaptedTemplatesTest : public testing::Test {
     const uint32_t num_spacings = 0;
     const uint32_t font_set_size = 1;
     append(header, sizeof(header));
-    append(one_entry, sizeof(one_entry)); // the fonts
-    append(&name_size, sizeof(name_size));
-    append("F", name_size);
-    append(&properties, sizeof(properties));
-    append(one_entry, sizeof(one_entry)); // the spacing info of the fonts
-    append(&num_spacings, sizeof(num_spacings));
+    append(&num_fonts, sizeof(num_fonts)); // the fonts
+    append(&num_fonts, sizeof(num_fonts));
+    for (int i = 0; i < num_fonts; i++) {
+      append(&name_size, sizeof(name_size));
+      append("F", name_size);
+      append(&properties, sizeof(properties));
+    }
+    append(&spacing_reserved, sizeof(spacing_reserved)); // the spacing info of the fonts
+    append(&num_spacing_infos, sizeof(num_spacing_infos));
+    for (int i = 0; i < num_spacing_infos; i++) {
+      append(&num_spacings, sizeof(num_spacings));
+    }
     append(one_entry, sizeof(one_entry)); // the font sets
     append(&font_set_size, sizeof(font_set_size));
     append(&font_id, sizeof(font_id));
@@ -236,6 +341,71 @@ TEST_F(ReadAdaptedTemplatesTest, RejectPathDoesNotReadFilePointer) {
   TFile fp;
   ASSERT_TRUE(fp.Open(record.data(), record.size()));
   EXPECT_EQ(classifier_.ReadAdaptedTemplates(&fp), nullptr);
+}
+
+// A file which ends in the font tables is rejected: the adapted classes which
+// should follow the tables would be read from a wrong offset.
+TEST_F(ReadAdaptedTemplatesTest, RejectsTruncatedFontTables) {
+  const auto record = MakeRecordWithFontTables(/*font_id=*/0);
+  // The header of the integer templates has four values.
+  const size_t tables_offset = sizeof(ADAPT_TEMPLATES_STRUCT) + 4 * sizeof(int32_t);
+  for (size_t size = tables_offset; size < record.size(); size++) {
+    TFile fp;
+    ASSERT_TRUE(fp.Open(record.data(), size));
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates, nullptr) << size << " of " << record.size() << " bytes";
+    delete templates;
+  }
+}
+
+// The spacing info is read into the table with the fonts, so a different
+// number of entries is rejected. The names of fonts beyond a shorter table
+// must not leak, and a size beyond the reserved one must not be used.
+TEST_F(ReadAdaptedTemplatesTest, RejectsDifferentSizeOfSpacingTable) {
+  const struct {
+    int32_t num_fonts;
+    int32_t num_spacing_infos;
+    int32_t spacing_reserved;
+    bool valid;
+  } kTests[] = {
+      {0, 0, 0, true},  {1, 1, 1, true},  {3, 3, 3, true},   {3, 3, 8, true},
+      {3, 0, 0, false}, {3, 1, 3, false}, {1, 3, 3, false},  {0, 1, 1, false},
+      {3, 4, 3, false}, {1, 100, 1, false},
+  };
+  for (const auto &test : kTests) {
+    const auto record = MakeRecordWithFontTables(/*font_id=*/0, test.num_fonts,
+                                                 test.num_spacing_infos, test.spacing_reserved);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(record.data(), record.size()));
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates != nullptr, test.valid)
+        << test.num_fonts << " fonts, " << test.num_spacing_infos << " spacing infos";
+    delete templates;
+  }
+}
+
+// Integer templates before version 2 have a list of class ids. Together with
+// the class 0, which is added by the reader, they must be contiguous. The
+// reader ended the process otherwise.
+TEST_F(ReadAdaptedTemplatesTest, RejectsNonContiguousClassIds) {
+  const std::vector<int32_t> kTests[] = {{0}, {2}, {0, 1}, {1, 1}, {1, 3}, {3, 1, 4}};
+  for (const auto &class_ids : kTests) {
+    // unicharset size, version id, NumClassPruners, NumClasses
+    const int32_t header[] = {0, -1, 0, static_cast<int32_t>(class_ids.size())};
+    std::vector<char> record(sizeof(ADAPT_TEMPLATES_STRUCT), 0);
+    const char *b = reinterpret_cast<const char *>(header);
+    record.insert(record.end(), b, b + sizeof(header));
+    b = reinterpret_cast<const char *>(class_ids.data());
+    record.insert(record.end(), b, b + class_ids.size() * sizeof(class_ids[0]));
+    // Classes without protos: three counts and OLD_MAX_NUM_CONFIGS (32)
+    // config lengths.
+    record.resize(record.size() + class_ids.size() * (4 + 32 * sizeof(uint16_t)));
+    TFile fp;
+    ASSERT_TRUE(fp.Open(record.data(), record.size()));
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates, nullptr);
+    delete templates;
+  }
 }
 
 // The integer templates in a pre-adapted templates file end with a copy of
@@ -407,6 +577,35 @@ TEST_F(WriteAdaptedTemplatesTest, SavesAndReadsAdaptedClass) {
   std::vector<char> data2 = Write(templates);
   delete templates;
   EXPECT_EQ(data.size(), data2.size());
+}
+
+// The number of configs in the integer class is used for the next config, so
+// a different number of configs in the adapted class is rejected.
+TEST_F(WriteAdaptedTemplatesTest, RejectsDifferentNumberOfConfigs) {
+  for (int num_configs = 0; num_configs < 3; num_configs++) {
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.NewAdaptedTemplates();
+    ASSERT_NE(templates, nullptr);
+    const int last_class_id = classifier_.unicharset.size() - 1;
+    Adapt(templates, last_class_id, /*fontinfo_id=*/1);
+    std::vector<char> data = Write(templates);
+    delete templates;
+    ASSERT_FALSE(data.empty());
+    // The record of the last class ends with the number of its configs
+    // and its one config. Replace them.
+    const size_t config_size = sizeof(TEMP_CONFIG_STRUCT) + sizeof(uint32_t);
+    ASSERT_GT(data.size(), sizeof(int32_t) + config_size);
+    data.resize(data.size() - sizeof(int32_t) - config_size);
+    const char *b = reinterpret_cast<const char *>(&num_configs);
+    data.insert(data.end(), b, b + sizeof(num_configs));
+    for (int i = 0; i < num_configs; i++) {
+      AppendTempConfig(/*font_id=*/1, &data);
+    }
+    TFile fp;
+    ASSERT_TRUE(fp.Open(data.data(), data.size()));
+    templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates != nullptr, num_configs == 1) << num_configs;
+    delete templates;
+  }
 }
 
 // Older versions saved the adapted classes with the id of a font set of the

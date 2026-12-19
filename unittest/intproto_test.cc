@@ -28,6 +28,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <numeric> // for std::iota
 #include <string>
 #include <vector>
 
@@ -43,8 +44,8 @@ const char kMinUnicharset[] =
 // Builds an inttemp component in the current (version -5) on-disk layout,
 // as written by Classify::WriteIntTemplates:
 //   uint32 unicharset_size, int32 version_id, uint32 NumClassPruners,
-//   uint32 NumClasses, then per class: uint16 NumProtos, uint8 NumProtoSets,
-//   uint8 NumConfigs.
+//   uint32 NumClasses, the class pruners (all zero), then per class:
+//   uint16 NumProtos, uint8 NumProtoSets, uint8 NumConfigs.
 std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
                               uint32_t num_classes, uint32_t unicharset_size,
                               uint8_t num_proto_sets = 0, uint16_t num_protos = 0) {
@@ -59,6 +60,10 @@ std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
   append(&version_id, sizeof(version_id));
   append(&num_class_pruners, sizeof(num_class_pruners));
   append(&num_classes, sizeof(num_classes));
+  // A number which is rejected needs no class pruners in the file.
+  if (num_class_pruners <= MAX_NUM_CLASS_PRUNERS) {
+    data.resize(data.size() + num_class_pruners * sizeof(CLASS_PRUNER_STRUCT));
+  }
   for (uint32_t c = 0; c < num_classes && c < MAX_NUM_CLASSES; ++c) {
     uint8_t num_configs = 0;
     append(&num_protos, sizeof(num_protos));
@@ -69,12 +74,13 @@ std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
 }
 
 // Builds a complete inttemp component in the version 3 on-disk layout (the
-// last one without font tables): no class pruner and one class with the given
-// NumProtos and NumProtoSets, followed by its MAX_NUM_CONFIGS config lengths,
-// its NumProtoSets * PROTOS_PER_PROTO_SET proto lengths and its proto sets,
-// all zero.
-std::vector<char> MakeInttempWithProtos(uint16_t num_protos, uint8_t num_proto_sets) {
-  std::vector<char> data = MakeInttemp(-3, 0, 1, 1, num_proto_sets, num_protos);
+// last one without font tables): the given number of class pruners and one
+// class with the given NumProtos and NumProtoSets, followed by its
+// MAX_NUM_CONFIGS config lengths, its NumProtoSets * PROTOS_PER_PROTO_SET
+// proto lengths and its proto sets, all zero.
+std::vector<char> MakeInttempWithProtos(uint16_t num_protos, uint8_t num_proto_sets,
+                                        uint32_t num_class_pruners = 1) {
+  std::vector<char> data = MakeInttemp(-3, num_class_pruners, 1, 1, num_proto_sets, num_protos);
   data.resize(data.size() + MAX_NUM_CONFIGS * sizeof(uint16_t) +
               num_proto_sets * (PROTOS_PER_PROTO_SET + sizeof(PROTO_SET_STRUCT)));
   return data;
@@ -180,7 +186,7 @@ TEST_F(IntprotoTest, RejectsTooManyClasses) {
 // A class with NumProtoSets > MAX_NUM_PROTO_SETS: the proto-set loop would
 // write past the end of INT_CLASS_STRUCT::ProtoSets[].
 TEST_F(IntprotoTest, RejectsTooManyProtoSets) {
-  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, MAX_NUM_PROTO_SETS + 1));
+  ExpectInitFails(MakeInttemp(-5, 1, 1, 1, MAX_NUM_PROTO_SETS + 1));
 }
 
 // A class with more protos than its proto sets hold: ProtoLengths and
@@ -188,9 +194,9 @@ TEST_F(IntprotoTest, RejectsTooManyProtoSets) {
 // (IntegerMatcher::FindGoodProtos, AddIntProto) indexes them by proto id up
 // to NumProtos.
 TEST_F(IntprotoTest, RejectsMoreProtosThanProtoSetsHold) {
-  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, 0, 1));
-  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, 1, PROTOS_PER_PROTO_SET + 1));
-  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, 1, MAX_NUM_PROTOS));
+  ExpectInitFails(MakeInttemp(-5, 1, 1, 1, 0, 1));
+  ExpectInitFails(MakeInttemp(-5, 1, 1, 1, 1, PROTOS_PER_PROTO_SET + 1));
+  ExpectInitFails(MakeInttemp(-5, 1, 1, 1, 1, MAX_NUM_PROTOS));
   EXPECT_FALSE(ReadsInttemp(MakeInttempWithProtos(PROTOS_PER_PROTO_SET + 1, 1)));
 }
 
@@ -199,6 +205,33 @@ TEST_F(IntprotoTest, AcceptsFullProtoSets) {
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithProtos(0, 0)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithProtos(PROTOS_PER_PROTO_SET, 1)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithProtos(MAX_NUM_PROTOS, MAX_NUM_PROTO_SETS)));
+}
+
+// ClassPruner sizes its arrays from NumClasses, but writes scores for each
+// class pruner, so there must be as many as the classes need.
+TEST_F(IntprotoTest, RejectsWrongNumberOfClassPruners) {
+  EXPECT_TRUE(ReadsInttemp(MakeInttempWithProtos(0, 0, 1)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithProtos(0, 0, 0)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithProtos(0, 0, 2)));
+  EXPECT_FALSE(ReadsInttemp(MakeInttempWithProtos(0, 0, 100)));
+}
+
+// The class pruners of a version 1 inttemp are converted from class indexes
+// to class ids. One more can be needed for the additional class 0.
+TEST_F(IntprotoTest, ConvertsClassPrunersOfOldVersion) {
+  for (uint32_t num_classes : {1, 31, 32}) {
+    std::vector<int32_t> class_ids(num_classes);
+    std::iota(class_ids.begin(), class_ids.end(), 1);
+    const auto inttemp = MakeLegacyInttemp(-1, num_classes, num_classes + 1, class_ids);
+    Classify classifier;
+    TFile fp;
+    ASSERT_TRUE(fp.Open(inttemp.data(), inttemp.size()));
+    INT_TEMPLATES_STRUCT *templates = classifier.ReadIntTemplates(&fp, true);
+    ASSERT_NE(templates, nullptr);
+    EXPECT_EQ(templates->NumClasses, num_classes + 1);
+    EXPECT_EQ(templates->NumClassPruners, num_classes / CLASSES_PER_CP + 1);
+    delete templates;
+  }
 }
 
 // unicharset_size exceeds MAX_NUM_CLASSES: the version < 2 class-id-index
@@ -219,6 +252,16 @@ TEST_F(IntprotoTest, RejectsNegativeClassId) {
 // but still a positive value.
 TEST_F(IntprotoTest, RejectsTooLargeClassId) {
   ExpectInitFails(MakeLegacyInttemp(-1, 1, 2, {MAX_NUM_CLASSES}));
+}
+
+// The class ids of a version 1 inttemp can have any order, but each id from 1
+// to NumClasses must occur exactly once. Other ids ended the process.
+TEST_F(IntprotoTest, RejectsNonContiguousClassIds) {
+  EXPECT_TRUE(ReadsInttemp(MakeLegacyInttemp(-1, 1, 2, {1})));
+  EXPECT_TRUE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {2, 3, 1})));
+  EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 4})));
+  EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 2})));
+  ExpectInitFails(MakeLegacyInttemp(-1, 1, 2, {2}));
 }
 
 } // namespace
