@@ -87,11 +87,9 @@ bool Trie::edge_char_of(NODE_REF node_ref, NODE_REF next_node, int direction, bo
   if (node_ref == 0 && direction == FORWARD_EDGE) { // binary search
     EDGE_INDEX start = 0;
     EDGE_INDEX end = vec_size - 1;
-    EDGE_INDEX k;
-    int compare;
     while (start <= end) {
-      k = (start + end) >> 1; // (start + end) / 2
-      compare = given_greater_than_edge_rec(next_node, word_end, unichar_id, vec[k]);
+      EDGE_INDEX k = (start + end) >> 1; // (start + end) / 2
+      int compare = given_greater_than_edge_rec(next_node, word_end, unichar_id, vec[k]);
       if (compare == 0) { // given == vec[k]
         *edge_ptr = &(vec[k]);
         *edge_index = k;
@@ -194,7 +192,6 @@ bool Trie::add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *re
   int32_t still_finding_chars = true;
   int32_t word_end = false;
   bool add_failed = false;
-  bool found;
 
   if (debug_level_ > 1) {
     word.print("\nAdding word: ");
@@ -209,8 +206,8 @@ bool Trie::add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *re
       tprintf("Adding letter %d\n", unichar_id);
     }
     if (still_finding_chars) {
-      found = edge_char_of(last_node, NO_EDGE, FORWARD_EDGE, word_end, unichar_id, &edge_ptr,
-                           &edge_index);
+      bool found = edge_char_of(last_node, NO_EDGE, FORWARD_EDGE, word_end, unichar_id,
+                                &edge_ptr, &edge_index);
       if (found && debug_level_ > 1) {
         tprintf("exploring edge " REFFORMAT " in node " REFFORMAT "\n", edge_index, last_node);
       }

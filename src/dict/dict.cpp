@@ -887,7 +887,6 @@ bool Dict::valid_punctuation(const WERD_CHOICE &word) {
   }
   WERD_CHOICE new_word(word.unicharset());
   auto last_index = word.length() - 1;
-  int new_len;
   for (unsigned i = 0; i <= last_index; ++i) {
     UNICHAR_ID unichar_id = (word.unichar_id(i));
     if (getUnicharset().get_ispunctuation(unichar_id)) {
@@ -895,8 +894,8 @@ bool Dict::valid_punctuation(const WERD_CHOICE &word) {
     } else if (!getUnicharset().get_isalpha(unichar_id) &&
                !getUnicharset().get_isdigit(unichar_id)) {
       return false; // neither punc, nor alpha, nor digit
-    } else if ((new_len = new_word.length()) == 0 ||
-               new_word.unichar_id(new_len - 1) != Dawg::kPatternUnicharID) {
+    } else if (new_word.empty() ||
+               new_word.unichar_id(new_word.length() - 1) != Dawg::kPatternUnicharID) {
       new_word.append_unichar_id(Dawg::kPatternUnicharID, 1, 0.0, 0.0);
     }
   }
