@@ -117,7 +117,6 @@ static int list_network(TessdataManager &tm, const char *filename) {
 int main(int argc, char **argv) {
   tesseract::CheckSharedLibraryVersion();
 
-  int i;
   tesseract::TessdataManager tm;
   if (argc > 1 && (!strcmp(argv[1], "-v") || !strcmp(argv[1], "--version"))) {
     printf("%s\n", tesseract::TessBaseAPI::Version());
@@ -145,7 +144,7 @@ int main(int argc, char **argv) {
     }
     printf("Extracting tessdata components from %s\n", argv[2]);
     if (strcmp(argv[1], "-e") == 0) {
-      for (i = 3; i < argc; ++i) {
+      for (int i = 3; i < argc; ++i) {
         errno = 0;
         if (tm.ExtractToFile(argv[i])) {
           printf("Wrote %s\n", argv[i]);
@@ -161,7 +160,7 @@ int main(int argc, char **argv) {
         }
       }
     } else { // extract all the components
-      for (i = 0; i < tesseract::TESSDATA_NUM_ENTRIES; ++i) {
+      for (int i = 0; i < tesseract::TESSDATA_NUM_ENTRIES; ++i) {
         std::string filename = argv[3];
         char *last = &argv[3][strlen(argv[3]) - 1];
         if (*last != '.') {
