@@ -179,6 +179,29 @@ TEST_F(TesseractTest, ClassificationBudgetTest) {
 #endif
 }
 
+// With matcher_reliable_adaptive_result > 0 the legacy engine can accept the
+// result of the adaptive classifier and then only matches the ambiguities of
+// that result (Classify::AmbigClassifier), which used to write to a nullptr.
+TEST_F(TesseractTest, ReliableAdaptiveResultTest) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because the legacy engine is missing.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_TESSERACT_ONLY) != 0) {
+    // eng.traineddata without legacy model.
+    GTEST_SKIP();
+  }
+  ASSERT_TRUE(api.SetVariable("matcher_reliable_adaptive_result", "1"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  CHECK(src_pix);
+  const std::string text = GetCleanedTextResult(&api, src_pix);
+  src_pix.destroy();
+  EXPECT_FALSE(text.empty());
+#endif
+}
+
 // Test that api.GetComponentImages() will return a set of images for
 // paragraphs even if text recognition was not run.
 TEST_F(TesseractTest, IteratesParagraphsEvenIfNotDetected) {

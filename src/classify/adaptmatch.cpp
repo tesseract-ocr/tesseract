@@ -1119,8 +1119,14 @@ void Classify::AmbigClassifier(const std::vector<INT_FEATURE_STRUCT> &int_featur
 
   int top = blob->bounding_box().top();
   int bottom = blob->bounding_box().bottom();
-  while (*ambiguities >= 0) {
+  for (; *ambiguities >= 0; ambiguities++) {
     CLASS_ID class_id = *ambiguities;
+    // The ids can come from a file with pre-adapted templates, and the built-in
+    // templates need not have a class for each unichar.
+    if (static_cast<unsigned>(class_id) >= templates->NumClasses ||
+        static_cast<size_t>(class_id) >= unicharset.size()) {
+      continue;
+    }
 
     int_result.unichar_id = class_id;
     im_.Match(ClassForClassId(templates, class_id), AllProtosOn, AllConfigsOn, int_features.size(),
@@ -1130,7 +1136,6 @@ void Classify::AmbigClassifier(const std::vector<INT_FEATURE_STRUCT> &int_featur
     ExpandShapesAndApplyCorrections(nullptr, debug, class_id, bottom, top, 0, results->BlobLength,
                                     classify_integer_matcher_multiplier, CharNormArray, &int_result,
                                     results);
-    ambiguities++;
   }
   delete[] CharNormArray;
 } /* AmbigClassifier */
@@ -1708,7 +1713,7 @@ int Classify::GetCharNormFeature(const INT_FX_RESULT_STRUCT &fx_info, INT_TEMPLA
 void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES_STRUCT *templates,
                                      uint8_t *char_norm_array, uint8_t *pruner_array) {
   ComputeIntCharNormArray(*norm_feature, char_norm_array);
-  //if (pruner_array != nullptr) {
+  if (pruner_array != nullptr) {
     if (shape_table_ == nullptr) {
       ComputeIntCharNormArray(*norm_feature, pruner_array);
     } else {
@@ -1728,7 +1733,7 @@ void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES
         }
       }
     }
-  //}
+  }
   delete norm_feature;
 }
 
