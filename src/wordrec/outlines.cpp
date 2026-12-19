@@ -36,13 +36,8 @@ namespace tesseract {
 bool Wordrec::near_point(EDGEPT *point, EDGEPT *line_pt_0, EDGEPT *line_pt_1, EDGEPT **near_pt) {
   TPOINT p;
 
-  float slope;
-  float intercept;
-
   float x0 = line_pt_0->pos.x;
   float x1 = line_pt_1->pos.x;
-  float y0 = line_pt_0->pos.y;
-  float y1 = line_pt_1->pos.y;
 
   if (x0 == x1) {
     /* Handle vertical line */
@@ -50,8 +45,10 @@ bool Wordrec::near_point(EDGEPT *point, EDGEPT *line_pt_0, EDGEPT *line_pt_1, ED
     p.y = point->pos.y;
   } else {
     /* Slope and intercept */
-    slope = (y0 - y1) / (x0 - x1);
-    intercept = y1 - x1 * slope;
+    float y0 = line_pt_0->pos.y;
+    float y1 = line_pt_1->pos.y;
+    float slope = (y0 - y1) / (x0 - x1);
+    float intercept = y1 - x1 * slope;
 
     /* Find perpendicular */
     p.x = static_cast<int16_t>((point->pos.x + (point->pos.y - intercept) * slope) /
