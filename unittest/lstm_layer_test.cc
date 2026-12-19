@@ -25,6 +25,8 @@
 #include "network.h" // for Network, NetworkType
 #include "networkio.h"
 #include "networkscratch.h"
+#include "parallel.h"
+#include "plumbing.h" // for kMaxNetworkNestingDepth
 #include "serialis.h" // for TFile
 #include "stridemap.h"
 
@@ -375,6 +377,37 @@ TEST(InputLayerTest, RejectsOutputsWhichDifferFromDepth) {
   // This constructor leaves the shape empty (depth 0).
   Input input("Input", 36, 5);
   EXPECT_EQ(WriteAndRead(input), nullptr);
+}
+
+// Returns an Input layer which is wrapped in the given number of nested
+// Parallel networks.
+std::unique_ptr<Network> MakeNestedNetwork(int depth) {
+  StaticShape shape;
+  shape.SetShape(1, 36, 0, 1);
+  std::unique_ptr<Network> network(new Input("Input", shape));
+  for (int i = 0; i < depth; ++i) {
+    auto *parallel = new Parallel("Parallel", NT_PARALLEL);
+    parallel->AddToStack(network.release());
+    network.reset(parallel);
+  }
+  return network;
+}
+
+// Nested networks are read recursively, so the depth has a limit.
+TEST(NestedNetworkTest, AcceptsMaxNestingDepth) {
+  auto nested = MakeNestedNetwork(kMaxNetworkNestingDepth);
+  auto network = WriteAndRead(*nested);
+  ASSERT_NE(network, nullptr);
+  EXPECT_EQ(network->NumOutputs(), 1);
+  // The count of the levels starts again for the next network.
+  EXPECT_NE(WriteAndRead(*nested), nullptr);
+}
+
+TEST(NestedNetworkTest, RejectsTooDeepNesting) {
+  auto nested = MakeNestedNetwork(kMaxNetworkNestingDepth + 1);
+  EXPECT_EQ(WriteAndRead(*nested), nullptr);
+  // The count of the levels starts again after a rejected network.
+  EXPECT_NE(WriteAndRead(*MakeNestedNetwork(kMaxNetworkNestingDepth)), nullptr);
 }
 
 } // namespace
