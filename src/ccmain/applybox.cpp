@@ -691,7 +691,6 @@ void Tesseract::SearchForText(const std::vector<BLOB_CHOICE_LIST *> *choices, in
 void Tesseract::TidyUp(PAGE_RES *page_res) {
   int ok_blob_count = 0;
   int bad_blob_count = 0;
-  // TODO: check usage of ok_word_count.
   int ok_word_count = 0;
   int unlabelled_words = 0;
   PAGE_RES_IT pr_it(page_res);
@@ -713,6 +712,7 @@ void Tesseract::TidyUp(PAGE_RES *page_res) {
                                                      1.0f, -1.0f);
     }
     if (ok_in_word > 0) {
+      ++ok_word_count;
       ok_blob_count += ok_in_word;
       bad_blob_count += word_res->correct_text.size() - ok_in_word;
       word_res->LogNewRawChoice(word_choice);
