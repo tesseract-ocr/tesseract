@@ -123,6 +123,10 @@ int os_detect_blobs(const std::vector<int> *allowed_scripts,
                     BLOBNBOX_CLIST *blob_list, OSResults *osr,
                     tesseract::Tesseract *tess);
 
+int os_detect_more_blobs(const std::vector<int> *allowed_scripts,
+                         BLOBNBOX_CLIST *blob_list, int num_evaluated,
+                         OSResults *osr, tesseract::Tesseract *tess);
+
 bool os_detect_blob(BLOBNBOX *bbox, OrientationDetector *o, ScriptDetector *s,
                     OSResults *, tesseract::Tesseract *tess);
 
