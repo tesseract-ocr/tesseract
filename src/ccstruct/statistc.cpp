@@ -344,12 +344,8 @@ int32_t STATS::cluster(float lower, // thresholds
   float *centres;                            // cluster centres
   int32_t entry;                             // bucket index
   int32_t cluster;                           // cluster index
-  int32_t best_cluster;                      // one to assign to
   int32_t new_centre = 0;                    // residual mode
-  int32_t new_mode;                          // pile count of new_centre
   int32_t count;                             // pile to place
-  float dist;                                // from cluster
-  float min_dist;                            // from best_cluster
   int32_t cluster_count;                     // no of clusters
 
   if (buckets_ == nullptr || max_clusters < 1) {
@@ -388,15 +384,19 @@ int32_t STATS::cluster(float lower, // thresholds
   }
   do {
     new_cluster = false;
-    new_mode = 0;
+    // pile count of new_centre
+    int32_t new_mode = 0;
     for (entry = 0; entry <= rangemax_ - rangemin_; entry++) {
       count = buckets_[entry] - clusters[0].buckets_[entry];
       // remaining pile
       if (count > 0) { // any to handle
-        min_dist = static_cast<float>(INT32_MAX);
-        best_cluster = 0;
+        // distance from best_cluster
+        float min_dist = static_cast<float>(INT32_MAX);
+        // cluster to assign to
+        int32_t best_cluster = 0;
         for (cluster = 1; cluster <= cluster_count; cluster++) {
-          dist = entry + rangemin_ - centres[cluster];
+          // distance from cluster
+          float dist = entry + rangemin_ - centres[cluster];
           // find distance
           if (dist < 0) {
             dist = -dist;

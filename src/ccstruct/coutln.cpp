@@ -148,7 +148,6 @@ C_OUTLINE::C_OUTLINE(C_OUTLINE *srcline, FCOORD rotation) : offsets(nullptr) {
   ICOORD destpos;                // destination point
   int16_t destindex = INT16_MAX; // index to step
   DIR128 dir;                    // coded direction
-  uint8_t new_step;
 
   stepcount = srcline->stepcount * 2;
   if (stepcount == 0) {
@@ -176,7 +175,7 @@ C_OUTLINE::C_OUTLINE(C_OUTLINE *srcline, FCOORD rotation) : offsets(nullptr) {
       while (destpos.x() != prevpos.x() || destpos.y() != prevpos.y()) {
         dir = DIR128(FCOORD(destpos - prevpos));
         dir += 64; // turn to step style
-        new_step = dir.get_dir();
+        uint8_t new_step = dir.get_dir();
         //  tprintf(" %i\n", new_step);
         if (new_step & 31) {
           set_step(destindex++, dir + round1);
@@ -550,7 +549,6 @@ int16_t C_OUTLINE::turn_direction() const { // winding number
   DIR128 prevdir;                           // previous direction
   DIR128 dir;                               // current direction
   int16_t stepindex;                        // index to cstep
-  int8_t dirdiff;                           // direction difference
   int16_t count;                            // winding count
 
   if (stepcount == 0) {
@@ -560,7 +558,8 @@ int16_t C_OUTLINE::turn_direction() const { // winding number
   prevdir = step_dir(stepcount - 1);
   for (stepindex = 0; stepindex < stepcount; stepindex++) {
     dir = step_dir(stepindex);
-    dirdiff = dir - prevdir;
+    // direction difference
+    int8_t dirdiff = dir - prevdir;
     ASSERT_HOST(dirdiff == 0 || dirdiff == 32 || dirdiff == -32);
     count += dirdiff;
     prevdir = dir;
@@ -577,15 +576,15 @@ int16_t C_OUTLINE::turn_direction() const { // winding number
 
 void C_OUTLINE::reverse() {      // reverse direction
   DIR128 halfturn = MODULUS / 2; // amount to shift
-  DIR128 stepdir;                // direction of step
   int16_t stepindex;             // index to cstep
-  int16_t farindex;              // index to other side
   int16_t halfsteps;             // half of stepcount
 
   halfsteps = (stepcount + 1) / 2;
   for (stepindex = 0; stepindex < halfsteps; stepindex++) {
-    farindex = stepcount - stepindex - 1;
-    stepdir = step_dir(stepindex);
+    // index to other side
+    int16_t farindex = stepcount - stepindex - 1;
+    // direction of step
+    DIR128 stepdir = step_dir(stepindex);
     set_step(stepindex, step_dir(farindex) + halfturn);
     set_step(farindex, stepdir + halfturn);
   }
