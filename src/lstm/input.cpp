@@ -23,6 +23,8 @@
 #include "scrollview.h"
 #include "tprintf.h"
 
+#include <stdexcept> // for std::length_error
+
 namespace tesseract {
 
 // Max height for variable height inputs before scaling anyway.
@@ -54,6 +56,14 @@ bool Input::DeSerialize(TFile *fp) {
       (shape_.height() != 1 && shape_.depth() != 1 && shape_.depth() != 3)) {
     tprintf("Error: invalid Input parameters: height=%d depth=%d\n", shape_.height(),
             shape_.depth());
+    return false;
+  }
+  // The number of inputs is the image height (0 if it is variable), see the
+  // constructor. The image is scaled to the number of inputs, but the arrays
+  // get their size from the shape.
+  const int height = shape_.height() == 1 ? shape_.depth() : shape_.height();
+  if (height < 0 || ni_ != height) {
+    tprintf("Error: Input layer with %d inputs, but height %d\n", ni_, height);
     return false;
   }
   // Forward passes the input on unchanged, so the number of outputs is the
@@ -159,6 +169,10 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     Image scaled_pix = pixScale(normed_pix, im_factor, im_factor);
     normed_pix.destroy();
     normed_pix = scaled_pix;
+  }
+  if (normed_pix == nullptr) {
+    // The caller skips the line, as it does for too large arrays.
+    throw std::length_error("Input::PreparePixInput");
   }
   try {
     input->FromPix(shape, normed_pix, randomizer);

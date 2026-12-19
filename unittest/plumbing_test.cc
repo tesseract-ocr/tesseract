@@ -72,19 +72,20 @@ private:
 // Serialized network header as written by Network::Serialize:
 //   int8 type, int8 training, int8 needs_to_backprop, int32 network_flags,
 //   int32 ni, int32 no, int32 num_weights, string name.
-void AppendNetworkHeader(ByteWriter *w, NetworkType type, int no = 0) {
+void AppendNetworkHeader(ByteWriter *w, NetworkType type, int ni = 0, int no = 0) {
   w->PutU8(static_cast<uint32_t>(type));
   w->PutU8(0); // training: TS_DISABLED
   w->PutU8(0); // needs_to_backprop
   w->PutU32(0); // network_flags
-  w->PutU32(0); // ni
+  w->PutU32(static_cast<uint32_t>(ni)); // ni
   w->PutU32(static_cast<uint32_t>(no)); // no (0 for corrupt fixtures, wide enough where the null-char and recoder-range checks must pass)
   w->PutU32(0); // num_weights
   w->PutString(""); // name
 }
 
 // A minimal valid NT_INPUT network (header plus a 1x1x1x3 shape).
-// An Input layer has as many outputs as its shape has depth.
+// An Input layer has as many outputs as its shape has depth, and as many
+// inputs as its height, or as its depth if the height is 1.
 // It has three outputs, matching what a real pass-through model with the
 // two-unichar, no-special-codes fixture unicharset would have (the
 // pass-through recoder codes unichars 0..1 plus one extra, so
@@ -95,7 +96,7 @@ void AppendNetworkHeader(ByteWriter *w, NetworkType type, int no = 0) {
 // Tolerates* test; the Rejects* fixtures are dropped on the empty-stack
 // check before either field is read.
 void AppendInputNetwork(ByteWriter *w) {
-  AppendNetworkHeader(w, NT_INPUT, /*no=*/3);
+  AppendNetworkHeader(w, NT_INPUT, /*ni=*/3, /*no=*/3);
   w->PutS32(1); // batch
   w->PutS32(1); // height
   w->PutS32(1); // width

@@ -30,6 +30,7 @@
 #include "serialis.h" // for TFile
 #include "stridemap.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -377,6 +378,40 @@ TEST(InputLayerTest, RejectsOutputsWhichDifferFromDepth) {
   // This constructor leaves the shape empty (depth 0).
   Input input("Input", 36, 5);
   EXPECT_EQ(WriteAndRead(input), nullptr);
+}
+
+// An Input layer whose number of inputs differs from its shape.
+class InputWithWrongHeight : public Input {
+public:
+  InputWithWrongHeight(const StaticShape &shape, int ni) : Input("Input", shape) {
+    ni_ = ni;
+  }
+};
+
+// The number of inputs is the height of the shape, 0 for a variable height,
+// or the depth for a 1-d input.
+TEST(InputLayerTest, AcceptsInputsEqualToHeight) {
+  for (const auto &[height, depth, ni] :
+       {std::array<int, 3>{36, 1, 36}, {0, 3, 0}, {1, 36, 36}, {1, 1, 1}}) {
+    StaticShape shape;
+    shape.SetShape(1, height, 0, depth);
+    Input input("Input", shape);
+    auto network = WriteAndRead(input);
+    ASSERT_NE(network, nullptr);
+    EXPECT_EQ(network->NumInputs(), ni);
+  }
+}
+
+// The image is scaled to the number of inputs from the header of the layer,
+// but the arrays get their size from the shape.
+TEST(InputLayerTest, RejectsInputsWhichDifferFromHeight) {
+  for (const auto &[height, depth, ni] :
+       {std::array<int, 3>{36, 1, 1}, {36, 1, 0}, {0, 1, 36}, {1, 36, 1}, {-1, 1, -1}}) {
+    StaticShape shape;
+    shape.SetShape(1, height, 0, depth);
+    EXPECT_EQ(WriteAndRead(InputWithWrongHeight(shape, ni)), nullptr)
+        << "height " << height << ", depth " << depth << ", inputs " << ni;
+  }
 }
 
 // Returns an Input layer which is wrapped in the given number of nested
