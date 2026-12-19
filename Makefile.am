@@ -1224,6 +1224,8 @@ check_PROGRAMS += bitvector_test
 endif # !DISABLED_LEGACY_ENGINE
 endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
+check_PROGRAMS += capiexample_c_test
+check_PROGRAMS += capiexample_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
 check_PROGRAMS += convolve_test
@@ -1389,6 +1391,20 @@ endif # !DISABLED_LEGACY_ENGINE
 blobs_test_SOURCES = unittest/blobs_test.cc
 blobs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 blobs_test_LDADD = $(TESS_LIBS)
+
+# Compiled as C and linked with the C++ compiler: libtesseract is a C++
+# library, but the point of this test is that a plain C translation unit can
+# include capi.h and link against it.
+capiexample_c_test_SOURCES = unittest/capiexample_c_test.c
+capiexample_c_test_CPPFLAGS = $(unittest_CPPFLAGS)
+capiexample_c_test_LINK = $(CXXLINK)
+# Not $(TESS_LIBS): that also links libgtest_main, which would provide a second
+# definition of main() next to the one in the test itself.
+capiexample_c_test_LDADD = libtesseract.la $(libarchive_LIBS) $(LEPTONICA_LIBS)
+
+capiexample_test_SOURCES = unittest/capiexample_test.cc
+capiexample_test_CPPFLAGS = $(unittest_CPPFLAGS)
+capiexample_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
 cleanapi_test_SOURCES = unittest/cleanapi_test.cc
 cleanapi_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1579,6 +1595,9 @@ normproto_test_CPPFLAGS = $(unittest_CPPFLAGS)
 normproto_test_LDADD = $(TESS_LIBS)
 
 normstrngs_test_SOURCES = unittest/normstrngs_test.cc
+normstrngs_test_SOURCES += unittest/third_party/utf/rune.c
+normstrngs_test_SOURCES += unittest/util/utf8/unicodetext.cc
+normstrngs_test_SOURCES += unittest/util/utf8/unilib.cc
 normstrngs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 normstrngs_test_LDADD = $(TRAINING_LIBS) $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
 
@@ -1601,6 +1620,9 @@ pagesegmode_test_CPPFLAGS = $(unittest_CPPFLAGS)
 pagesegmode_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 
 pango_font_info_test_SOURCES = unittest/pango_font_info_test.cc
+pango_font_info_test_SOURCES += unittest/third_party/utf/rune.c
+pango_font_info_test_SOURCES += unittest/util/utf8/unicodetext.cc
+pango_font_info_test_SOURCES += unittest/util/utf8/unilib.cc
 pango_font_info_test_CPPFLAGS = $(unittest_CPPFLAGS)
 pango_font_info_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 pango_font_info_test_LDADD += $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
