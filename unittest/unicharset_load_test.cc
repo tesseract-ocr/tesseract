@@ -95,5 +95,14 @@ TEST(UnicharsetLoadTest, AcceptsValidUnicharset) {
   EXPECT_STREQ(unicharset.id_to_unichar(1), "B");
 }
 
+// An illegal byte in an entry which looks like a fragment has the step 0, so
+// the search for the next separator never ended.
+TEST(UnicharsetLoadTest, IllegalUtf8InFragment) {
+  UNICHARSET unicharset;
+  ASSERT_TRUE(LoadUnicharset("3\nA 0 Latin\n|\xff|0|2 0 Latin\n|A|0|2 0 Latin\n", &unicharset));
+  EXPECT_EQ(unicharset.get_fragment(1), nullptr);
+  EXPECT_NE(unicharset.get_fragment(2), nullptr);
+}
+
 } // namespace
 } // namespace tesseract

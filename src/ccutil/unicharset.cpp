@@ -1145,7 +1145,11 @@ CHAR_FRAGMENT *CHAR_FRAGMENT::parse_from_string(const char *string) {
   ptr++; // move to the next character
   int step = 0;
   while ((ptr + step) < (string + len) && *(ptr + step) != kSeparator) {
-    step += UNICHAR::utf8_step(ptr + step);
+    const int char_step = UNICHAR::utf8_step(ptr + step);
+    if (char_step == 0) {
+      return nullptr; // illegal UTF-8, which would never reach the separator
+    }
+    step += char_step;
   }
   if (step == 0 || step > UNICHAR_LEN) {
     return nullptr; // no character for unichar or the character is too long
