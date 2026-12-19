@@ -1320,9 +1320,13 @@ UNICHAR_ID *Classify::BaselineClassifier(TBLOB *Blob,
     return nullptr;
   }
 
-  return Templates->Class[ClassId]
-      ->Config[Results->match[Results->best_match_index].config]
-      .Perm->Ambigs;
+  // Only permanent configs have ambiguities.
+  const ADAPT_CLASS_STRUCT *Class = Templates->Class[ClassId];
+  const int ConfigId = Results->match[Results->best_match_index].config;
+  if (!ConfigIsPermanent(Class, ConfigId)) {
+    return nullptr;
+  }
+  return PermConfigFor(Class, ConfigId)->Ambigs;
 } /* BaselineClassifier */
 
 /*---------------------------------------------------------------------------*/
