@@ -85,8 +85,6 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
   WERD_RES_IT word_res_it_to;
   WERD_RES *word_res;
   WERD_RES_LIST fuzzy_space_words;
-  int16_t new_length;
-  bool prevent_null_wd_fixsp; // DON'T process blobless wds
   int32_t word_index;         // current word
 
   block_res_it.set_to_list(&page_res->block_res_list);
@@ -117,7 +115,8 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
 
         if (!word_res_it_from.at_last()) {
           word_res_it_to = word_res_it_from;
-          prevent_null_wd_fixsp = word_res->word->cblob_list()->empty();
+          // DON'T process blobless wds
+          bool prevent_null_wd_fixsp = word_res->word->cblob_list()->empty();
           if (check_debug_pt(word_res, 60)) {
             debug_fix_space_level.set_value(10);
           }
@@ -155,7 +154,7 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
             fuzzy_space_words.assign_to_sublist(&word_res_it_from, &word_res_it_to);
             fix_fuzzy_space_list(fuzzy_space_words, row_res_it.data()->row,
                                  block_res_it.data()->block);
-            new_length = fuzzy_space_words.length();
+            int16_t new_length = fuzzy_space_words.length();
             word_res_it_from.add_list_before(&fuzzy_space_words);
             for (; !word_res_it_from.at_last() && new_length > 0; new_length--) {
               word_res_it_from.forward();
@@ -209,12 +208,11 @@ void Tesseract::fix_fuzzy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
 void initialise_search(WERD_RES_LIST &src_list, WERD_RES_LIST &new_list) {
   WERD_RES_IT src_it(&src_list);
   WERD_RES_IT new_it(&new_list);
-  WERD_RES *new_wd;
 
   for (src_it.mark_cycle_pt(); !src_it.cycled_list(); src_it.forward()) {
     WERD_RES *src_wd = src_it.data();
     if (!src_wd->combination) {
-      new_wd = WERD_RES::deep_copy(src_wd);
+      WERD_RES *new_wd = WERD_RES::deep_copy(src_wd);
       new_wd->combination = false;
       new_wd->part_of_combo = false;
       new_it.add_after_then_move(new_wd);
@@ -584,7 +582,6 @@ void Tesseract::fix_noisy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
   WERD_RES_LIST current_perm;
   WERD_RES_IT current_perm_it(&current_perm);
   WERD_RES *old_word_res;
-  int16_t current_score;
   bool improved = false;
 
   best_score = fp_eval_word_spacing(best_perm); // default score
@@ -623,7 +620,7 @@ void Tesseract::fix_noisy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
       // current_perm, so it cannot be compared with best_perm.
       break;
     }
-    current_score = fp_eval_word_spacing(current_perm);
+    int16_t current_score = fp_eval_word_spacing(current_perm);
     dump_words(current_perm, current_score, 2, improved);
     if (current_score > best_score) {
       best_perm.clear();

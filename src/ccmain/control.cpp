@@ -1820,7 +1820,6 @@ ACCEPTABLE_WERD_TYPE Tesseract::acceptable_word_string(const UNICHARSET &char_se
   int offset = 0;
   int leading_punct_count;
   int upper_count = 0;
-  int hyphen_pos = -1;
   ACCEPTABLE_WERD_TYPE word_type = AC_UNACCEPTABLE;
 
   if (strlen(lengths) > 20) {
@@ -1854,7 +1853,7 @@ Allow a single hyphen in a lower case word
 - don't trust upper case - I've seen several cases of "H" -> "I-I"
 */
     if (lengths[i] == 1 && s[offset] == '-') {
-      hyphen_pos = i;
+      int hyphen_pos = i;
       offset += lengths[i++];
       if (s[offset] != '\0') {
         while ((s[offset] != '\0') && char_set.get_islower(s + offset, lengths[i])) {
