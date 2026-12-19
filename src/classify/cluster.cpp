@@ -1916,8 +1916,6 @@ int32_t MergeClusters(int16_t N, PARAM_DESC ParamDesc[], int32_t n1, int32_t n2,
  */
 static void ComputePrototypes(CLUSTERER *Clusterer, CLUSTERCONFIG *Config) {
   LIST ClusterStack = NIL_LIST;
-  CLUSTER *Cluster;
-  PROTOTYPE *Prototype;
 
   // use a stack to keep track of clusters waiting to be processed
   // initially the only cluster on the stack is the root cluster
@@ -1930,9 +1928,9 @@ static void ComputePrototypes(CLUSTERER *Clusterer, CLUSTERCONFIG *Config) {
     // remove the next cluster to be analyzed from the stack
     // try to make a prototype from the cluster
     // if successful, put it on the proto list, else split the cluster
-    Cluster = reinterpret_cast<CLUSTER *>(ClusterStack->first_node());
+    CLUSTER *Cluster = reinterpret_cast<CLUSTER *>(ClusterStack->first_node());
     ClusterStack = pop(ClusterStack);
-    Prototype = MakePrototype(Clusterer, Config, Cluster);
+    PROTOTYPE *Prototype = MakePrototype(Clusterer, Config, Cluster);
     if (Prototype != nullptr) {
       Clusterer->ProtoList = push(Clusterer->ProtoList, Prototype);
     } else {
@@ -2650,14 +2648,6 @@ static BUCKETS *GetBuckets(CLUSTERER *clusterer, DISTRIBUTION Distribution, uint
  */
 static BUCKETS *MakeBuckets(DISTRIBUTION Distribution, uint32_t SampleCount, double Confidence) {
   const DENSITYFUNC DensityFunction[] = {NormalDensity, UniformDensity, UniformDensity};
-  int i, j;
-  double BucketProbability;
-  double NextBucketBoundary;
-  double Probability;
-  double ProbabilityDelta;
-  double LastProbDensity;
-  double ProbDensity;
-  uint16_t CurrentBucket;
 
   // allocate memory needed for data structure
   auto Buckets = new BUCKETS(OptimumNumberOfBuckets(SampleCount));
@@ -2674,21 +2664,19 @@ static BUCKETS *MakeBuckets(DISTRIBUTION Distribution, uint32_t SampleCount, dou
   constexpr bool Symmetrical = true;
   if (Symmetrical) {
     // allocate buckets so that all have approx. equal probability
-    BucketProbability = 1.0 / static_cast<double>(Buckets->NumberOfBuckets);
+    double BucketProbability = 1.0 / static_cast<double>(Buckets->NumberOfBuckets);
 
     // distribution is symmetric so fill in upper half then copy
-    CurrentBucket = Buckets->NumberOfBuckets / 2;
-    if (Odd(Buckets->NumberOfBuckets)) {
-      NextBucketBoundary = BucketProbability / 2;
-    } else {
-      NextBucketBoundary = BucketProbability;
-    }
+    uint16_t CurrentBucket = Buckets->NumberOfBuckets / 2;
+    double NextBucketBoundary =
+        Odd(Buckets->NumberOfBuckets) ? BucketProbability / 2 : BucketProbability;
 
-    Probability = 0.0;
-    LastProbDensity = (*DensityFunction[static_cast<int>(Distribution)])(BUCKETTABLESIZE / 2);
-    for (i = BUCKETTABLESIZE / 2; i < BUCKETTABLESIZE; i++) {
-      ProbDensity = (*DensityFunction[static_cast<int>(Distribution)])(i + 1);
-      ProbabilityDelta = Integral(LastProbDensity, ProbDensity, 1.0);
+    double Probability = 0.0;
+    double LastProbDensity =
+        (*DensityFunction[static_cast<int>(Distribution)])(BUCKETTABLESIZE / 2);
+    for (int i = BUCKETTABLESIZE / 2; i < BUCKETTABLESIZE; i++) {
+      double ProbDensity = (*DensityFunction[static_cast<int>(Distribution)])(i + 1);
+      double ProbabilityDelta = Integral(LastProbDensity, ProbDensity, 1.0);
       Probability += ProbabilityDelta;
       if (Probability > NextBucketBoundary) {
         if (CurrentBucket < Buckets->NumberOfBuckets - 1) {
@@ -2704,12 +2692,12 @@ static BUCKETS *MakeBuckets(DISTRIBUTION Distribution, uint32_t SampleCount, dou
     Buckets->ExpectedCount[CurrentBucket] += static_cast<float>((0.5 - Probability) * SampleCount);
 
     // copy upper half of distribution to lower half
-    for (i = 0, j = BUCKETTABLESIZE - 1; i < j; i++, j--) {
+    for (int i = 0, j = BUCKETTABLESIZE - 1; i < j; i++, j--) {
       Buckets->Bucket[i] = Mirror(Buckets->Bucket[j], Buckets->NumberOfBuckets);
     }
 
     // copy upper half of expected counts to lower half
-    for (i = 0, j = Buckets->NumberOfBuckets - 1; i <= j; i++, j--) {
+    for (int i = 0, j = Buckets->NumberOfBuckets - 1; i <= j; i++, j--) {
       Buckets->ExpectedCount[i] += Buckets->ExpectedCount[j];
     }
   }
@@ -2731,7 +2719,6 @@ static BUCKETS *MakeBuckets(DISTRIBUTION Distribution, uint32_t SampleCount, dou
  */
 static uint16_t OptimumNumberOfBuckets(uint32_t SampleCount) {
   uint8_t Last, Next;
-  float Slope;
 
   if (SampleCount < kCountTable[0]) {
     return kBucketsTable[0];
@@ -2739,8 +2726,8 @@ static uint16_t OptimumNumberOfBuckets(uint32_t SampleCount) {
 
   for (Last = 0, Next = 1; Next < LOOKUPTABLESIZE; Last++, Next++) {
     if (SampleCount <= kCountTable[Next]) {
-      Slope = static_cast<float>(kBucketsTable[Next] - kBucketsTable[Last]) /
-              static_cast<float>(kCountTable[Next] - kCountTable[Last]);
+      float Slope = static_cast<float>(kBucketsTable[Next] - kBucketsTable[Last]) /
+                    static_cast<float>(kCountTable[Next] - kCountTable[Last]);
       return (
           static_cast<uint16_t>(kBucketsTable[Last] + Slope * (SampleCount - kCountTable[Last])));
     }
@@ -2997,14 +2984,13 @@ static uint16_t UniformBucket(PARAM_DESC *ParamDesc, float x, float Mean, float 
  * @return true if samples match distribution, false otherwise
  */
 static bool DistributionOK(BUCKETS *Buckets) {
-  float FrequencyDifference;
   float TotalDifference;
   int i;
 
   // compute how well the histogram matches the expected histogram
   TotalDifference = 0.0;
   for (i = 0; i < Buckets->NumberOfBuckets; i++) {
-    FrequencyDifference = Buckets->Count[i] - Buckets->ExpectedCount[i];
+    float FrequencyDifference = Buckets->Count[i] - Buckets->ExpectedCount[i];
     TotalDifference += (FrequencyDifference * FrequencyDifference) / Buckets->ExpectedCount[i];
   }
 
@@ -3116,10 +3102,7 @@ static double Solve(SOLVEFUNC Function, void *FunctionParams, double InitialGues
   constexpr double DELTARATIO = 0.1;
   double x;
   double f;
-  double Slope;
   double Delta;
-  double NewDelta;
-  double xDelta;
   double LastPosX, LastNegX;
 
   x = InitialGuess;
@@ -3136,15 +3119,15 @@ static double Solve(SOLVEFUNC Function, void *FunctionParams, double InitialGues
     }
 
     // compute the approx. slope of f(x) at the current point
-    Slope = ((*Function)(static_cast<CHISTRUCT *>(FunctionParams), x + Delta) - f) / Delta;
+    double Slope = ((*Function)(static_cast<CHISTRUCT *>(FunctionParams), x + Delta) - f) / Delta;
 
     // compute the next solution guess */
-    xDelta = f / Slope;
+    double xDelta = f / Slope;
     x -= xDelta;
 
     // reduce the delta used for computing slope to be a fraction of
     // the amount moved to get to the new guess
-    NewDelta = Abs(xDelta) * DELTARATIO;
+    double NewDelta = Abs(xDelta) * DELTARATIO;
     if (NewDelta < Delta) {
       Delta = NewDelta;
     }
@@ -3221,10 +3204,8 @@ static bool MultipleCharSamples(CLUSTERER *Clusterer, CLUSTER *Cluster, float Ma
   static std::vector<uint8_t> CharFlags;
   LIST SearchState;
   SAMPLE *Sample;
-  int32_t CharID;
   int32_t NumCharInCluster;
   int32_t NumIllegalInCluster;
-  float PercentIllegal;
 
   // initial estimate assumes that no illegal chars exist in the cluster
   NumCharInCluster = Cluster->SampleCount;
@@ -3241,7 +3222,7 @@ static bool MultipleCharSamples(CLUSTERER *Clusterer, CLUSTER *Cluster, float Ma
   // find each sample in the cluster and check if we have seen it before
   InitSampleSearch(SearchState, Cluster);
   while ((Sample = NextSample(&SearchState)) != nullptr) {
-    CharID = Sample->CharID;
+    int32_t CharID = Sample->CharID;
     if (CharFlags[CharID] == 0) {
       CharFlags[CharID] = true;
     } else {
@@ -3250,7 +3231,7 @@ static bool MultipleCharSamples(CLUSTERER *Clusterer, CLUSTER *Cluster, float Ma
         CharFlags[CharID] = ILLEGAL_CHAR;
       }
       NumCharInCluster--;
-      PercentIllegal = static_cast<float>(NumIllegalInCluster) / NumCharInCluster;
+      float PercentIllegal = static_cast<float>(NumIllegalInCluster) / NumCharInCluster;
       if (PercentIllegal > MaxIllegal) {
         destroy(SearchState);
         return true;
