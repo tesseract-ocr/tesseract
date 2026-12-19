@@ -138,8 +138,8 @@ void Tesseract::make_reject_map(WERD_RES *word, int16_t pass) {
         word->reject_map.rej_word_contains_blanks();
       }
 
-      WERD_CHOICE *best_choice = word->best_choice;
       if (rej_use_good_perm) {
+        WERD_CHOICE *best_choice = word->best_choice;
         if ((best_choice->permuter() == SYSTEM_DAWG_PERM ||
              best_choice->permuter() == FREQ_DAWG_PERM ||
              best_choice->permuter() == USER_DAWG_PERM) &&
@@ -608,7 +608,6 @@ void Tesseract::flip_hyphens(WERD_RES *word_res) {
   int prev_right = -9999;
   int next_left;
   TBOX out_box;
-  float aspect_ratio;
 
   if (tessedit_lower_flip_hyphen <= 1) {
     return;
@@ -627,7 +626,7 @@ void Tesseract::flip_hyphens(WERD_RES *word_res) {
     // Don't touch small or touching blobs - it is too dangerous.
     if ((out_box.width() > 8 * word_res->denorm.x_scale()) && (out_box.left() > prev_right) &&
         (out_box.right() < next_left)) {
-      aspect_ratio = out_box.width() / static_cast<float>(out_box.height());
+      float aspect_ratio = out_box.width() / static_cast<float>(out_box.height());
       if (word_res->uch_set->eq(best_choice->unichar_id(i), ".")) {
         if (aspect_ratio >= tessedit_upper_flip_hyphen &&
             word_res->uch_set->contains_unichar_id(unichar_dash) &&
