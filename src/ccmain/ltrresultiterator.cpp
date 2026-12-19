@@ -154,7 +154,8 @@ float LTRResultIterator::Confidence(PageIteratorLevel level) const {
       break;
     case RIL_SYMBOL:
       best_choice = res_it.word()->best_choice;
-      if (best_choice != nullptr) {
+      // A word without symbols has no confidence for a symbol.
+      if (best_choice != nullptr && static_cast<unsigned>(blob_index_) < best_choice->length()) {
         mean_certainty = best_choice->certainty(blob_index_);
         certainty_count = 1;
       }
