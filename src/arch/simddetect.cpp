@@ -539,7 +539,10 @@ void SIMDDetect::Update() {
   (void)GetDetector();
   // Select code for calculation of dot product based on the
   // value of the config variable if that value is not empty.
-  const char *dotproduct_method = "generic";
+  // This function is called for each model which is loaded, so the variable
+  // must keep a value which selects the same code again. An unsupported value
+  // is ignored like "auto".
+  const char *dotproduct_method = "auto";
   if (dotproduct == "auto") {
     // Automatic detection. Nothing to be done.
   } else if (dotproduct == "generic") {
@@ -577,6 +580,7 @@ void SIMDDetect::Update() {
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
   } else if (dotproduct == "accelerate") {
     SetDotProduct(DotProductAccelerate, IntSimdMatrix::intSimdMatrix);
+    dotproduct_method = "accelerate";
 #endif
 #if defined(HAVE_NEON) || defined(__aarch64__)
   } else if (dotproduct == "neon" && neon_available_) {
