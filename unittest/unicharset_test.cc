@@ -176,4 +176,20 @@ TEST(UnicharsetTest, SpaceDelimited) {
   EXPECT_FALSE(u.IsSpaceDelimited(u.unichar_to_id("\u4e2d")));
 }
 
+TEST(UnicharsetTest, HasDottedScript) {
+  UNICHARSET u;
+  u.unichar_insert("a");
+  u.set_script(u.unichar_to_id("a"), "Latin");
+  EXPECT_FALSE(u.HasDottedScript());
+  // A language name does not matter, only the script of the characters.
+  for (const char *script : {"Arabic", "Syriac", "Thaana"}) {
+    UNICHARSET d;
+    d.unichar_insert("a");
+    d.set_script(d.unichar_to_id("a"), "Latin");
+    d.unichar_insert("b");
+    d.set_script(d.unichar_to_id("b"), script);
+    EXPECT_TRUE(d.HasDottedScript()) << script;
+  }
+}
+
 } // namespace tesseract

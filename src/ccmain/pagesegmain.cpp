@@ -185,6 +185,11 @@ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract
   bool splitting = pageseg_devanagari_split_strategy != ShiroRekhaSplitter::NO_SPLIT;
   bool cjk_mode = textord_use_cjk_fp_model;
 
+  bool dotted_script = unicharset.HasDottedScript();
+  for (auto *lang : sub_langs_) {
+    dotted_script = dotted_script || lang->unicharset.HasDottedScript();
+  }
+  textord_.set_dotted_script(dotted_script);
   textord_.TextordPage(pageseg_mode, reskew_, width, height, pix_binary_, pix_thresholds_,
                        pix_grey_, splitting || cjk_mode, &diacritic_blobs, blocks, &to_blocks, &gradient_);
   return auto_page_seg_ret_val;
