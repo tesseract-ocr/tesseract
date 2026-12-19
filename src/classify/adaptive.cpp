@@ -217,7 +217,8 @@ static int MapFontinfoId(int font_id, const std::vector<int> &font_id_map) {
  * @param font_id_map if not nullptr, the font ids of the current classifier
  *        for the font ids of the classifier which saved the class. They
  *        replace the font ids of the configs.
- * @return Ptr to new adapted class.
+ * @return Ptr to new adapted class, or nullptr if the file is truncated or
+ *         has invalid data.
  *
  * @note Globals: none
  */
@@ -234,7 +235,7 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp, const std::vector<int> *font_id_
   // allocations first or the clobbering leaks them.
   FreeBitVector(Class->PermProtos);
   FreeBitVector(Class->PermConfigs);
-  fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  bool ok = fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1) == 1;
   // The read above overwrote every member with file bytes, including the
   // pointer-bearing ones (the TempProtos list and the Config[] union
   // pointers). The destructor unconditionally destroys all MAX_NUM_CONFIGS
@@ -249,8 +250,13 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp, const std::vector<int> *font_id_
   // then read in the definitions of the permanent protos and configs
   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
-  fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
-  fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  zero_all_bits(Class->PermProtos, WordsInVectorOfSize(MAX_NUM_PROTOS));
+  zero_all_bits(Class->PermConfigs, WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  ok = ok &&
+       fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS)) ==
+           WordsInVectorOfSize(MAX_NUM_PROTOS) &&
+       fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS)) ==
+           WordsInVectorOfSize(MAX_NUM_CONFIGS);
   // The loop above activated the Temp member of every Config[] union slot.
   // For slots the file marks permanent, activate the (aliased) Perm member so
   // the destructor reads the active union member rather than an inactive one.
@@ -261,36 +267,59 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp, const std::vector<int> *font_id_
   }
 
   // then read in the list of temporary protos
-  fp->FRead(&NumTempProtos, sizeof(int), 1);
-  if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  ok = ok && fp->FRead(&NumTempProtos, sizeof(int), 1) == 1;
+  if (!ok || NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
     tprintf("Bad read of adapted class!\n");
     delete Class;
     return nullptr;
   }
   for (i = 0; i < NumTempProtos; i++) {
     auto TempProto = new TEMP_PROTO_STRUCT;
-    fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+    ok = fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1) == 1;
     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+    if (!ok) {
+      tprintf("Bad read of adapted class!\n");
+      delete Class;
+      return nullptr;
+    }
   }
 
   // then read in the adapted configs
-  fp->FRead(&NumConfigs, sizeof(int), 1);
+  ok = fp->FRead(&NumConfigs, sizeof(int), 1) == 1;
   // NumConfigs is used as a loop bound that writes into the fixed-size
   // Config[] array, so reject a corrupt or malicious file instead of
   // writing out of bounds.
-  if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  if (!ok || NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
     tprintf("Bad read of adapted class!\n");
     delete Class;
     return nullptr;
   }
+  // A new temporary config takes the next free slot of Config[]. If that were
+  // marked as permanent, the destructor would delete it as a permanent one.
+  for (i = NumConfigs; i < MAX_NUM_CONFIGS; i++) {
+    if (test_bit(Class->PermConfigs, i)) {
+      tprintf("Bad read of adapted class (permanent config %d of %d)!\n", i, NumConfigs);
+      delete Class;
+      return nullptr;
+    }
+  }
   for (i = 0; i < NumConfigs; i++) {
-    int *font_id;
+    int *font_id = nullptr;
     if (test_bit(Class->PermConfigs, i)) {
       Class->Config[i].Perm = ReadPermConfig(fp);
-      font_id = &Class->Config[i].Perm->FontinfoId;
+      if (Class->Config[i].Perm != nullptr) {
+        font_id = &Class->Config[i].Perm->FontinfoId;
+      }
     } else {
       Class->Config[i].Temp = ReadTempConfig(fp);
-      font_id = &Class->Config[i].Temp->FontinfoId;
+      if (Class->Config[i].Temp != nullptr) {
+        font_id = &Class->Config[i].Temp->FontinfoId;
+      }
+    }
+    if (font_id == nullptr) {
+      tprintf("Bad read of adapted class (config %d)!\n", i);
+      delete Class;
+      return nullptr;
     }
     if (font_id_map != nullptr) {
       *font_id = MapFontinfoId(*font_id, *font_id_map);
@@ -352,6 +381,20 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
       delete Templates;
       return nullptr;
     }
+    // The number of configs in the integer class selects the slot for a new
+    // config, so the adapted class must have the same number: no config is
+    // missing before that slot, and the slot is free.
+    const ADAPT_CLASS_STRUCT *Class = Templates->Class[i];
+    const int NumConfigs = Templates->Templates->Class[i]->NumConfigs;
+    for (int j = 0; j < MAX_NUM_CONFIGS; j++) {
+      const bool has_config = ConfigIsPermanent(Class, j) ? PermConfigFor(Class, j) != nullptr
+                                                          : TempConfigFor(Class, j) != nullptr;
+      if (has_config != (j < NumConfigs)) {
+        tprintf("Wrong number of configs in adapted templates (class %u)!\n", i);
+        delete Templates;
+        return nullptr;
+      }
+    }
   }
   return (Templates);
 } /* ReadAdaptedTemplates */
@@ -362,18 +405,24 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
  * and return a ptr to it.
  *
  * @param fp open file to read permanent config from
- * @return Ptr to new permanent configuration description.
+ * @return Ptr to new permanent configuration description, or nullptr if the
+ *         file is truncated.
  *
  * @note Globals: none
  */
 PERM_CONFIG_STRUCT *ReadPermConfig(TFile *fp) {
-  auto Config = new PERM_CONFIG_STRUCT;
   uint8_t NumAmbigs;
-  fp->FRead(&NumAmbigs, sizeof(NumAmbigs), 1);
+  if (fp->FRead(&NumAmbigs, sizeof(NumAmbigs), 1) != 1) {
+    return nullptr;
+  }
+  auto Config = new PERM_CONFIG_STRUCT;
   Config->Ambigs = new UNICHAR_ID[NumAmbigs + 1];
-  fp->FRead(Config->Ambigs, sizeof(UNICHAR_ID), NumAmbigs);
+  if (fp->FRead(Config->Ambigs, sizeof(UNICHAR_ID), NumAmbigs) != NumAmbigs ||
+      fp->FRead(&(Config->FontinfoId), sizeof(int), 1) != 1) {
+    delete Config;
+    return nullptr;
+  }
   Config->Ambigs[NumAmbigs] = -1;
-  fp->FRead(&(Config->FontinfoId), sizeof(int), 1);
 
   return (Config);
 
@@ -385,16 +434,32 @@ PERM_CONFIG_STRUCT *ReadPermConfig(TFile *fp) {
  * and return a ptr to it.
  *
  * @param fp open file to read temporary config from
- * @return Ptr to new temporary configuration description.
+ * @return Ptr to new temporary configuration description, or nullptr if the
+ *         file is truncated or has invalid data.
  *
  * @note Globals: none
  */
 TEMP_CONFIG_STRUCT *ReadTempConfig(TFile *fp) {
   auto Config = new TEMP_CONFIG_STRUCT;
-  fp->FRead(Config, sizeof(TEMP_CONFIG_STRUCT), 1);
+  const size_t ReadCount = fp->FRead(Config, sizeof(TEMP_CONFIG_STRUCT), 1);
+  // The read above overwrote the pointer with file bytes, so reset it before
+  // the destructor can use it.
+  Config->Protos = nullptr;
+  // MaxProtoId bounds the proto ids which are looked up in Protos, so it must
+  // be a bit of that vector.
+  if (ReadCount != 1 || Config->ProtoVectorSize > WordsInVectorOfSize(MAX_NUM_PROTOS) ||
+      Config->MaxProtoId < 0 ||
+      static_cast<size_t>(Config->MaxProtoId) >= Config->ProtoVectorSize * BITSINLONG) {
+    delete Config;
+    return nullptr;
+  }
 
   Config->Protos = NewBitVector(Config->ProtoVectorSize * BITSINLONG);
-  fp->FRead(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize);
+  if (fp->FRead(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize) !=
+      Config->ProtoVectorSize) {
+    delete Config;
+    return nullptr;
+  }
 
   return (Config);
 

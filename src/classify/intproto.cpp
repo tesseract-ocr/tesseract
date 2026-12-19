@@ -709,6 +709,18 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     return nullptr;
   }
 
+  // Each class pruner covers CLASSES_PER_CP classes. ClassPruner sizes its
+  // arrays from NumClasses, but writes the scores of all class pruners, and
+  // a class without a class pruner would use a nullptr. The class pruners of
+  // versions before 2 are converted below.
+  if (version_id >= 2 &&
+      Templates->NumClassPruners != (Templates->NumClasses + CLASSES_PER_CP - 1) / CLASSES_PER_CP) {
+    tprintf("Error: wrong number of class pruners in inttemp: NumClassPruners=%u, NumClasses=%u\n",
+            Templates->NumClassPruners, Templates->NumClasses);
+    delete Templates;
+    return nullptr;
+  }
+
   if (version_id < 3) {
     MaxNumConfigs = OLD_MAX_NUM_CONFIGS;
     WerdsPerConfigVec = OLD_WERDS_PER_CONFIG_VEC;
@@ -733,6 +745,19 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
         delete Templates;
         return nullptr;
       }
+    }
+    // The classes must be contiguous after the empty class 0 was added below,
+    // so the file must have each of the ids 1 to NumClasses exactly once.
+    std::vector<bool> seen(Templates->NumClasses + 1);
+    for (unsigned i = 0; i < Templates->NumClasses; i++) {
+      const unsigned id = ClassIdFor[i];
+      if (id == 0 || id > Templates->NumClasses || seen[id]) {
+        tprintf("Error: non-contiguous class ids in inttemp (class id %u, NumClasses=%u)\n", id,
+                Templates->NumClasses);
+        delete Templates;
+        return nullptr;
+      }
+      seen[id] = true;
     }
   }
 
@@ -817,6 +842,8 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     for (unsigned i = 0; i < Templates->NumClassPruners; i++) {
       delete TempClassPruner[i];
     }
+    // The number in the file is the one of the class pruners in the old format.
+    Templates->NumClassPruners = CPrunerIdFor(max_class_id) + 1;
   }
 
   /* then read in each class */
@@ -908,21 +935,6 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     ClassForClassId(Templates, 0) = new INT_CLASS_STRUCT(1);
     ClassForClassId(Templates, 0)->font_set_id = -1;
     Templates->NumClasses++;
-    /* make sure the classes are contiguous */
-    for (unsigned i = 0; i < MAX_NUM_CLASSES; i++) {
-      if (i < Templates->NumClasses) {
-        if (ClassForClassId(Templates, i) == nullptr) {
-          fprintf(stderr, "Non-contiguous class ids in inttemp\n");
-          exit(1);
-        }
-      } else {
-        if (ClassForClassId(Templates, i) != nullptr) {
-          fprintf(stderr, "Class id %u exceeds NumClassesIn (Templates) %u\n", i,
-                  Templates->NumClasses);
-          exit(1);
-        }
-      }
-    }
   }
   if (version_id >= 4) {
     using namespace std::placeholders; // for _1, _2
@@ -937,11 +949,20 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     unused_fontinfo_table.set_clear_callback(std::bind(FontInfoDeleteCallback, _1));
     auto &fontinfo_table = install_font_tables ? this->fontinfo_table_ : unused_fontinfo_table;
     auto &fontset_table = install_font_tables ? this->fontset_table_ : unused_fontset_table;
-    fontinfo_table.read(fp, std::bind(read_info, _1, _2));
-    if (version_id >= 5) {
-      fontinfo_table.read(fp, std::bind(read_spacing_info, _1, _2));
+    bool ok = fontinfo_table.read(fp, std::bind(read_info, _1, _2));
+    if (ok && version_id >= 5) {
+      // The spacing info is read into the same table in a second pass, so it
+      // must have an entry for each font.
+      const int num_fonts = fontinfo_table.size();
+      ok = fontinfo_table.read(fp, std::bind(read_spacing_info, _1, _2)) &&
+           fontinfo_table.size() == num_fonts;
     }
-    fontset_table.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); } );
+    ok = ok && fontset_table.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); });
+    if (!ok) {
+      tprintf("Error: invalid font tables in inttemp\n");
+      delete Templates;
+      return nullptr;
+    }
     if (!install_font_tables && font_id_map != nullptr) {
       // The adapted configs which follow in the file have the font ids of
       // the classifier which saved them.
