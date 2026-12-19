@@ -19,6 +19,7 @@
 #include "matchdefs.h" // for MAX_NUM_CLASSES
 #include "serialis.h" // for TFile
 #include "unicharset.h"
+#include "ambigs.h" // for UnicharAmbigs
 
 #include <cstdio>
 #include <cstring>
@@ -102,6 +103,31 @@ TEST(UnicharsetLoadTest, IllegalUtf8InFragment) {
   ASSERT_TRUE(LoadUnicharset("3\nA 0 Latin\n|\xff|0|2 0 Latin\n|A|0|2 0 Latin\n", &unicharset));
   EXPECT_EQ(unicharset.get_fragment(1), nullptr);
   EXPECT_NE(unicharset.get_fragment(2), nullptr);
+}
+
+// The unicharset cannot store a replacement with more than UNICHAR_LEN bytes.
+// Such an ambiguity must be ignored. It got an invalid id, which was used as
+// an index for a write.
+TEST(UnicharsetLoadTest, IgnoresTooLongAmbiguity) {
+  const char *entries = "3\na 0 Latin\nb 0 Latin\n\U0001d400 0 Latin\n";
+  UNICHARSET unicharset, encoder_set;
+  ASSERT_TRUE(LoadUnicharset(entries, &unicharset));
+  ASSERT_TRUE(LoadUnicharset(entries, &encoder_set));
+  UnicharAmbigs ambigs;
+  ambigs.InitUnicharAmbigs(unicharset, true);
+  std::string text = "v2\na ";
+  for (int i = 0; i < 8; ++i) {
+    text += "\U0001d400"; // 4 bytes each
+  }
+  text += " 1\nb aa 1\n";
+  TFile fp;
+  ASSERT_TRUE(fp.Open(text.data(), text.size()));
+  ambigs.LoadUnicharAmbigs(encoder_set, &fp, 0, true, &unicharset);
+  EXPECT_EQ(ambigs.replace_ambigs()[0], nullptr);
+  EXPECT_NE(ambigs.replace_ambigs()[1], nullptr);
+  // Only the valid replacement was added.
+  EXPECT_EQ(unicharset.size(), 4u);
+  EXPECT_TRUE(unicharset.get_isngram(unicharset.unichar_to_id("aa")));
 }
 
 } // namespace

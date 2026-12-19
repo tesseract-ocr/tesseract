@@ -369,6 +369,12 @@ bool UnicharAmbigs::InsertIntoTable(UnicharAmbigsVector &table, int test_ambig_p
                                     UNICHAR_ID *test_unichar_ids, int replacement_ambig_part_size,
                                     const std::string &replacement_string, int type, AmbigSpec *ambig_spec,
                                     UNICHARSET *unicharset) {
+  // The unicharset cannot store an ngram with more than UNICHAR_LEN bytes, so
+  // there would be no valid id for it.
+  if (replacement_string.size() > UNICHAR_LEN) {
+    delete ambig_spec;
+    return false;
+  }
   ambig_spec->type = static_cast<AmbigType>(type);
   if (test_ambig_part_size == 1 && replacement_ambig_part_size == 1 &&
       unicharset->to_lower(test_unichar_ids[0]) ==
