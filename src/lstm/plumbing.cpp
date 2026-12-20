@@ -18,6 +18,8 @@
 
 #include "plumbing.h"
 
+#include "tprintf.h"
+
 #include <limits>
 
 #include <utility> // for std::move
@@ -228,6 +230,21 @@ bool Plumbing::DeSerialize(TFile *fp) {
   }
   // Reject unreasonably large network stacks.
   if (size > 10000) {
+    return false;
+  }
+  // Each nested Plumbing is read, used and deleted recursively, so a model
+  // must not be able to choose the depth of the recursion.
+  static thread_local int depth = 0;
+  struct DepthCounter {
+    DepthCounter() {
+      ++depth;
+    }
+    ~DepthCounter() {
+      --depth;
+    }
+  } depth_counter;
+  if (depth > kMaxNetworkNestingDepth) {
+    tprintf("Error: network with more than %d nested levels\n", kMaxNetworkNestingDepth);
     return false;
   }
   // Reject empty stacks: XScaleFactor, CacheXScaleFactor and other methods

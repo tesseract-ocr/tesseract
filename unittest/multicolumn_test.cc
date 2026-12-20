@@ -224,6 +224,76 @@ class MultiColumnTest : public testing::Test {
     } while (it->Next(RIL_PARA));
   }
 
+  // Counts the text lines of the recognised page whose centre lies between
+  // the x coordinates |left| and |right| of the image: those which are
+  // upright in the image, and those which are upside down.
+  void CountLines(int left, int right, int *upright, int *upside_down) {
+    *upright = 0;
+    *upside_down = 0;
+    std::unique_ptr<ResultIterator> it(api_.GetIterator());
+    ASSERT_NE(it, nullptr);
+    do {
+      int line_left, top, line_right, bottom;
+      if (!PTIsTextType(it->BlockType()) ||
+          !it->BoundingBox(RIL_TEXTLINE, &line_left, &top, &line_right,
+                           &bottom)) {
+        continue;
+      }
+      const int centre = (line_left + line_right) / 2;
+      if (centre < left || centre >= right) {
+        continue;
+      }
+      tesseract::Orientation orientation;
+      tesseract::WritingDirection writing_direction;
+      tesseract::TextlineOrder textline_order;
+      float deskew_angle;
+      it->Orientation(&orientation, &writing_direction, &textline_order,
+                      &deskew_angle);
+      if (orientation == ORIENTATION_PAGE_UP) {
+        ++*upright;
+      } else if (orientation == ORIENTATION_PAGE_DOWN) {
+        ++*upside_down;
+      }
+    } while (it->Next(RIL_TEXTLINE));
+  }
+
+  // Returns the test page 8071_093.3B.tif with the text of its last column
+  // turned by 180 degrees in place. The text is first made bolder with a
+  // brick of |hsize| x |vsize| pixels if that is more than one pixel: the
+  // orientation detection finds less in a blob of bold print, where
+  // neighbouring characters touch each other.
+  static Image PageWithLastColumnUpsideDown(int hsize, int vsize) {
+    Image page = ReadImage("8071_093.3B.tif");
+    if (page == nullptr) {
+      return page;
+    }
+    Box *box = boxCreate(kLastColumnLeft, kLastColumnTop, kLastColumnWidth,
+                         kLastColumnHeight);
+    Image text = pixClipRectangle(page, box, nullptr);
+    boxDestroy(&box);
+    if (text != nullptr && (hsize > 1 || vsize > 1)) {
+      Image bold = pixDilateBrick(nullptr, text, hsize, vsize);
+      text.destroy();
+      text = bold;
+    }
+    if (text != nullptr) {
+      Image turned = pixRotate180(nullptr, text);
+      text.destroy();
+      pixRasterop(page, kLastColumnLeft, kLastColumnTop, kLastColumnWidth,
+                  kLastColumnHeight, PIX_SRC, turned, 0, 0);
+      turned.destroy();
+    }
+    return page;
+  }
+
+  // The text of the last column of the test page 8071_093.3B.tif, and the
+  // gutter on its left at which the page is split.
+  static constexpr int kLastColumnLeft = 2405;
+  static constexpr int kLastColumnTop = 150;
+  static constexpr int kLastColumnWidth = 660;
+  static constexpr int kLastColumnHeight = 1680;
+  static constexpr int kLastGutter = 2394;
+
   FriendlyTessBaseAPI api_;
   std::string last_text_;
   int last_columns_ = 0;
@@ -299,6 +369,80 @@ TEST_F(MultiColumnTest, GeometryOfPageUpsideDown) {
   const size_t heading = last_text_.find("sighed");
   ASSERT_NE(heading, std::string::npos);
   EXPECT_LT(heading, last_text_.size() / 10);
+#endif
+}
+
+// The orientation of each column is detected on its own, as a page can have
+// parts with different orientations. A column which is not sure of its
+// orientation must not be left upright for that on a page which is upside
+// down: it takes the orientation of the columns before it which are sure,
+// and it is recognised with the opposite orientation too if its words are
+// poor.
+// Here two of the three parts into which the page is split have too few
+// characters for the orientation detection, with the number which is
+// required raised. On the page which is upside down the first one is
+// recognised upright and then upside down, and the last one takes the
+// orientation of the one in the middle.
+TEST_F(MultiColumnTest, PageWithUnsureColumns) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // The orientation detection needs the legacy engine.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
+  api_.SetPageSegMode(tesseract::PSM_AUTO_OSD);
+  ASSERT_TRUE(api_.SetVariable("min_characters_to_try", "2000"));
+  for (bool upside_down : {false, true}) {
+    const std::string name = upside_down ? "page upside down" : "page upright";
+    Image pix = ReadImage("8071_093.3B.tif");
+    ASSERT_TRUE(pix);
+    if (upside_down) {
+      Image upright = pix;
+      pix = pixRotate180(nullptr, upright);
+      upright.destroy();
+    }
+    Recognise(pix, name, "1");
+    ASSERT_EQ(last_columns_, 3) << name;
+    int num_upright, num_upside_down;
+    CountLines(0, INT_MAX, &num_upright, &num_upside_down);
+    EXPECT_GT(upside_down ? num_upside_down : num_upright, 100) << name;
+    EXPECT_EQ(upside_down ? num_upright : num_upside_down, 0) << name;
+    // Words of the first and of the last column of the page.
+    EXPECT_NE(last_text_.find("sighed"), std::string::npos) << name;
+    EXPECT_NE(last_text_.find("tricycle"), std::string::npos) << name;
+  }
+#endif
+}
+
+// A column which really is upside down on an upright page must be found,
+// and the other columns must stay upright. With bold print the orientation
+// detection is not sure of it from the blobs which it tries for a page: it
+// needs all blobs of the column, or (with still bolder print) it is not sure
+// even then, and the words tell that the column is upside down.
+TEST_F(MultiColumnTest, ColumnUpsideDown) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // The orientation detection needs the legacy engine.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
+  api_.SetPageSegMode(tesseract::PSM_AUTO_OSD);
+  for (int vsize : {1, 2, 3}) {
+    const int hsize = vsize > 1 ? 3 : 1;
+    const std::string name = "column upside down, bold " +
+                             std::to_string(hsize) + "x" +
+                             std::to_string(vsize);
+    Recognise(PageWithLastColumnUpsideDown(hsize, vsize), name, "1");
+    ASSERT_EQ(last_columns_, 3) << name;
+    int num_upright, num_upside_down;
+    CountLines(kLastGutter, INT_MAX, &num_upright, &num_upside_down);
+    EXPECT_EQ(num_upright, 0) << name;
+    EXPECT_GE(num_upside_down, 30) << name;
+    CountLines(0, kLastGutter, &num_upright, &num_upside_down);
+    EXPECT_GT(num_upright, 60) << name;
+    EXPECT_EQ(num_upside_down, 0) << name;
+    // Words of the first and of the last column of the page.
+    EXPECT_NE(last_text_.find("sighed"), std::string::npos) << name;
+    EXPECT_NE(last_text_.find("tricycle"), std::string::npos) << name;
+  }
 #endif
 }
 

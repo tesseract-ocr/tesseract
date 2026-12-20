@@ -41,8 +41,6 @@ GAPMAP::GAPMAP(     // Constructor
   TBOX blob_box;
   TBOX prev_blob_box;
   int16_t gap_width;
-  int16_t start_of_row;
-  int16_t end_of_row;
   STATS xht_stats(0, 127);
   int16_t min_quantum;
   int16_t max_quantum;
@@ -65,8 +63,8 @@ GAPMAP::GAPMAP(     // Constructor
       total_rows++;
       xht_stats.add(static_cast<int32_t>(floor(row->xheight + 0.5)), 1);
       blob_it.set_to_list(row->blob_list());
-      start_of_row = blob_it.data()->bounding_box().left();
-      end_of_row = blob_it.data_relative(-1)->bounding_box().right();
+      int16_t start_of_row = blob_it.data()->bounding_box().left();
+      int16_t end_of_row = blob_it.data_relative(-1)->bounding_box().right();
       if (min_left > start_of_row) {
         min_left = start_of_row;
       }

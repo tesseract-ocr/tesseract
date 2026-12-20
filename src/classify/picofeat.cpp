@@ -102,8 +102,20 @@ void ConvertSegmentToPicoFeat(FPOINT *Start, FPOINT *End, FEATURE_SET FeatureSet
 
   Angle = NormalizedAngleFrom(Start, End, 1.0);
   Length = DistanceBetween(*Start, *End);
-  NumFeatures = static_cast<int>(floor(Length / classify_pico_feature_length + 0.5));
-  if (NumFeatures < 1) {
+  // classify_pico_feature_length can be set to any value by a config file.
+  // A feature set holds at most MAX_PICO_FEATURES features, so never make
+  // more than that from a single segment. Check the parameter before the
+  // division instead of limiting the quotient: this also avoids a division
+  // by zero and a quotient which does not fit an int.
+  const double FeatureLength = classify_pico_feature_length;
+  if (FeatureLength > Length / MAX_PICO_FEATURES) {
+    NumFeatures = static_cast<int>(floor(Length / FeatureLength + 0.5));
+    if (NumFeatures < 1) {
+      NumFeatures = 1;
+    }
+  } else if (FeatureLength > 0) {
+    NumFeatures = MAX_PICO_FEATURES;
+  } else {
     NumFeatures = 1;
   }
 

@@ -498,11 +498,12 @@ void DENORM::XHeightRange(int unichar_id, const UNICHARSET &unicharset, const TB
   top -= bln_yshift;
   int height = top - kBlnBaselineOffset;
   double min_height = min_top - kBlnBaselineOffset - tolerance;
-  double max_height = max_top - kBlnBaselineOffset + tolerance;
 
   // We shouldn't try calculations if the characters are very short (for example
-  // for punctuation).
-  if (min_height > kBlnXHeight / 8 && height > 0) {
+  // for punctuation), or if the unicharset has an empty top range
+  // (max_top < min_top), as max_height could then be zero or negative.
+  double max_height = max_top - kBlnBaselineOffset + tolerance;
+  if (min_height > kBlnXHeight / 8 && max_height >= min_height && height > 0) {
     float result = height * kBlnXHeight * yscale / min_height;
     *max_xht = result + kFinalPixelTolerance;
     result = height * kBlnXHeight * yscale / max_height;

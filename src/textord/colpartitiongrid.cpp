@@ -334,17 +334,19 @@ int ColPartitionGrid::ComputeTotalOverlap(ColPartitionGrid **overlap_grid) {
     for (n_it.mark_cycle_pt(); !n_it.cycled_list(); n_it.forward()) {
       const TBOX &n_box = n_it.data()->bounding_box();
       int overlap = n_box.intersection(part_box).area();
-      if (overlap > 0 && overlap_grid != nullptr) {
-        if (*overlap_grid == nullptr) {
-          *overlap_grid = new ColPartitionGrid(gridsize(), bleft(), tright());
-        }
-        (*overlap_grid)->InsertBBox(true, true, n_it.data()->ShallowCopy());
-        if (!any_part_overlap) {
-          (*overlap_grid)->InsertBBox(true, true, part->ShallowCopy());
-        }
+      if (overlap > 0) {
+        any_part_overlap = true;
       }
-      any_part_overlap = true;
       total_overlap += overlap;
+    }
+    // Overlap is symmetric, so every overlapped neighbour is added when it is
+    // visited as part. Adding a copy of it here as well would put a partition
+    // in the overlap_grid once for each partition that it overlaps.
+    if (any_part_overlap && overlap_grid != nullptr) {
+      if (*overlap_grid == nullptr) {
+        *overlap_grid = new ColPartitionGrid(gridsize(), bleft(), tright());
+      }
+      (*overlap_grid)->InsertBBox(true, true, part->ShallowCopy());
     }
   }
   return total_overlap;
@@ -357,6 +359,9 @@ void ColPartitionGrid::FindOverlappingPartitions(const TBOX &box,
                                                  const ColPartition *not_this,
                                                  ColPartition_CLIST *parts) {
   ColPartitionGridSearch rsearch(this);
+  // A partition is in every grid cell that its box covers, so without unique
+  // mode the search would return it once for each of those cells.
+  rsearch.SetUniqueMode(true);
   rsearch.StartRectSearch(box);
   ColPartition *part;
   while ((part = rsearch.NextRectSearch()) != nullptr) {

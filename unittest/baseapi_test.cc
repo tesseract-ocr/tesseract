@@ -19,6 +19,7 @@
 #include "tesseractclass.h" // for Tesseract
 
 #include <tesseract/baseapi.h>
+#include <tesseract/ocrclass.h> // for ETEXT_DESC
 #include <tesseract/renderer.h>
 
 #include "gmock/gmock-matchers.h"
@@ -36,6 +37,7 @@
 namespace tesseract {
 
 using ::testing::ContainsRegex;
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -48,6 +50,7 @@ static const char *gt_text[] = {"Hello Google", "\x74\x69\xe1\xba\xbf\x6e\x67",
 
 class FriendlyTessBaseAPI : public tesseract::TessBaseAPI {
   FRIEND_TEST(TesseractTest, LSTMGeometryTest);
+  FRIEND_TEST(TesseractTest, NoWordWithoutSymbolsAfterCancel);
 
 public:
   int FindLines() {
@@ -178,6 +181,29 @@ TEST_F(TesseractTest, ClassificationBudgetTest) {
 #endif
 }
 
+// With matcher_reliable_adaptive_result > 0 the legacy engine can accept the
+// result of the adaptive classifier and then only matches the ambiguities of
+// that result (Classify::AmbigClassifier), which used to write to a nullptr.
+TEST_F(TesseractTest, ReliableAdaptiveResultTest) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because the legacy engine is missing.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_TESSERACT_ONLY) != 0) {
+    // eng.traineddata without legacy model.
+    GTEST_SKIP();
+  }
+  ASSERT_TRUE(api.SetVariable("matcher_reliable_adaptive_result", "1"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  CHECK(src_pix);
+  const std::string text = GetCleanedTextResult(&api, src_pix);
+  src_pix.destroy();
+  EXPECT_FALSE(text.empty());
+#endif
+}
+
 // Test that api.GetComponentImages() will return a set of images for
 // paragraphs even if text recognition was not run.
 TEST_F(TesseractTest, IteratesParagraphsEvenIfNotDetected) {
@@ -301,6 +327,46 @@ TEST_F(TesseractTest, EmptyPageOutputConsistency) {
   delete[] tsv;
 
   blank_pix.destroy();
+}
+
+// Tests that a failed Recognize() is not marked as done, so that the functions
+// which call Recognize() if needed fail too instead of using a missing result.
+TEST_F(TesseractTest, FailedRecognizeNotMarkedDone) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because tessedit_resegment_from_boxes is ignored.
+  GTEST_SKIP();
+#else
+  FriendlyTessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  // A white page with a row of hollow black boxes, so that layout analysis
+  // finds a text line to recognize.
+  Image text_pix = pixCreate(600, 120, 8);
+  CHECK(text_pix);
+  pixSetAll(text_pix);
+  for (int x = 20; x < 560; x += 36) {
+    Box *box = boxCreate(x, 30, 22, 44);
+    pixRenderBox(text_pix, box, 4, L_CLEAR_PIXELS);
+    boxDestroy(&box);
+  }
+  // Resegmenting from boxes fails because there is no box file.
+  EXPECT_TRUE(api.SetVariable("tessedit_resegment_from_boxes", "1"));
+  api.SetImage(text_pix);
+  api.SetInputName("no_such_box_file.tif");
+  EXPECT_EQ(-1, api.Recognize(nullptr));
+  EXPECT_FALSE(api.recognition_done());
+
+  EXPECT_EQ(nullptr, api.GetUTF8Text());
+  EXPECT_EQ(0, api.MeanTextConf());
+  EXPECT_EQ(nullptr, api.AllWordConfidences());
+  EXPECT_EQ(nullptr, api.GetBoxText(0));
+  EXPECT_EQ(nullptr, api.GetUNLVText());
+
+  text_pix.destroy();
+#endif
 }
 
 // Tests that Tesseract gets exactly the right answer on some page numbers.
@@ -716,6 +782,27 @@ TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
   EXPECT_FALSE(api.recognition_done());
   EXPECT_EQ(nullptr, api.GetUTF8Text());
   text_pix.destroy();
+}
+
+// Tests that Init loads the requested languages again if only the first of
+// the previously loaded languages is requested (issue #4777).
+TEST_F(TesseractTest, InitWithFirstOfPreviousLanguages) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "deu");
+  tesseract::TessBaseAPI api;
+  std::vector<std::string> langs;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng+deu"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng", "deu"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "deu+eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("deu", "eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
 }
 
 // Tests that creating training data (the lstm.train config) still works: it
@@ -1153,6 +1240,65 @@ TEST_F(TesseractTest, PAGEXMLNoReadingOrderWithoutText) {
   EXPECT_EQ(count(page_str, "<RegionRefIndexed "), count(page_str, "<TextRegion "));
   // The reading order comes before the regions.
   EXPECT_LT(page_str.find("</ReadingOrder>"), page_str.find("<TextRegion "));
+}
+
+// A word which loses all its blobs as noise in the layout analysis gets a
+// result without symbols. A complete recognition removes such words, but they
+// stayed on the page when the recognition was cancelled or ran out of time.
+// The PAGE renderer then accessed the heap out of bounds in RecalcPolygonline
+// (reported by AddressSanitizer), and the coordinates of the text line and of
+// the region started at 0,0.
+TEST_F(TesseractTest, NoWordWithoutSymbolsAfterCancel) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  ASSERT_TRUE(src_pix) << "Could not read phototest.tif";
+  api.SetImage(src_pix);
+  src_pix.destroy();
+
+  // Take the blobs of the second word of a text line away.
+  ASSERT_EQ(0, api.FindLines());
+  WERD *word = nullptr;
+  BLOCK_IT block_it(api.block_list_);
+  for (block_it.mark_cycle_pt(); word == nullptr && !block_it.cycled_list(); block_it.forward()) {
+    ROW_IT row_it(block_it.data()->row_list());
+    for (row_it.mark_cycle_pt(); word == nullptr && !row_it.cycled_list(); row_it.forward()) {
+      WERD_IT word_it(row_it.data()->word_list());
+      if (word_it.length() > 2) {
+        word = word_it.data_relative(1);
+      }
+    }
+  }
+  ASSERT_NE(word, nullptr);
+  word->cblob_list()->clear();
+
+  // Cancel the recognition at its first word.
+  ETEXT_DESC monitor;
+  monitor.cancel = [](void *, int) { return true; };
+  EXPECT_EQ(-1, api.Recognize(&monitor));
+
+  // All words of the partial result have symbols.
+  std::unique_ptr<ResultIterator> it(api.GetIterator());
+  ASSERT_NE(it, nullptr);
+  int num_words = 0;
+  do {
+    if (!it->Empty(RIL_WORD)) {
+      std::unique_ptr<const char[]> symbol(it->GetUTF8Text(RIL_SYMBOL));
+      EXPECT_TRUE(symbol != nullptr);
+      ++num_words;
+    }
+  } while (it->Next(RIL_WORD));
+  EXPECT_GT(num_words, 2);
+
+  for (const char *level : {"0", "1"}) {
+    api.SetVariable("page_xml_level", level);
+    std::unique_ptr<const char[]> page(api.GetPAGEText(0));
+    ASSERT_TRUE(page != nullptr);
+    const std::string page_str(page.get());
+    EXPECT_NE(page_str.find("<TextLine "), std::string::npos);
+    EXPECT_EQ(page_str.find("<Coords points=\"0,0"), std::string::npos) << page_str;
+  }
 }
 
 // The hOCR lang attribute carries the name the model was loaded under, which

@@ -328,3 +328,13 @@ jobs:
         path: bin/ndebug/${{ steps.cross.outputs.host }}/nsis/tesseract-ocr-*-setup-*.exe
         archive: false
         if-no-files-found: error
+
+    # Upload the software bill of materials (SBOM) for the installer. The
+    # installer includes the same file.
+    - name: Upload SBOM
+      uses: actions/upload-artifact@v7
+      with:
+        name: Tesseract SBOM for Windows (${{ inputs.msystem }})
+        path: bin/ndebug/${{ steps.cross.outputs.host }}/nsis/tesseract-ocr-*-setup-*.spdx.json
+        archive: false
+        if-no-files-found: error

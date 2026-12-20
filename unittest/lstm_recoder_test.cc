@@ -181,5 +181,68 @@ TEST_F(LstmRecoderTest, RejectsOversizedRecoderCodeRange) {
   EXPECT_EQ(api.Init(dir_.c_str(), "eng", tesseract::OEM_LSTM_ONLY), -1);
 }
 
+// Loads eng.traineddata and appends a copy of the last entry to its recoder,
+// so the recoder has one entry more than the unicharset has unichars. The
+// code range does not change. Writes the result to dir/eng.traineddata.
+CorruptResult MakeLongerRecoder(const std::string &dir) {
+  const std::string eng = std::string(TESSDATA_DIR) + "/eng.traineddata";
+  TessdataManager mgr;
+  if (!mgr.Init(eng.c_str())) {
+    return CorruptResult::kFixtureMissing;
+  }
+  if (mgr.swap()) {
+    return CorruptResult::kForeignByteOrder;
+  }
+  TFile rfp;
+  if (!mgr.GetComponent(TESSDATA_LSTM_RECODER, &rfp)) {
+    return CorruptResult::kFailed;
+  }
+  std::vector<char> rec(rfp.RemainingBytes());
+  if (rfp.FRead(rec.data(), 1, rec.size()) != rec.size()) {
+    return CorruptResult::kFailed;
+  }
+  // Find the last entry: int8 self_normalized_, uint32 length_, then length_
+  // int32 code values.
+  uint32_t n = 0;
+  if (!ReadInt(rec, 0, &n) || n == 0) {
+    return CorruptResult::kFailed;
+  }
+  size_t pos = 4;
+  size_t last = 0;
+  for (uint32_t c = 0; c < n; ++c) {
+    uint32_t length = 0;
+    if (!ReadInt(rec, pos + 1, &length) || length > 9) {
+      return CorruptResult::kFailed;
+    }
+    last = pos;
+    pos += 5 + 4 * static_cast<size_t>(length);
+  }
+  if (pos != rec.size()) {
+    return CorruptResult::kFailed;
+  }
+  const std::vector<char> entry(rec.begin() + last, rec.end());
+  rec.insert(rec.end(), entry.begin(), entry.end());
+  ++n;
+  std::memcpy(rec.data(), &n, 4);
+  mgr.OverwriteEntry(TESSDATA_LSTM_RECODER, rec.data(), static_cast<int>(rec.size()));
+  if (!mgr.SaveFile((dir + "/eng.traineddata").c_str(), nullptr)) {
+    return CorruptResult::kFailed;
+  }
+  return CorruptResult::kBuilt;
+}
+
+// A recoder with more entries than the unicharset decodes to unichar-ids
+// which the unicharset does not have, so it must be rejected.
+TEST_F(LstmRecoderTest, RejectsRecoderLongerThanUnicharset) {
+  const CorruptResult result = MakeLongerRecoder(dir_);
+  const std::string skip = SkipReason(result);
+  if (!skip.empty()) {
+    GTEST_SKIP() << skip;
+  }
+  ASSERT_EQ(result, CorruptResult::kBuilt) << "failed to build a model with a longer recoder";
+  tesseract::TessBaseAPI api;
+  EXPECT_EQ(api.Init(dir_.c_str(), "eng", tesseract::OEM_LSTM_ONLY), -1);
+}
+
 } // namespace
 } // namespace tesseract

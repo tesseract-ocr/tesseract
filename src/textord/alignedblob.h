@@ -24,6 +24,8 @@
 #include "blobbox.h"
 #include "tabvector.h"
 
+#include <unordered_map>
+
 namespace tesseract {
 
 extern INT_VAR_H(textord_debug_bugs);
@@ -94,6 +96,13 @@ public:
   TabVector *FindVerticalAlignment(AlignedBlobParams align_params, BLOBNBOX *bbox, int *vertical_x,
                                    int *vertical_y);
 
+  // Forgets the blobs on the long vectors that FindVerticalAlignment has
+  // rejected, so that they can start a search again. To be called before
+  // searching the grid again with different parameters.
+  void ClearRejectedPoints() {
+    rejected_points_.clear();
+  }
+
 private:
   // Find a set of blobs that are aligned in the given vertical
   // direction with the given blob. Returns a list of aligned
@@ -111,6 +120,24 @@ private:
   // gutter blob if one was found.
   BLOBNBOX *FindAlignedBlob(const AlignedBlobParams &p, bool top_to_bottom, BLOBNBOX *bbox,
                             int x_start, int *end_y);
+
+  // The parameters of a ragged search which determine the blobs it finds.
+  struct RejectedSearch {
+    int x_start;    // Edge of the starting blob.
+    int max_v_gap;  // From AlignedBlobParams.
+    int min_gutter; // From AlignedBlobParams.
+    int vertical_x; // From AlignedBlobParams.
+    int vertical_y;
+    bool operator==(const RejectedSearch &other) const {
+      return x_start == other.x_start && max_v_gap == other.max_v_gap &&
+             min_gutter == other.min_gutter && vertical_x == other.vertical_x &&
+             vertical_y == other.vertical_y;
+    }
+  };
+  // The blobs on the long ragged vectors that FindVerticalAlignment has
+  // rejected, with the search that found them. The same search that starts
+  // from one of them would retrace the rejected vector.
+  std::unordered_map<const BLOBNBOX *, RejectedSearch> rejected_points_;
 };
 
 } // namespace tesseract.

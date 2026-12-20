@@ -17,8 +17,10 @@
 
 #include "helpers.h" // for TRand
 
+#include <algorithm> // for std::max_element
 #include <cfenv>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace tesseract {
@@ -61,6 +63,57 @@ TEST(FunctionsTest, InterpolatesInRange) {
   for (TFloat x = -15.0f; x <= 15.0f; x += 0.37f) {
     EXPECT_NEAR(std::tanh(x), Tanh(x), 1e-3) << "x=" << x;
     EXPECT_NEAR(1 / (1 + std::exp(-x)), Logistic(x), 1e-3) << "x=" << x;
+  }
+}
+
+// AdamUpdate, which uses SIMD code if the CPU supports it, must give exactly
+// the same results as the expression which it replaces for all lengths.
+TEST(FunctionsTest, AdamUpdateMatchesScalar) {
+  TRand random;
+  random.set_seed(1);
+  std::vector<TFloat> sum, sqsum, weights;
+  // Special values: no gradients at all, tiny and huge values.
+  const TFloat kSpecial[] = {0.0f, 1e-38f, 1e-30f, 1e-16f, 1e-8f, 1.0f, 1e30f};
+  for (TFloat sq : kSpecial) {
+    for (TFloat s : {0.0f, -0.0f, 1e-30f, -1e-10f, 1e-3f, -2.5f}) {
+      sum.push_back(s);
+      sqsum.push_back(sq);
+      weights.push_back(static_cast<TFloat>(random.SignedRand(1.0)));
+    }
+  }
+  for (int i = 0; i < 4000; ++i) {
+    TFloat gradient = static_cast<TFloat>(
+        random.SignedRand(1.0) * std::pow(10.0, random.SignedRand(6.0)));
+    sum.push_back(static_cast<TFloat>(gradient * random.SignedRand(1e-3)));
+    sqsum.push_back(gradient * gradient);
+    weights.push_back(static_cast<TFloat>(random.SignedRand(2.0)));
+  }
+  const size_t kLengths[] = {sum.size(), 1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31};
+  for (TFloat epsilon : {1e-11f, 1e-8f, 0.0f}) {
+    for (size_t n : kLengths) {
+      // The weights are in the middle of a larger vector to detect writes
+      // outside of the n values.
+      const TFloat kGuard = 12345;
+      std::vector<TFloat> result(n + 2, kGuard);
+      std::copy(weights.begin(), weights.begin() + n, result.begin() + 1);
+      AdamUpdate(n, sum.data(), sqsum.data(), epsilon, result.data() + 1);
+      for (size_t i = 0; i < n; ++i) {
+        TFloat expected = weights[i];
+        // The same expression as in the generic function, also with sqrt
+        // instead of std::sqrt.
+        expected += sum[i] / (sqrt(sqsum[i]) + epsilon);
+        if (std::isnan(expected)) {
+          // 0 / 0 (only without epsilon).
+          EXPECT_TRUE(std::isnan(result[i + 1])) << "i=" << i << ", n=" << n;
+        } else {
+          EXPECT_EQ(expected, result[i + 1])
+              << "i=" << i << ", n=" << n << ", sum=" << sum[i]
+              << ", sqsum=" << sqsum[i] << ", epsilon=" << epsilon;
+        }
+      }
+      EXPECT_EQ(kGuard, result[0]);
+      EXPECT_EQ(kGuard, result[n + 1]);
+    }
   }
 }
 
@@ -123,6 +176,52 @@ TEST(FunctionsTest, VectorFunctionsMatchScalar) {
     }
   }
   EXPECT_EQ(0, std::fetestexcept(FE_INVALID));
+}
+
+// SoftmaxInPlace() must clip before it subtracts the maximum: the activations
+// are only bounded by the model, and the difference of two finite values can
+// overflow (FE_OVERFLOW, which the tesseract CLI traps when built with g++).
+TEST(FunctionsTest, SoftmaxDoesNotOverflow) {
+  const TFloat kHuge = std::numeric_limits<TFloat>::max() * 0.75f;
+  const TFloat kHugeInputs[][3] = {{kHuge, -kHuge, kHuge},
+                                   {-kHuge, kHuge, 0},
+                                   {std::numeric_limits<TFloat>::max(),
+                                    std::numeric_limits<TFloat>::lowest(), 0}};
+  for (const auto &input : kHugeInputs) {
+    TFloat max_input = *std::max_element(input, input + 3);
+    TFloat inout[3] = {input[0], input[1], input[2]};
+    std::feclearexcept(FE_ALL_EXCEPT);
+    SoftmaxInPlace(3, inout);
+#if !defined(__clang__)
+    // clang creates code which causes some FP exceptions (see tesseract.cpp).
+    EXPECT_EQ(0, std::fetestexcept(FE_OVERFLOW | FE_INVALID));
+#endif
+    TFloat total = 0;
+    for (int i = 0; i < 3; ++i) {
+      // Only the maxima get a probability which is not tiny.
+      if (input[i] == max_input) {
+        EXPECT_GT(inout[i], 0.3f) << "i=" << i;
+      } else {
+        EXPECT_GT(inout[i], 0) << "i=" << i;
+        EXPECT_LT(inout[i], 1e-30f) << "i=" << i;
+      }
+      total += inout[i];
+    }
+    EXPECT_FLOAT_EQ(1, total);
+  }
+  // Ordinary activations still give the softmax function.
+  TFloat inout[] = {1.0f, -2.0f, 0.5f, 3.0f, -100.0f};
+  const int n = sizeof(inout) / sizeof(inout[0]);
+  std::vector<double> expected(inout, inout + n);
+  double expected_total = 0;
+  for (auto &e : expected) {
+    e = std::exp(std::max(e - 3.0, -86.0));
+    expected_total += e;
+  }
+  SoftmaxInPlace(n, inout);
+  for (int i = 0; i < n; ++i) {
+    EXPECT_NEAR(expected[i] / expected_total, inout[i], 1e-6) << "i=" << i;
+  }
 }
 
 } // namespace tesseract

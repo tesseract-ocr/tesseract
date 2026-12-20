@@ -116,10 +116,9 @@ bool File::DeleteMatchingFiles(const char *pattern) {
 #else
 bool File::DeleteMatchingFiles(const char *pattern) {
   glob_t pglob;
-  char **paths;
   bool all_deleted = true;
   if (glob(pattern, 0, nullptr, &pglob) == 0) {
-    for (paths = pglob.gl_pathv; *paths != nullptr; paths++) {
+    for (char **paths = pglob.gl_pathv; *paths != nullptr; paths++) {
       all_deleted &= File::Delete(*paths);
     }
     globfree(&pglob);

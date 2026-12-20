@@ -27,6 +27,7 @@
 #include "matchdefs.h"
 #include "pageres.h"
 #include "params.h"
+#include "simddetect.h"
 #include "stopper.h"
 #include "tesseractclass.h"
 #include "tessvars.h"
@@ -37,6 +38,8 @@
 #  include "reject.h"
 #endif
 #include "lstmrecognizer.h"
+
+#include <filesystem> // for std::filesystem
 
 namespace tesseract {
 
@@ -134,6 +137,11 @@ bool Tesseract::init_tesseract_lang_data(const std::string &language, OcrEngineM
       }
     }
   }
+
+  // The parameter dotproduct can select other SIMD code. This has to be done
+  // before a model is loaded, because the layout of its integer weights
+  // depends on that code.
+  SIMDDetect::Update();
 
   if (!tessedit_write_params_to_file.empty()) {
     FILE *params_file = fopen(tessedit_write_params_to_file.c_str(), "wb");
@@ -260,6 +268,18 @@ static bool IsStrInList(const std::string &str, const std::vector<std::string> &
   return false;
 }
 
+// Helper returns the name of the traineddata file for the given language.
+// A language is a path relative to datadir, so different languages
+// (eng, ./eng, script/../eng) can refer to the same file. Symbolic links,
+// "." and ".." are therefore resolved, so that a file has only one name.
+static std::string ModelFileName(const std::string &datadir, const std::string &language) {
+  std::string path = datadir + (!language.empty() ? language : "eng") + "." + kTrainedDataSuffix;
+  std::error_code ec;
+  auto canonical_path = std::filesystem::canonical(path, ec);
+  // There is no such file if the model comes from memory or from a FileReader.
+  return ec ? path : canonical_path.string();
+}
+
 // Parse a string of the form [~]<lang>[+[~]<lang>]*.
 // Langs with no prefix get appended to to_load, provided they
 // are not in there already.
@@ -333,12 +353,22 @@ int Tesseract::init_tesseract(const std::string &arg0, const std::string &textba
   // Find the first loadable lang and load into this.
   // Add any languages that this language requires
   bool loaded_primary = false;
+  // The traineddata files which were already tried. ParseLanguageString only
+  // avoids duplicate strings, but a model can request the same file with any
+  // number of different strings (tessedit_load_sublangs in its config).
+  std::vector<std::string> model_files;
   // Load the rest into sub_langs_.
   // WARNING: A range based for loop does not work here because langs_to_load
   // might be changed in the loop when a new submodel is found.
   for (size_t lang_index = 0; lang_index < langs_to_load.size(); ++lang_index) {
     auto &lang_to_load = langs_to_load[lang_index];
     if (!IsStrInList(lang_to_load, langs_not_to_load)) {
+      // Never load the same traineddata file more than once.
+      std::string model_file = ModelFileName(datadir, lang_to_load);
+      if (IsStrInList(model_file, model_files)) {
+        continue;
+      }
+      model_files.push_back(std::move(model_file));
       const char *lang_str = lang_to_load.c_str();
       Tesseract *tess_to_init;
       if (!loaded_primary) {

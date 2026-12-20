@@ -251,9 +251,9 @@ float CTC::CalculateBiasFraction() {
       continue;
     }
     int truth_count = truth_counts[c];
-    int ocr_count = output_counts[c];
     if (truth_count > 0) {
       total_labels += truth_count;
+      int ocr_count = output_counts[c];
       if (ocr_count > truth_count) {
         true_pos += truth_count;
         false_pos += ocr_count - truth_count;

@@ -245,6 +245,14 @@ int TessBaseAPIInit3(TessBaseAPI *handle, const char *datapath, const char *lang
 int TessBaseAPIInit5(TessBaseAPI *handle, const char *data, int data_size, const char *language,
                      TessOcrEngineMode mode, char **configs, int configs_size, char **vars_vec,
                      char **vars_values, size_t vars_vec_size, BOOL set_only_non_debug_params) {
+  // TessBaseAPI::Init takes data_size == 0 as the flag that data is a
+  // NUL-terminated datapath instead of traineddata in memory. An empty
+  // buffer is not a valid model, so reject it here rather than have it
+  // read as a string.
+  if (data == nullptr || data_size <= 0) {
+    return -1;
+  }
+
   std::vector<std::string> varNames;
   std::vector<std::string> varValues;
   if (vars_vec != nullptr && vars_values != nullptr) {

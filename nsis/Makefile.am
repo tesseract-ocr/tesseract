@@ -35,6 +35,10 @@ winpath.exe: winpath.cpp winpath_rc.o
 signcodeflags = $(if $(SIGNCODE),-DSIGNCODE=$(SIGNCODE),)
 uninstflags = $(if $(SIGN_DIR),-DSIGN_DIR=$(SIGN_DIR),)
 
+# SBOM, when given, is the software bill of materials for the installer
+# (see nsis/make_sbom.py). It is installed with the documentation.
+sbomflags = $(if $(SBOM),-DSBOM=$(SBOM),)
+
 # Build the installer. This is the manual build, the local signing build
 # (SIGNCODE set), or the embed pass of the cloud-signing build (SIGN_DIR set).
 winsetup: Plugins/x86-unicode/INetC.dll winpath.exe
@@ -43,7 +47,7 @@ winsetup: Plugins/x86-unicode/INetC.dll winpath.exe
 	x86_64) arch="-DW64";; \
 	*) arch="";; \
 	esac; \
-	makensis -DCROSSBUILD -DSHARED $(signcodeflags) $(uninstflags) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
+	makensis -DCROSSBUILD -DSHARED $(signcodeflags) $(uninstflags) $(sbomflags) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
 
 # First pass of the two-pass uninstaller-signing build (SIGN_DIR is required):
 # build the installer fast (NOSOLID -> zlib) so that the !uninstfinalize hook
@@ -55,6 +59,6 @@ winsetup-capture: Plugins/x86-unicode/INetC.dll winpath.exe
 	x86_64) arch="-DW64";; \
 	*) arch="";; \
 	esac; \
-	makensis -DCROSSBUILD -DSHARED -DNOSOLID -DCAPTURE $(uninstflags) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
+	makensis -DCROSSBUILD -DSHARED -DNOSOLID -DCAPTURE $(uninstflags) $(sbomflags) -DSRCDIR=$(top_srcdir) -DPREFIX=$(prefix) -DVERSION=${gitrev} $$arch -NOCD $(top_srcdir)/nsis/tesseract.nsi
 
 endif

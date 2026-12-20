@@ -103,11 +103,11 @@ static void plot_outline_list(     // draw outlines
     ScrollView::Color colour,      // colour to use
     ScrollView::Color child_colour // colour of children
 ) {
-  C_OUTLINE *outline;     // current outline
   C_OUTLINE_IT it = list; // iterator
 
   for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
-    outline = it.data();
+    // current outline
+    C_OUTLINE *outline = it.data();
     // draw it
     outline->plot(window, colour);
     if (!outline->child()->empty()) {

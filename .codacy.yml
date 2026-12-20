@@ -1,0 +1,13 @@
+---
+# Configuration for Codacy (https://docs.codacy.com/repositories-configure/codacy-configuration-file/).
+#
+# Flawfinder and Opengrep report every call which opens a file (fopen,
+# tmpfile, ...) as a possible race condition. The unit tests have to write
+# and read temporary files, so do not run these tools for them.
+engines:
+  flawfinder:
+    exclude_paths:
+      - "unittest/**"
+  opengrep:
+    exclude_paths:
+      - "unittest/**"

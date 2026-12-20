@@ -24,6 +24,10 @@
 
 namespace tesseract {
 
+// Max number of nested Plumbing networks in a model file.
+// The specifications of the known models need less than 10.
+constexpr int kMaxNetworkNestingDepth = 64;
+
 // Holds a collection of other networks and forwards calls to each of them.
 class TESS_API Plumbing : public Network {
 public:

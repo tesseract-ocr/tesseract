@@ -59,4 +59,42 @@ TEST(UnicharTest, TruncatedUtf8) {
   EXPECT_TRUE(UNICHAR::UTF8ToUTF32(kIllegalLeading).empty());
 }
 
+TEST(UnicharTest, IteratorTruncatedUtf8) {
+  // This test verifies that UNICHAR::const_iterator treats a multibyte prefix
+  // without all of its continuation bytes as an illegal character: it steps
+  // over it by one byte, so that it stops at the end of the string instead of
+  // jumping over the terminating NUL.
+  const char *kIncomplete[] = {"ab\xC2", "ab\xE2",  "ab\xE2\x99", "ab\xF0\x9F\x98",
+                               "\xE2z",  "\xF0\x9F", "\xE2\x99z"};
+  for (const char *str : kIncomplete) {
+    const int len = strlen(str);
+    const UNICHAR::const_iterator end = UNICHAR::end(str, len);
+    UNICHAR::const_iterator it = UNICHAR::begin(str, len);
+    int bytes = 0;
+    for (; bytes < len && it != end; ++it) {
+      if (static_cast<unsigned char>(*it.utf8_data()) >= 0x80) {
+        char buf[5];
+        EXPECT_FALSE(it.is_legal());
+        EXPECT_EQ(it.utf8_len(), 1);
+        EXPECT_EQ(it.get_utf8(buf), 1);
+        EXPECT_EQ(buf[0], ' ');
+        EXPECT_EQ(*it, ' ');
+      }
+      ++bytes;
+    }
+    EXPECT_TRUE(it == end);
+    EXPECT_EQ(bytes, len);
+  }
+  // A complete character is still returned whole.
+  const char *kHeart = "\xE2\x99\xA5";
+  UNICHAR::const_iterator it = UNICHAR::begin(kHeart, 3);
+  EXPECT_TRUE(it.is_legal());
+  EXPECT_EQ(it.utf8_len(), 3);
+  EXPECT_EQ(*it, 0x2665);
+  ++it;
+  EXPECT_TRUE(it == UNICHAR::end(kHeart, 3));
+  // An incomplete sequence inside a string is invalid UTF-8 as well.
+  EXPECT_TRUE(UNICHAR::UTF8ToUTF32("\xE2" "ab").empty());
+}
+
 } // namespace tesseract

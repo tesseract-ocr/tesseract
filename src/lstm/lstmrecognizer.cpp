@@ -38,6 +38,7 @@
 #include "statistc.h"
 #include "tprintf.h"
 
+#include <stdexcept> // for std::length_error
 #include <unordered_set>
 #include <vector>
 
@@ -242,6 +243,14 @@ bool LSTMRecognizer::LoadRecoder(TFile *fp) {
       tprintf("Space was garbled in recoding!!\n");
       return false;
     }
+    // The position of a code in the recoder is the unichar-id which it
+    // decodes to, and the decoded ids are looked up in the unicharset. Both
+    // are read from the model independently.
+    if (recoder_.size() > GetUnicharset().size()) {
+      tprintf("Error: recoder with %zu entries for a unicharset of size %zu\n", recoder_.size(),
+              static_cast<size_t>(GetUnicharset().size()));
+      return false;
+    }
   } else {
     recoder_.SetupPassThrough(GetUnicharset());
     training_flags_ |= TF_COMPRESS_UNICHARSET;
@@ -422,8 +431,18 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
   *scale_factor = min_width / *scale_factor;
   inputs->set_int_mode(IntInput());
   SetRandomSeed();
-  Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
-  network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
+  try {
+    Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
+    network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
+  } catch (const std::length_error &) {
+    // A layer needs an array with more elements than GENERIC_2D_ARRAY can
+    // hold (number of timesteps of the line x number of features of the
+    // layer). The sizes depend only on the network and on the size of the
+    // image, so the runs on the inverted image below cannot fail this way.
+    tprintf("Image too large to recognize!! Size = %dx%d\n", pixGetWidth(pix), pixGetHeight(pix));
+    pix.destroy();
+    return false;
+  }
   // Check for auto inversion.
   if (invert_threshold > 0.0f) {
     float pos_min, pos_mean, pos_sd;

@@ -80,6 +80,17 @@ void ImageThresholder::SetImage(const unsigned char *imagedata, int width, int h
     bpp = 1;
   }
   Image pix = pixCreate(width, height, bpp == 24 ? 32 : bpp);
+  if (pix == nullptr) {
+    // pixCreate fails if Leptonica does not support the size or the depth.
+    tprintf("Error: Cannot convert RAW image of size (%d, %d) with bpp = %d to Pix\n",
+            width, height, bpp);
+    // Leave the thresholder empty instead of keeping the previous image.
+    Clear();
+    image_width_ = 0;
+    image_height_ = 0;
+    Init();
+    return;
+  }
   l_uint32 *data = pixGetData(pix);
   int wpl = pixGetWpl(pix);
   switch (bpp) {

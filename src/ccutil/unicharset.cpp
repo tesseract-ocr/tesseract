@@ -229,6 +229,22 @@ bool UNICHARSET::encodable_string(const char *str,
   return encode_string(str, true, &encoding, nullptr, first_bad_position);
 }
 
+// Returns the number of bytes (always > 0) to step over the first character
+// of the given null terminated utf8 string.
+// UNICHAR::utf8_step() judges by the lead byte alone, so its width is used
+// only if all the continuation bytes are present. An illegal lead byte or a
+// truncated sequence is stepped over as a single byte, which also makes sure
+// that the step never goes past the end of the string.
+static int Utf8StepOrByte(const char *str) {
+  int step = UNICHAR::utf8_step(str);
+  for (int i = 1; i < step; ++i) {
+    if ((str[i] & 0xc0) != 0x80) {
+      return 1; // Truncated sequence.
+    }
+  }
+  return step > 0 ? step : 1;
+}
+
 // Encodes the given UTF-8 string with this UNICHARSET.
 // Returns true if the encoding succeeds completely, false if there is at
 // least one INVALID_UNICHAR_ID in the returned encoding, but in this case
@@ -258,10 +274,7 @@ bool UNICHARSET::encode_string(const char *str, bool give_up_on_failure,
       if (give_up_on_failure) {
         break;
       }
-      int step = UNICHAR::utf8_step(str + str_pos);
-      if (step == 0) {
-        step = 1;
-      }
+      int step = Utf8StepOrByte(str + str_pos);
       encoding->push_back(INVALID_UNICHAR_ID);
       best_lengths.push_back(step);
       str_pos += step;
@@ -529,11 +542,9 @@ void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
       encoding->resize(encoding_index);
       lengths->resize(encoding_index);
     }
-    int step = UNICHAR::utf8_step(str + str_index + length);
-    if (step == 0) {
-      step = 1;
-    }
-    length += step;
+    // A unichar can end with a truncated UTF-8 sequence, so the next length
+    // must not skip the bytes that a lead byte announces but that are missing.
+    length += Utf8StepOrByte(str + str_index + length);
   } while (length <= UNICHAR_LEN && str_index + length <= str_length);
 }
 

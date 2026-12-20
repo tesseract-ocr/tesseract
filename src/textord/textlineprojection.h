@@ -16,6 +16,8 @@
 
 #include "blobgrid.h" // For BlobGrid
 
+#include <vector>
+
 struct Pix;
 
 namespace tesseract {
@@ -155,9 +157,9 @@ private:
   int MeanPixelsInLineSegment(const DENORM *denorm, int offset, TPOINT start_pt,
                               TPOINT end_pt) const;
 
-  // Helper function to add 1 to a rectangle in source image coords to the
-  // internal projection pix_.
-  void IncrementRectangle8Bit(const TBOX &box);
+  // Helper function to add 1 to the internal projection pix_ for each of the
+  // given rectangles (in source image coords) that covers a pixel.
+  void IncrementRectangles8Bit(const std::vector<TBOX> &boxes);
   // Inserts a list of blobs into the projection.
   // Rotation is a multiple of 90 degrees to get from blob coords to
   // nontext_map coords, image_box is the bounds of the nontext_map.

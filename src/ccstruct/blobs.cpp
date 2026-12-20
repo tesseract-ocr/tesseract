@@ -280,12 +280,10 @@ static void fix2(  // polygonal approx
     EDGEPT *start, // loop to approximate
     int area) {
   EDGEPT *edgept; // current point
-  EDGEPT *edgept1;
   EDGEPT *loopstart; // modified start of loop
   EDGEPT *linestart; // start of line segment
   int fixed_count;   // no of fixed points
   int8_t dir;
-  int d01, d12, d23, gapmin;
   TPOINT d01vec, d12vec, d23vec;
   EDGEPT *edgefix, *startfix;
   EDGEPT *edgefix0, *edgefix1, *edgefix2, *edgefix3;
@@ -352,7 +350,7 @@ static void fix2(  // polygonal approx
         ((edgept->runlength >= 8) &&
          ((edgept->dir == 2) || (edgept->dir == 6)))) {
       edgept->fixed = true;
-      edgept1 = edgept->next;
+      EDGEPT *edgept1 = edgept->next;
       edgept1->fixed = true;
     }
     edgept = edgept->next;
@@ -384,8 +382,8 @@ static void fix2(  // polygonal approx
   }
 
   // The product needs 64 bits for outlines which are larger than 2317 pixels.
-  gapmin = static_cast<int>(static_cast<int64_t>(area) * fixed_dist *
-                            fixed_dist / 44000);
+  int gapmin = static_cast<int>(static_cast<int64_t>(area) * fixed_dist *
+                                fixed_dist / 44000);
 
   edgept = start;
   fixed_count = 0;
@@ -425,7 +423,7 @@ static void fix2(  // polygonal approx
       break; // already too few
     }
     d12vec.diff(edgefix1->pos, edgefix2->pos);
-    d12 = d12vec.length2();
+    int d12 = d12vec.length2();
     // TODO(rays) investigate this change:
     // Only unfix a point if it is part of a low-curvature section
     // of outline and the total angle change of the outlines is
@@ -433,9 +431,9 @@ static void fix2(  // polygonal approx
     // if (d12 <= gapmin && edgefix0->vec.dot(edgefix2->vec) > 0) {
     if (d12 <= gapmin) {
       d01vec.diff(edgefix0->pos, edgefix1->pos);
-      d01 = d01vec.length2();
+      int d01 = d01vec.length2();
       d23vec.diff(edgefix2->pos, edgefix3->pos);
-      d23 = d23vec.length2();
+      int d23 = d23vec.length2();
       if (d01 > d23) {
         edgefix2->fixed = false;
         fixed_count--;
@@ -473,7 +471,6 @@ static EDGEPT *poly2( // second poly
   EDGEPT *edgept;    // current outline point
   EDGEPT *loopstart; // starting point
   EDGEPT *linestart; // start of line
-  int edgesum;       // correction count
 
   if (area < 1200) {
     area = 1200; // minimum value
@@ -497,6 +494,7 @@ static EDGEPT *poly2( // second poly
     loopstart = startpt; // or start of loop
   }
   if (loopstart) {
+    int edgesum; // correction count
     do {
       edgept = loopstart; // first to do
       do {

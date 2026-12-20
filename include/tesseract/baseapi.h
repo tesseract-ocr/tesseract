@@ -213,6 +213,9 @@ public:
   }
   // In-memory version reads the traineddata file directly from the given
   // data[data_size] array, and/or reads data via a FileReader.
+  // Note that data_size == 0 flags that data is not traineddata but a
+  // datapath as above (a NUL-terminated string or nullptr), so an empty
+  // buffer must not be passed as traineddata.
   int Init(const char *data, int data_size, const char *language,
            OcrEngineMode mode, char **configs, int configs_size,
            const std::vector<std::string> *vars_vec,

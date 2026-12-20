@@ -225,9 +225,13 @@ inline void SoftmaxInPlace(int n, T *inout) {
       max_output = output;
     }
   }
+  // Clip before the subtraction: the activations are only bounded by the
+  // weights and scales of an untrusted model, and the difference of two finite
+  // values can overflow (g++ raises FE_OVERFLOW, which the CLI traps).
+  const T min_output = max_output - kMaxSoftmaxActivation;
   T prob_total = 0;
   for (int i = 0; i < n; i++) {
-    T prob = inout[i] - max_output;
+    T prob = inout[i] < min_output ? -kMaxSoftmaxActivation : inout[i] - max_output;
     prob = std::exp(ClipToRange(prob, -kMaxSoftmaxActivation, static_cast<T>(0)));
     prob_total += prob;
     inout[i] = prob;

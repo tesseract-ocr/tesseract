@@ -42,7 +42,6 @@ namespace tesseract {
 bool Dict::AcceptableChoice(const WERD_CHOICE &best_choice,
                             XHeightConsistencyEnum xheight_consistency) {
   float CertaintyThreshold = stopper_nondict_certainty_base;
-  int WordSize;
 
   if (stopper_no_acceptable_choices) {
     return false;
@@ -80,7 +79,7 @@ bool Dict::AcceptableChoice(const WERD_CHOICE &best_choice,
     return false;
   }
   if (is_valid_word && is_case_ok) {
-    WordSize = LengthOfShortestAlphaRun(best_choice);
+    int WordSize = LengthOfShortestAlphaRun(best_choice);
     WordSize -= stopper_smallword_size;
     if (WordSize < 0) {
       WordSize = 0;
@@ -199,7 +198,6 @@ bool Dict::NoDangerousAmbig(WERD_CHOICE *best_choice, DANGERR *fixpt, bool fix_r
       }
     }
     UNICHAR_ID wrong_ngram[kMaxAmbigSize + 1];
-    int wrong_ngram_index;
     int blob_index = 0;
     for (unsigned i = 0; i < best_choice->length(); blob_index += best_choice->state(i), ++i) {
       auto curr_unichar_id = best_choice->unichar_id(i);
@@ -208,7 +206,7 @@ bool Dict::NoDangerousAmbig(WERD_CHOICE *best_choice, DANGERR *fixpt, bool fix_r
                 getUnicharset().debug_str(curr_unichar_id).c_str());
       }
       int num_wrong_blobs = best_choice->state(i);
-      wrong_ngram_index = 0;
+      int wrong_ngram_index = 0;
       wrong_ngram[wrong_ngram_index] = curr_unichar_id;
       if (curr_unichar_id == INVALID_UNICHAR_ID || static_cast<size_t>(curr_unichar_id) >= table.size() ||
           table[curr_unichar_id] == nullptr) {
@@ -462,7 +460,6 @@ int Dict::LengthOfShortestAlphaRun(const WERD_CHOICE &WordChoice) const {
 }
 
 int Dict::UniformCertainties(const WERD_CHOICE &word) {
-  float Certainty;
   float WorstCertainty = FLT_MAX;
   float CertaintyThreshold;
   double TotalCertainty;
@@ -477,7 +474,7 @@ int Dict::UniformCertainties(const WERD_CHOICE &word) {
 
   TotalCertainty = TotalCertaintySquared = 0.0;
   for (int i = 0; i < word_length; ++i) {
-    Certainty = word.certainty(i);
+    float Certainty = word.certainty(i);
     TotalCertainty += Certainty;
     TotalCertaintySquared += static_cast<double>(Certainty) * Certainty;
     if (Certainty < WorstCertainty) {

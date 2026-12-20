@@ -4,7 +4,9 @@
 //              format, i.e. one whose mode byte lacks kDoubleFlag, is
 //              rejected by WeightMatrix::DeSerialize with a false return
 //              instead of aborting the process via ASSERT_HOST when built
-//              with FAST_FLOAT (the default).
+//              with FAST_FLOAT (the default), and that a checkpoint whose
+//              training arrays don't have the size of the weights is
+//              rejected.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -15,6 +17,7 @@
 
 #include "include_gunit.h"
 
+#include "matrix.h"                  // for GENERIC_2D_ARRAY
 #include "serialis.h"                // for TFile
 #include "weightmatrix.h"             // for WeightMatrix
 #include "weightmatrix_test_helper.h" // for DeserializeWeightMatrix
@@ -84,6 +87,56 @@ TEST(WeightMatrixDeSerializeTest, RejectsOldFormatModeWithFlags) {
 #else
   GTEST_SKIP() << "FAST_FLOAT not enabled; the old format is supported";
 #endif
+}
+
+// Reads a float weight matrix with 3 x 4 weights from a training checkpoint
+// in which the momentum (updates) and the sums of squares for Adam have the
+// given sizes, and updates the weights if it was accepted.
+bool ReadsCheckpoint(int updates_dim1, int updates_dim2, int sq_sum_dim1, int sq_sum_dim2,
+                     bool use_adam = true) {
+  std::vector<char> blob;
+  TFile writer;
+  writer.OpenWrite(&blob);
+  const uint8_t mode = 128 | (use_adam ? 4 : 0); // kDoubleFlag, kAdamFlag
+  EXPECT_TRUE(writer.Serialize(&mode));
+  GENERIC_2D_ARRAY<double> weights(3, 4, 0.0);
+  EXPECT_TRUE(weights.Serialize(&writer));
+  GENERIC_2D_ARRAY<double> updates(updates_dim1, updates_dim2, 0.0);
+  EXPECT_TRUE(updates.Serialize(&writer));
+  if (use_adam) {
+    GENERIC_2D_ARRAY<double> sq_sum(sq_sum_dim1, sq_sum_dim2, 0.0);
+    EXPECT_TRUE(sq_sum.Serialize(&writer));
+  }
+  TFile reader;
+  EXPECT_TRUE(reader.Open(blob.data(), blob.size()));
+  WeightMatrix m;
+  if (!m.DeSerialize(true, &reader)) {
+    return false;
+  }
+  EXPECT_EQ(0u, reader.RemainingBytes());
+  // This read beyond the end of dw_ if one of the arrays was too large.
+  m.Update(0.001f, 0.5f, 0.999f, 1);
+  return true;
+}
+
+TEST(WeightMatrixDeSerializeTest, AcceptsCheckpoint) {
+  EXPECT_TRUE(ReadsCheckpoint(3, 4, 3, 4));
+  EXPECT_TRUE(ReadsCheckpoint(3, 4, 0, 0, /*use_adam=*/false));
+}
+
+TEST(WeightMatrixDeSerializeTest, RejectsWrongSizeOfUpdates) {
+  EXPECT_FALSE(ReadsCheckpoint(1, 1, 3, 4));
+  EXPECT_FALSE(ReadsCheckpoint(2, 4, 3, 4));
+  EXPECT_FALSE(ReadsCheckpoint(3, 5, 3, 4));
+  // The same number of elements, but transposed.
+  EXPECT_FALSE(ReadsCheckpoint(4, 3, 3, 4));
+  EXPECT_FALSE(ReadsCheckpoint(1, 1, 0, 0, /*use_adam=*/false));
+}
+
+TEST(WeightMatrixDeSerializeTest, RejectsWrongSizeOfSquareSums) {
+  EXPECT_FALSE(ReadsCheckpoint(3, 4, 1, 1));
+  EXPECT_FALSE(ReadsCheckpoint(3, 4, 4, 3));
+  EXPECT_FALSE(ReadsCheckpoint(3, 4, 300, 400));
 }
 
 } // namespace

@@ -32,6 +32,9 @@ namespace tesseract {
 const float kCertaintyScale = 7.0f;
 // Worst acceptable certainty for a dictionary word.
 const float kWorstDictCertainty = -25.0f;
+// Part of the line height which rejected blobs can add above and below the
+// good blobs of a line image.
+const float kLineImageMargin = 0.25f;
 
 // Generates training data for training a line recognizer, eg LSTM.
 // Breaks the page into lines, according to the boxes, and writes them to a
@@ -232,6 +235,23 @@ ImageData *Tesseract::GetRectImage(const TBOX &box, const BLOCK &block, int padd
 void Tesseract::LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
                                   PointerVector<WERD_RES> *words) {
   TBOX word_box = word->word->bounding_box();
+  {
+    // Rejected blobs (noise, diacritics) which lie far above or below the
+    // good blobs would make the line image too tall, and the text in it too
+    // small: keep only a margin of a quarter of the line height. The words of a
+    // row are joined to a line without regard to these blobs (ROW_RES).
+    TBOX good_box = word->word->true_bounding_box();
+    if (!good_box.null_box()) {
+      const int margin = static_cast<int>(
+          kLineImageMargin * (row->x_height() + row->ascenders() - row->descenders()));
+      if (word_box.top() > good_box.top() + margin) {
+        word_box.set_top(good_box.top() + margin);
+      }
+      if (word_box.bottom() < good_box.bottom() - margin) {
+        word_box.set_bottom(good_box.bottom() - margin);
+      }
+    }
+  }
   // Get the word image - no frills.
   if (tessedit_pageseg_mode == PSM_SINGLE_WORD || tessedit_pageseg_mode == PSM_RAW_LINE) {
     // In single word mode, use the whole image without any other row/word

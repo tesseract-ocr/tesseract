@@ -20,6 +20,9 @@
 #include "bitvector.h"
 #include "unicity_table.h"
 
+#include <algorithm> // for std::is_sorted, std::min, std::stable_sort
+#include <utility>   // for std::pair
+
 namespace tesseract {
 
 // Writes to the given file. Returns false in case of error.
@@ -179,6 +182,33 @@ bool write_info(FILE *f, const FontInfo &fi) {
          tesseract::Serialize(f, &fi.properties);
 }
 
+// Sorts the kerning list of fs by unichar id, as FontInfo::get_spacing needs
+// for its binary search. The list comes from the traineddata, so nothing
+// guarantees an x gap for each unichar id: entries without partner are
+// dropped. The sort is stable, so that the first gap listed for a unichar id
+// remains the one that is found.
+static void SortKerningList(FontSpacingInfo *fs) {
+  auto &ids = fs->kerned_unichar_ids;
+  auto &gaps = fs->kerned_x_gaps;
+  const size_t size = std::min(ids.size(), gaps.size());
+  ids.resize(size);
+  gaps.resize(size);
+  if (std::is_sorted(ids.begin(), ids.end())) {
+    return;
+  }
+  std::vector<std::pair<UNICHAR_ID, int16_t>> kerning;
+  kerning.reserve(size);
+  for (size_t i = 0; i < size; ++i) {
+    kerning.emplace_back(ids[i], gaps[i]);
+  }
+  std::stable_sort(kerning.begin(), kerning.end(),
+                   [](const auto &a, const auto &b) { return a.first < b.first; });
+  for (size_t i = 0; i < size; ++i) {
+    ids[i] = kerning[i].first;
+    gaps[i] = kerning[i].second;
+  }
+}
+
 bool read_spacing_info(TFile *f, FontInfo *fi) {
   uint32_t vec_size;
   int32_t kern_size;
@@ -209,6 +239,7 @@ bool read_spacing_info(TFile *f, FontInfo *fi) {
       delete fs;
       return false;
     }
+    SortKerningList(fs);
     fi->add_spacing(i, fs);
   }
   return true;

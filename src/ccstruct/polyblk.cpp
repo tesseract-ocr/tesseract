@@ -204,11 +204,11 @@ void POLY_BLOCK::rotate(FCOORD rotation) {
  */
 
 void POLY_BLOCK::reflect_in_y_axis() {
-  ICOORDELT *pt;                // current point
   ICOORDELT_IT pts = &vertices; // Iterator.
 
   do {
-    pt = pts.data();
+    // current point
+    ICOORDELT *pt = pts.data();
     pt->set_x(-pt->x());
     pts.forward();
   } while (!pts.at_first());
@@ -223,11 +223,11 @@ void POLY_BLOCK::reflect_in_y_axis() {
  */
 
 void POLY_BLOCK::move(ICOORD shift) {
-  ICOORDELT *pt;                // current point
   ICOORDELT_IT pts = &vertices; // iterator
 
   do {
-    pt = pts.data();
+    // current point
+    ICOORDELT *pt = pts.data();
     *pt += shift;
     pts.forward();
   } while (!pts.at_first());
@@ -329,7 +329,7 @@ bool POLY_BLOCK::overlap(POLY_BLOCK *other) {
 ICOORDELT_LIST *PB_LINE_IT::get_line(TDimension y) {
   ICOORDELT_IT v, r;
   ICOORDELT_LIST *result;
-  ICOORDELT *x, *current, *previous;
+  ICOORDELT *x;
   float fy = y + 0.5f;
   result = new ICOORDELT_LIST();
   r.set_to_list(result);
@@ -338,8 +338,8 @@ ICOORDELT_LIST *PB_LINE_IT::get_line(TDimension y) {
   for (v.mark_cycle_pt(); !v.cycled_list(); v.forward()) {
     if (((v.data_relative(-1)->y() > y) && (v.data()->y() <= y)) ||
         ((v.data_relative(-1)->y() <= y) && (v.data()->y() > y))) {
-      previous = v.data_relative(-1);
-      current = v.data();
+      ICOORDELT *previous = v.data_relative(-1);
+      ICOORDELT *current = v.data();
       float fx =
           0.5f + previous->x() +
           (current->x() - previous->x()) * (fy - previous->y()) / (current->y() - previous->y());

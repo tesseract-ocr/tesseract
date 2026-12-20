@@ -255,6 +255,21 @@ TEST_F(WeightMatrixProductTest, FloatInputForIntWeights) {
   TestAllFloatInputForIntWeights();
 }
 
+// SIMDDetect::Update() is called for each model which is loaded. Without a
+// selected function it must keep the functions which were selected for the
+// CPU, no matter how often it is called.
+TEST_F(WeightMatrixProductTest, RepeatedUpdate) {
+  const auto dot_product = DotProduct;
+  const auto *int_simd_matrix = IntSimdMatrix::intSimdMatrix;
+  for (const char *name : {"auto", "unsupported"}) {
+    SelectDotProduct(name);
+    SIMDDetect::Update();
+    EXPECT_EQ(DotProduct, dot_product) << "dotproduct=" << name;
+    EXPECT_EQ(IntSimdMatrix::intSimdMatrix, int_simd_matrix)
+        << "dotproduct=" << name;
+  }
+}
+
 // The functions for FMA are also tested on a CPU for which other functions
 // were selected (AVX512F). This changes the selection for the tests which
 // follow.

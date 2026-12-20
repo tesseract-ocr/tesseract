@@ -296,7 +296,6 @@ void ChangeDirection(MFOUTLINE Start, MFOUTLINE End, DIRECTION Direction) {
  */
 void CharNormalizeOutline(MFOUTLINE Outline, const DENORM &cn_denorm) {
   MFOUTLINE First, Current;
-  MFEDGEPT *CurrentPoint;
 
   if (Outline == NIL_LIST) {
     return;
@@ -305,7 +304,7 @@ void CharNormalizeOutline(MFOUTLINE Outline, const DENORM &cn_denorm) {
   First = Outline;
   Current = First;
   do {
-    CurrentPoint = PointAt(Current);
+    MFEDGEPT *CurrentPoint = PointAt(Current);
     FCOORD pos(CurrentPoint->Point.x, CurrentPoint->Point.y);
     cn_denorm.LocalNormTransform(pos, &pos);
     CurrentPoint->Point.x = (pos.x() - UINT8_MAX / 2) * MF_SCALE_FACTOR;

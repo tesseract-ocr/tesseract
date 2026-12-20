@@ -594,13 +594,17 @@ void Tesseract::convert_bad_unlv_chs(WERD_RES *word_res) {
   UNICHAR_ID unichar_tilde = word_res->uch_set->unichar_to_id("~");
   UNICHAR_ID unichar_pow = word_res->uch_set->unichar_to_id("^");
   for (i = 0; i < word_res->reject_map.length(); ++i) {
-    if (word_res->best_choice->unichar_id(i) == unichar_tilde) {
+    // Only convert if the replacement is present in the unicharset,
+    // otherwise best_choice would get an INVALID_UNICHAR_ID.
+    if (unichar_dash != INVALID_UNICHAR_ID &&
+        word_res->best_choice->unichar_id(i) == unichar_tilde) {
       word_res->best_choice->set_unichar_id(unichar_dash, i);
       if (word_res->reject_map[i].accepted()) {
         word_res->reject_map[i].setrej_unlv_rej();
       }
     }
-    if (word_res->best_choice->unichar_id(i) == unichar_pow) {
+    if (unichar_space != INVALID_UNICHAR_ID &&
+        word_res->best_choice->unichar_id(i) == unichar_pow) {
       word_res->best_choice->set_unichar_id(unichar_space, i);
       if (word_res->reject_map[i].accepted()) {
         word_res->reject_map[i].setrej_unlv_rej();

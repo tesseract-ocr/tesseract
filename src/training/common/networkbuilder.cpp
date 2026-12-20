@@ -138,6 +138,12 @@ Network *NetworkBuilder::ParseInput(const char **str) {
     tprintf("Must specify an input layer as the first layer, not %s!!\n", *str);
     return nullptr;
   }
+  // An image has 1 (grey) or 3 (color) channels, unless height is 1, in which
+  // case depth is the image height.
+  if (depth <= 0 || (height != 1 && depth != 1 && depth != 3)) {
+    tprintf("Invalid depth in input spec (must be 1 or 3 if height is not 1):%s\n", *str);
+    return nullptr;
+  }
   *str += length;
   auto *input = new Input("Input", shape);
   // We want to allow [<input>rest of net... or <input>[rest of net... so we

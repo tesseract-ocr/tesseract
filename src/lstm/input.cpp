@@ -21,6 +21,7 @@
 #include "imagedata.h"
 #include "pageres.h"
 #include "scrollview.h"
+#include "tprintf.h"
 
 namespace tesseract {
 
@@ -43,7 +44,26 @@ bool Input::Serialize(TFile *fp) const {
 
 // Reads from the given file. Returns false in case of error.
 bool Input::DeSerialize(TFile *fp) {
-  return shape_.DeSerialize(fp);
+  if (!shape_.DeSerialize(fp)) {
+    return false;
+  }
+  // NetworkIO::FromPixes fills all the features of a 1-d input (height 1),
+  // where depth is the image height, but only 1 (grey) or 3 (color) features
+  // of a 2-d input. Any other depth would leave the rest uninitialized.
+  if (shape_.depth() <= 0 ||
+      (shape_.height() != 1 && shape_.depth() != 1 && shape_.depth() != 3)) {
+    tprintf("Error: invalid Input parameters: height=%d depth=%d\n", shape_.height(),
+            shape_.depth());
+    return false;
+  }
+  // Forward passes the input on unchanged, so the number of outputs is the
+  // depth of the shape. The following layers and the checks of the recognizer
+  // rely on NumOutputs, which comes from the header of the layer.
+  if (no_ != shape_.depth()) {
+    tprintf("Error: Input layer with %d outputs, but depth %d\n", no_, shape_.depth());
+    return false;
+  }
+  return true;
 }
 
 // Returns an integer reduction factor that the network applies to the
@@ -140,7 +160,13 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     normed_pix.destroy();
     normed_pix = scaled_pix;
   }
-  input->FromPix(shape, normed_pix, randomizer);
+  try {
+    input->FromPix(shape, normed_pix, randomizer);
+  } catch (...) {
+    // The input array would be too large. Don't leak the pix.
+    normed_pix.destroy();
+    throw;
+  }
   normed_pix.destroy();
 }
 

@@ -1,0 +1,465 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "tesseract-5.5.6",
+  "documentNamespace": "https://github.com/tesseract-ocr/tesseract/sbom/tesseract-5.5.6",
+  "comment": "Software bill of materials for the source code of Tesseract OCR. It lists the code which is bundled with the source code, the pinned Git submodules and the external software which is needed to build, run and test Tesseract. External software is not part of the source code. The versions which are used depend on the build environment, therefore only minimum versions are given in the package comments. This file is maintained manually: update the version of Tesseract with each release and the commits of the Git submodules whenever they change.",
+  "creationInfo": {
+    "created": "2026-12-19T18:40:37Z",
+    "creators": [
+      "Organization: Tesseract OCR project"
+    ]
+  },
+  "documentDescribes": [
+    "SPDXRef-Package-tesseract"
+  ],
+  "hasExtractedLicensingInfos": [
+    {
+      "licenseId": "LicenseRef-Lucent-2002",
+      "name": "Lucent Technologies permission notice (Plan 9 UTF-8 library)",
+      "extractedText": "The authors of this software are Rob Pike and Ken Thompson.\n             Copyright (c) 2002 by Lucent Technologies.\nPermission to use, copy, modify, and distribute this software for any\npurpose without fee is hereby granted, provided that this entire notice\nis included in all copies of any software which is or includes a copy\nor modification of this software and in all copies of the supporting\ndocumentation for such software.\nTHIS SOFTWARE IS BEING PROVIDED \"AS IS\", WITHOUT ANY EXPRESS OR IMPLIED\nWARRANTY.  IN PARTICULAR, NEITHER THE AUTHORS NOR LUCENT TECHNOLOGIES MAKE ANY\nREPRESENTATION OR WARRANTY OF ANY KIND CONCERNING THE MERCHANTABILITY\nOF THIS SOFTWARE OR ITS FITNESS FOR ANY PARTICULAR PURPOSE."
+    }
+  ],
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-Package-tesseract",
+      "name": "tesseract",
+      "versionInfo": "5.5.6",
+      "summary": "Tesseract Open Source OCR Engine",
+      "primaryPackagePurpose": "APPLICATION",
+      "supplier": "Organization: Tesseract OCR project",
+      "homepage": "https://github.com/tesseract-ocr/tesseract",
+      "downloadLocation": "git+https://github.com/tesseract-ocr/tesseract.git@5.5.6",
+      "filesAnalyzed": false,
+      "licenseDeclared": "Apache-2.0",
+      "licenseConcluded": "Apache-2.0 AND MIT",
+      "licenseComments": "The source code of Tesseract is licensed under Apache-2.0. The helper script nsis/find_deps.py for the Windows installer is licensed under MIT. Bundled third party code is described by separate packages.",
+      "copyrightText": "Copyright Hewlett-Packard Company, Google Inc. and other contributors (see file AUTHORS)",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/tesseract-ocr/tesseract@5.5.6"
+        },
+        {
+          "referenceCategory": "SECURITY",
+          "referenceType": "cpe23Type",
+          "referenceLocator": "cpe:2.3:a:tesseract-ocr:tesseract_ocr:5.5.6:*:*:*:*:*:*:*"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-utf",
+      "name": "utf",
+      "summary": "UTF-8 functions from the Plan 9 libutf library",
+      "comment": "Bundled in unittest/third_party/utf (rune.c, utf.h). Only used by the unit tests.",
+      "primaryPackagePurpose": "SOURCE",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "LicenseRef-Lucent-2002",
+      "licenseConcluded": "LicenseRef-Lucent-2002",
+      "copyrightText": "Copyright (c) 2002 by Lucent Technologies."
+    },
+    {
+      "SPDXID": "SPDXRef-Package-ax-check-compile-flag",
+      "name": "ax_check_compile_flag",
+      "versionInfo": "serial 6",
+      "summary": "Autoconf macro AX_CHECK_COMPILE_FLAG from the GNU Autoconf Archive",
+      "comment": "Bundled in m4/ax_check_compile_flag.m4. Only used to build Tesseract with Autotools.",
+      "primaryPackagePurpose": "SOURCE",
+      "homepage": "https://www.gnu.org/software/autoconf-archive/ax_check_compile_flag.html",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "FSFAP",
+      "licenseConcluded": "FSFAP",
+      "copyrightText": "Copyright (c) 2008 Guido U. Draheim <guidod@gmx.de>\nCopyright (c) 2011 Maarten Bosmans <mkbosmans@gmail.com>"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-ax-split-version",
+      "name": "ax_split_version",
+      "versionInfo": "serial 10",
+      "summary": "Autoconf macro AX_SPLIT_VERSION from the GNU Autoconf Archive",
+      "comment": "Bundled in m4/ax_split_version.m4. Only used to build Tesseract with Autotools.",
+      "primaryPackagePurpose": "SOURCE",
+      "homepage": "https://www.gnu.org/software/autoconf-archive/ax_split_version.html",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "FSFAP",
+      "licenseConcluded": "FSFAP",
+      "copyrightText": "Copyright (c) 2008 Tom Howard <tomhoward@users.sf.net>"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-googletest",
+      "name": "googletest",
+      "versionInfo": "7d76a231b0e29caf86e68d1df858308cd53b2a66",
+      "summary": "GoogleTest - Google Testing and Mocking Framework",
+      "comment": "Git submodule unittest/third_party/googletest. Only used by the unit tests.",
+      "primaryPackagePurpose": "SOURCE",
+      "homepage": "https://github.com/google/googletest",
+      "downloadLocation": "git+https://github.com/google/googletest.git@7d76a231b0e29caf86e68d1df858308cd53b2a66",
+      "filesAnalyzed": false,
+      "licenseDeclared": "BSD-3-Clause",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "Copyright 2008, Google Inc.",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/google/googletest@7d76a231b0e29caf86e68d1df858308cd53b2a66"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-tesseract-test",
+      "name": "tesseract-test",
+      "versionInfo": "232ff181c66516116ec0e84c4963f70de15050fd",
+      "summary": "Test data for Tesseract",
+      "comment": "Git submodule test. Only used by the unit tests.",
+      "primaryPackagePurpose": "SOURCE",
+      "homepage": "https://github.com/tesseract-ocr/test",
+      "downloadLocation": "git+https://github.com/tesseract-ocr/test.git@232ff181c66516116ec0e84c4963f70de15050fd",
+      "filesAnalyzed": false,
+      "licenseDeclared": "Apache-2.0",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/tesseract-ocr/test@232ff181c66516116ec0e84c4963f70de15050fd"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-leptonica",
+      "name": "leptonica",
+      "summary": "Leptonica image processing library",
+      "comment": "External library, required. Minimum version 1.80.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "http://www.leptonica.org/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "BSD-2-Clause",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/DanBloomberg/leptonica"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-libarchive",
+      "name": "libarchive",
+      "summary": "Multi-format archive and compression library",
+      "comment": "External library, optional. Used to read compressed traineddata files.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://www.libarchive.org/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/libarchive/libarchive"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-curl",
+      "name": "curl",
+      "summary": "libcurl, the multiprotocol file transfer library",
+      "comment": "External library, optional. Used to read images from a URL.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://curl.se/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "curl",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/curl/curl"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-libtiff",
+      "name": "libtiff",
+      "summary": "TIFF library",
+      "comment": "External library, optional. Leptonica uses it to read and write TIFF images, Tesseract uses its header file if it is available.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://libtiff.gitlab.io/libtiff/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "libtiff",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-cpu-features",
+      "name": "cpu_features",
+      "summary": "Cross platform C99 library to get CPU features at runtime",
+      "comment": "External library, only required for Android builds with CMake (ndk_compat).",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://github.com/google/cpu_features",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "Apache-2.0",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/google/cpu_features"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-icu",
+      "name": "icu",
+      "summary": "International Components for Unicode (icu-uc, icu-i18n)",
+      "comment": "External library, optional. Required for the training tools and for some unit tests. Minimum version 52.1. The license depends on the version.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://icu.unicode.org/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:github/unicode-org/icu"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-pango",
+      "name": "pango",
+      "summary": "Library for layout and rendering of text (pango, pangocairo, pangoft2)",
+      "comment": "External library, optional. Required for the training tool text2image and for some unit tests. Minimum version 1.38.0.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://www.gtk.org/docs/architecture/pango",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "LGPL-2.0-or-later",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-cairo",
+      "name": "cairo",
+      "summary": "2D graphics library",
+      "comment": "External library, optional. Required for the training tool text2image and for some unit tests.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://www.cairographics.org/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "LGPL-2.1-only OR MPL-1.1",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-fontconfig",
+      "name": "fontconfig",
+      "summary": "Library for configuring and customizing font access",
+      "comment": "External library, optional. Required for the training tool text2image and for some unit tests.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://www.freedesktop.org/wiki/Software/fontconfig/",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseDeclared": "NOASSERTION",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-piccolo2d-core",
+      "name": "piccolo2d-core",
+      "versionInfo": "3.0.1",
+      "summary": "Piccolo2D core, a toolkit for zoomable user interfaces",
+      "comment": "External Java library, optional. Downloaded from Maven Central when the debugging viewer ScrollView.jar is built.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://github.com/piccolo2d/piccolo2d.java",
+      "downloadLocation": "https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-core/3.0.1/piccolo2d-core-3.0.1.jar",
+      "filesAnalyzed": false,
+      "licenseDeclared": "BSD-3-Clause",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:maven/org.piccolo2d/piccolo2d-core@3.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-piccolo2d-extras",
+      "name": "piccolo2d-extras",
+      "versionInfo": "3.0.1",
+      "summary": "Piccolo2D extras, a toolkit for zoomable user interfaces",
+      "comment": "External Java library, optional. Downloaded from Maven Central when the debugging viewer ScrollView.jar is built.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://github.com/piccolo2d/piccolo2d.java",
+      "downloadLocation": "https://repo1.maven.org/maven2/org/piccolo2d/piccolo2d-extras/3.0.1/piccolo2d-extras-3.0.1.jar",
+      "filesAnalyzed": false,
+      "licenseDeclared": "BSD-3-Clause",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:maven/org.piccolo2d/piccolo2d-extras@3.0.1"
+        }
+      ]
+    },
+    {
+      "SPDXID": "SPDXRef-Package-jaxb-api",
+      "name": "jaxb-api",
+      "versionInfo": "2.3.1",
+      "summary": "Java Architecture for XML Binding API",
+      "comment": "External Java library, optional. Downloaded from Maven Central when the debugging viewer ScrollView.jar is built.",
+      "primaryPackagePurpose": "LIBRARY",
+      "homepage": "https://github.com/javaee/jaxb-spec",
+      "downloadLocation": "https://repo1.maven.org/maven2/javax/xml/bind/jaxb-api/2.3.1/jaxb-api-2.3.1.jar",
+      "filesAnalyzed": false,
+      "licenseDeclared": "CDDL-1.1 OR GPL-2.0-only WITH Classpath-exception-2.0",
+      "licenseConcluded": "NOASSERTION",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:maven/javax.xml.bind/jaxb-api@2.3.1"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relationshipType": "DESCRIBES",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tesseract",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-utf"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-utf",
+      "relationshipType": "TEST_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tesseract",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-ax-check-compile-flag"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ax-check-compile-flag",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tesseract",
+      "relationshipType": "CONTAINS",
+      "relatedSpdxElement": "SPDXRef-Package-ax-split-version"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-ax-split-version",
+      "relationshipType": "BUILD_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-googletest",
+      "relationshipType": "TEST_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tesseract-test",
+      "relationshipType": "TEST_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-tesseract",
+      "relationshipType": "DEPENDS_ON",
+      "relatedSpdxElement": "SPDXRef-Package-leptonica"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-libarchive",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-curl",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-libtiff",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract"
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-cpu-features",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Required for Android, not used on other platforms."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-icu",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Training tools and unit tests only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-pango",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Training tools and unit tests only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-cairo",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Training tools and unit tests only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-fontconfig",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Training tools and unit tests only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-piccolo2d-core",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Debugging viewer ScrollView only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-piccolo2d-extras",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Debugging viewer ScrollView only."
+    },
+    {
+      "spdxElementId": "SPDXRef-Package-jaxb-api",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "relatedSpdxElement": "SPDXRef-Package-tesseract",
+      "comment": "Debugging viewer ScrollView only."
+    }
+  ]
+}

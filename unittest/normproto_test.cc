@@ -19,8 +19,8 @@
 
 #include "classify.h"
 #include "clusttool.h" // for ReadParamDesc
-#include "normfeat.h" // for CharNormRy
-#include "ocrfeatures.h" // for FEATURE_STRUCT
+#include "normfeat.h" // for CharNormY, CharNormRx, CharNormRy
+#include "ocrfeatures.h" // for FEATURE_DESC_STRUCT, FEATURE_STRUCT
 #include "serialis.h" // for TFile
 #include "util/tempdir.h" // for CreateTempDir, RemoveTempDir
 
@@ -151,6 +151,51 @@ TEST_F(NormprotoTest, ToleratesInvalidPrototypeOfUnknownUnichar) {
     ASSERT_NE(classifier_.NormProtos, nullptr);
     classifier_.FreeNormProtos();
   }
+}
+
+// Means and variances of a prototype can be any float value. Matching a
+// feature against such a prototype must not raise a floating point overflow
+// (the tesseract program traps it), and gives the worst match.
+TEST_F(NormprotoTest, ToleratesHugeProtoValues) {
+  const FEATURE_DESC_STRUCT desc = {4, "cn", nullptr};
+  const FEATURE_STRUCT feature(&desc);
+  for (const char *mean : {"1e9", "1e20", "3e38", "-3e38"}) {
+    for (const char *variance : {"0.0001", "2e-38"}) {
+      std::vector<char> bytes = MakeNormproto(std::string("a 1\nsignificant elliptical 1\n\t") +
+                                              mean + " 0 0 0 0\n\t" + variance + " 1 1 1 1\n");
+      TFile fp;
+      ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+      classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+      ASSERT_NE(classifier_.NormProtos, nullptr);
+      std::feclearexcept(FE_OVERFLOW);
+      const float match = classifier_.ComputeNormMatch(1, feature, false);
+      EXPECT_FALSE(std::fetestexcept(FE_OVERFLOW)) << mean << ' ' << variance;
+      EXPECT_EQ(match, 1.0f) << mean << ' ' << variance;
+      classifier_.FreeNormProtos();
+    }
+  }
+}
+
+// The match of a feature against an ordinary prototype is still graded.
+TEST_F(NormprotoTest, ComputesNormMatch) {
+  const FEATURE_DESC_STRUCT desc = {4, "cn", nullptr};
+  FEATURE_STRUCT feature(&desc);
+  std::vector<char> bytes = MakeNormproto("a 1\nsignificant elliptical 1\n"
+                                          "\t0.25 0 0.25 0.25 0\n\t0.5 1 0.5 0.5 1\n");
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+  ASSERT_NE(classifier_.NormProtos, nullptr);
+  // The feature is the prototype: best match.
+  feature.Params[CharNormY] = 0.25f;
+  feature.Params[CharNormRx] = 0.25f;
+  feature.Params[CharNormRy] = 0.25f;
+  EXPECT_FLOAT_EQ(classifier_.ComputeNormMatch(1, feature, false), 0.0f);
+  // A weighted distance of 32 (classify_norm_adj_midpoint) gives half of
+  // the evidence.
+  feature.Params[CharNormY] = 4.25f;
+  EXPECT_FLOAT_EQ(classifier_.ComputeNormMatch(1, feature, false), 0.5f);
+  classifier_.FreeNormProtos();
 }
 
 // Parameter limits whose difference or sum does not fit in a float must not

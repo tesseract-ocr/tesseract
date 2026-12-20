@@ -437,7 +437,9 @@ public:
   // word_count * chop_max_seam_evals evaluations in total and still time out
   // (OSS-Fuzz issue 4775901406232576, fuzzer-api-512x256). This budget caps
   // the total cost of the seam search over the whole pass regardless of the
-  // number of words.
+  // number of words. It is effectively unlimited by default, because dense
+  // pages of normal text need millions of evaluations and would lose the
+  // chopping for the rest of the page. The fuzzers set a limit.
   int seam_evals_pass_remaining_ = -1;
   // Set once per pass so the per-pass "budget exhausted" warning is printed
   // only once.

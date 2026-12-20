@@ -270,6 +270,10 @@ void EquationDetect::IdentifySpecialText() {
         blob_heights.push_back(bbox_it.data()->bounding_box().height());
       }
     }
+    if (blob_heights.empty()) {
+      // All blobs of the partition are skipped: there is nothing to identify.
+      continue;
+    }
     std::sort(blob_heights.begin(), blob_heights.end());
     const int height_th = blob_heights[blob_heights.size() / 2] / 3 * 2;
     for (bbox_it.mark_cycle_pt(); !bbox_it.cycled_list(); bbox_it.forward()) {

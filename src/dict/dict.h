@@ -423,9 +423,9 @@ public:
   /// in the given dawg and (after checking that it is valid) records it in
   /// dawg_args->updated_active_dawgs. Updates current_permuter if any valid
   /// edges were found.
-  void ProcessPatternEdges(const Dawg *dawg, const DawgPosition &info, UNICHAR_ID unichar_id,
-                           bool word_end, DawgArgs *dawg_args,
-                           PermuterType *current_permuter) const;
+  void ProcessPatternEdges(const Dawg *dawg, const DawgPosition &info,
+                           const UNICHARSET &unicharset, UNICHAR_ID unichar_id, bool word_end,
+                           DawgArgs *dawg_args, PermuterType *current_permuter) const;
 
   /// Read/Write/Access special purpose dawgs which contain words
   /// only of a certain length (used for phrase search for

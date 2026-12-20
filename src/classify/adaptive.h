@@ -22,6 +22,7 @@
 
 #include <array>
 #include <cstdio>
+#include <vector>
 
 namespace tesseract {
 
@@ -107,7 +108,10 @@ public:
 // ClassId).
 bool AddAdaptedClass(ADAPT_TEMPLATES_STRUCT *Templates, ADAPT_CLASS_STRUCT *Class, CLASS_ID ClassId);
 
-ADAPT_CLASS_STRUCT *ReadAdaptedClass(tesseract::TFile *File);
+// Reads an adapted class. font_id_map, if given, maps the font ids of the
+// classifier which saved the class to those of the current classifier.
+ADAPT_CLASS_STRUCT *ReadAdaptedClass(tesseract::TFile *File,
+                                     const std::vector<int> *font_id_map = nullptr);
 
 PERM_CONFIG_STRUCT *ReadPermConfig(tesseract::TFile *File);
 

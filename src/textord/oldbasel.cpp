@@ -26,7 +26,7 @@
 #include "ccstruct.h"
 #include "detlinefit.h"
 #include "drawtord.h"
-#include "helpers.h" // for ClipToRange
+#include "helpers.h" // for ClipToRange, DivRounded
 #include "makerow.h"
 #include "quadlsq.h"
 #include "statistc.h"
@@ -1112,9 +1112,12 @@ int segment_spline(             // make xstarts
     }
 
     /*centre x */
-    xstarts[segment] = (xcoords[ptindex - 1] + xcoords[ptindex] + xcoords[turnpoints[segment - 1]] +
-                        xcoords[turnpoints[segment]] + 2) /
-                       4;
+    // The coords are negative in rotated blocks, where adding 2 and dividing
+    // would round up to a start that is beyond all the points.
+    xstarts[segment] = DivRounded(xcoords[ptindex - 1] + xcoords[ptindex] +
+                                      xcoords[turnpoints[segment - 1]] +
+                                      xcoords[turnpoints[segment]],
+                                  4);
     /*halfway between turns */
     if (textord_oldbl_debug) {
       tprintf("Turn %d is %d at (%d,%d), mid pt is %d@%d, final @%d\n", segment,

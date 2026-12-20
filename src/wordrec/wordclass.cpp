@@ -60,12 +60,12 @@ BLOB_CHOICE_LIST *Wordrec::classify_blob(TBLOB *blob, const char *string, Scroll
   // bounding boxes is not classified as the corresponding truth character
   // blame character classifier for incorrect answer.
   if (blamer_bundle != nullptr) {
-    blamer_bundle->BlameClassifier(getDict().getUnicharset(), blob->bounding_box(), *choices,
+    blamer_bundle->BlameClassifier(unicharset, blob->bounding_box(), *choices,
                                    wordrec_debug_blamer);
   }
 #ifndef GRAPHICS_DISABLED
   if (classify_debug_level && string) {
-    print_ratings_list(string, choices, getDict().getUnicharset());
+    print_ratings_list(string, choices, unicharset);
   }
 
   if (wordrec_blob_pause) {

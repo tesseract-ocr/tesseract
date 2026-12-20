@@ -75,6 +75,8 @@ void build(Solution &s)
             libtesseract["src/arch/functionsavx2.cpp"].args.push_back("-mavx2");
             libtesseract["src/arch/intsimdmatrixsse.cpp"].args.push_back("-msse4.1");
             libtesseract["src/arch/intsimdmatrixavx2.cpp"].args.push_back("-mavx2");
+            libtesseract["src/arch/intsimdmatrixavx512vnni.cpp"].args.push_back("-mavx512vnni");
+            libtesseract["src/arch/intsimdmatrixavx512vnni.cpp"].args.push_back("-mavx512vl");
         }
         if (!win_or_mingw)
         {

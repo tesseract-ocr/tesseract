@@ -1,7 +1,8 @@
 ///////////////////////////////////////////////////////////////////////
 // File:        fontattributes_test.cc
 // Description: Unit tests for the font attributes (bold, italic, small
-//              caps) in ALTO and PAGE output.
+//              caps) in ALTO and PAGE output, and for the font name in
+//              hOCR output.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -336,6 +337,49 @@ TEST_F(FontAttributesTest, NoAttributes) {
     ASSERT_NE(page, nullptr);
     EXPECT_EQ(std::string(page.get()).find("TextStyle"), std::string::npos);
   }
+}
+
+// hOCR output repeats the name of the font for each word. A model can have
+// font names of up to 100000 bytes, which must not be written.
+TEST_F(FontAttributesTest, HocrFontName) {
+  ASSERT_TRUE(api_.SetVariable("hocr_font_info", "1"));
+  // Italic gets the longest name which is still written, Bold Italic the
+  // longest name which a model can have. Each quote needs six bytes in the
+  // output.
+  names_[1].assign(1024, 'i');
+  fonts_[1].name = &names_[1][0];
+  names_[3].assign(100000, '"');
+  fonts_[3].name = &names_[3][0];
+  ASSERT_NO_FATAL_FAILURE(Recognize());
+  if (IsSkipped()) {
+    return;
+  }
+  std::unique_ptr<char[]> hocr(api_.GetHOCRText(0));
+  ASSERT_NE(hocr, nullptr);
+  const std::vector<std::string> words = Split(hocr.get(), "<span class='ocrx_word'");
+  size_t num_words = 0;
+  size_t num_names = 0;
+  PAGE_RES_IT it(api_.page_res());
+  for (it.restart_page(); it.word() != nullptr; it.forward()) {
+    ASSERT_LT(num_words, words.size());
+    const std::string &word = words[num_words];
+    const FontInfo *font = it.word()->fontinfo;
+    // The font size is written for all words.
+    const size_t size_pos = word.find("; x_fsize ");
+    ASSERT_NE(size_pos, std::string::npos) << "word " << num_words;
+    const size_t name_pos = word.find("; x_font ");
+    if (font == nullptr || font == &fonts_[3]) {
+      EXPECT_EQ(name_pos, std::string::npos) << "word " << num_words;
+    } else {
+      ASSERT_LT(name_pos, size_pos) << "word " << num_words;
+      EXPECT_EQ(word.substr(name_pos + 9, size_pos - name_pos - 9), font->name)
+          << "word " << num_words;
+      ++num_names;
+    }
+    ++num_words;
+  }
+  EXPECT_EQ(num_words, words.size());
+  EXPECT_GT(num_names, 0u);
 }
 
 #ifndef DISABLED_LEGACY_ENGINE

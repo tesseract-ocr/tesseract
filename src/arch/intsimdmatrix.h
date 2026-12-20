@@ -125,6 +125,37 @@ struct TESS_API IntSimdMatrix {
   static const IntSimdMatrix intSimdMatrixSSE;
 };
 
+// Split of the int8 matrix.vector product for the weight layout of
+// intSimdMatrixAVX2 (a block is a group of 4 inputs) with the instruction
+// VPDPBUSD of AVX512-VNNI for registers of 256 bits (AVX512VL). Only to be
+// called if IntSimdMatrix::intSimdMatrix is intSimdMatrixAVX2,
+// SIMDDetect::IsAVX512VNNIAvailable() and SIMDDetect::IsAVX512VLAvailable().
+//
+// For num_t input vectors u + t * u_stride (t < num_t), InputSumsAVX512VNNI
+// computes the int32 sums of the products of the inputs of the first
+// in_blocks blocks with the weights of every output of the shaped weights wi
+// (dim1 x dim2, including the bias column):
+//   out[t * out_stride + o] = sum_{j < 4 * in_blocks} w[o][j] * u_t[j]
+// out_stride must be at least dim1 rounded up to a multiple of 8.
+TESS_API
+void InputSumsAVX512VNNI(int dim1, int dim2, const int8_t *wi, int in_blocks,
+                         const int8_t *u, int u_stride, int num_t, int32_t *out,
+                         int out_stride);
+
+// Completes the product for one vector u: adds the products of the inputs
+// of the blocks from in_blocks on, the bias and the sums pre (from
+// InputSumsAVX512VNNI) and scales the results:
+//   v[o] = (pre[o] + sum_{j >= 4 * in_blocks} w[o][j] * u[j] + 127 * bias[o])
+//          * scales[o]
+// Like the kernel of intSimdMatrixAVX2, it writes dim1 rounded up to a
+// multiple of 8 results. The int32 sums of both functions are those of the
+// generic code for all values of the weights and inputs.
+TESS_API
+void MatrixDotVectorWithSumsAVX512VNNI(int dim1, int dim2, const int8_t *wi,
+                                       const TFloat *scales, int in_blocks,
+                                       const int32_t *pre, const int8_t *u,
+                                       TFloat *v);
+
 } // namespace tesseract
 
 #endif // TESSERACT_ARCH_INTSIMDMATRIX_H_

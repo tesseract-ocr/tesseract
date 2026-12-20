@@ -298,10 +298,8 @@ std::unique_ptr<MasterTrainer> LoadTrainingData(const char *const *filelist, boo
  * @note Globals: none
  */
 LABELEDLIST FindList(LIST List, const std::string &Label) {
-  LABELEDLIST LabeledList;
-
   iterate(List) {
-    LabeledList = reinterpret_cast<LABELEDLIST>(List->first_node());
+    LABELEDLIST LabeledList = reinterpret_cast<LABELEDLIST>(List->first_node());
     if (LabeledList->Label == Label) {
       return (LabeledList);
     }
@@ -525,10 +523,8 @@ void MergeInsignificantProtos(LIST ProtoList, const char *label, CLUSTERER *Clus
 
 /*-----------------------------------------------------------------------------*/
 void CleanUpUnusedData(LIST ProtoList) {
-  PROTOTYPE *Prototype;
-
   iterate(ProtoList) {
-    Prototype = reinterpret_cast<PROTOTYPE *>(ProtoList->first_node());
+    PROTOTYPE *Prototype = reinterpret_cast<PROTOTYPE *>(ProtoList->first_node());
     delete[] Prototype->Variance.Elliptical;
     Prototype->Variance.Elliptical = nullptr;
     delete[] Prototype->Magnitude.Elliptical;
@@ -593,10 +589,8 @@ LIST RemoveInsignificantProtos(LIST ProtoList, bool KeepSigProtos, bool KeepInsi
 
 /*----------------------------------------------------------------------------*/
 MERGE_CLASS FindClass(LIST List, const std::string &Label) {
-  MERGE_CLASS MergeClass;
-
   iterate(List) {
-    MergeClass = reinterpret_cast<MERGE_CLASS>(List->first_node());
+    MERGE_CLASS MergeClass = reinterpret_cast<MERGE_CLASS>(List->first_node());
     if (MergeClass->Label == Label) {
       return (MergeClass);
     }
@@ -612,12 +606,10 @@ MERGE_CLASS FindClass(LIST List, const std::string &Label) {
  * @param ClassList list of all fonts in document
  */
 void FreeLabeledClassList(LIST ClassList) {
-  MERGE_CLASS MergeClass;
-
   LIST nodes = ClassList;
   iterate(ClassList) /* iterate through all of the fonts */
   {
-    MergeClass = reinterpret_cast<MERGE_CLASS>(ClassList->first_node());
+    MERGE_CLASS MergeClass = reinterpret_cast<MERGE_CLASS>(ClassList->first_node());
     delete MergeClass;
   }
   destroy(nodes);
@@ -626,34 +618,25 @@ void FreeLabeledClassList(LIST ClassList) {
 
 /* SetUpForFloat2Int */
 CLASS_STRUCT *SetUpForFloat2Int(const UNICHARSET &unicharset, LIST LabeledClassList) {
-  MERGE_CLASS MergeClass;
-  CLASS_TYPE Class;
-  int NumProtos;
-  int NumConfigs;
-  int NumWords;
   int i, j;
   float Values[3];
-  PROTO_STRUCT *NewProto;
-  PROTO_STRUCT *OldProto;
-  BIT_VECTOR NewConfig;
-  BIT_VECTOR OldConfig;
 
   //  printf("Float2Int ...\n");
 
   auto *float_classes = new CLASS_STRUCT[unicharset.size()];
   iterate(LabeledClassList) {
     UnicityTable<int> font_set;
-    MergeClass = reinterpret_cast<MERGE_CLASS>(LabeledClassList->first_node());
-    Class = &float_classes[unicharset.unichar_to_id(MergeClass->Label.c_str())];
-    NumProtos = MergeClass->Class->NumProtos;
-    NumConfigs = MergeClass->Class->NumConfigs;
+    MERGE_CLASS MergeClass = reinterpret_cast<MERGE_CLASS>(LabeledClassList->first_node());
+    CLASS_TYPE Class = &float_classes[unicharset.unichar_to_id(MergeClass->Label.c_str())];
+    int NumProtos = MergeClass->Class->NumProtos;
+    int NumConfigs = MergeClass->Class->NumConfigs;
     font_set.move(&MergeClass->Class->font_set);
     Class->NumProtos = NumProtos;
     Class->MaxNumProtos = NumProtos;
     Class->Prototypes.resize(NumProtos);
     for (i = 0; i < NumProtos; i++) {
-      NewProto = ProtoIn(Class, i);
-      OldProto = ProtoIn(MergeClass->Class, i);
+      PROTO_STRUCT *NewProto = ProtoIn(Class, i);
+      PROTO_STRUCT *OldProto = ProtoIn(MergeClass->Class, i);
       Values[0] = OldProto->X;
       Values[1] = OldProto->Y;
       Values[2] = OldProto->Angle;
@@ -671,10 +654,10 @@ CLASS_STRUCT *SetUpForFloat2Int(const UNICHARSET &unicharset, LIST LabeledClassL
     Class->MaxNumConfigs = NumConfigs;
     Class->font_set.move(&font_set);
     Class->Configurations.resize(NumConfigs);
-    NumWords = WordsInVectorOfSize(NumProtos);
+    int NumWords = WordsInVectorOfSize(NumProtos);
     for (i = 0; i < NumConfigs; i++) {
-      NewConfig = NewBitVector(NumProtos);
-      OldConfig = MergeClass->Class->Configurations[i];
+      BIT_VECTOR NewConfig = NewBitVector(NumProtos);
+      BIT_VECTOR OldConfig = MergeClass->Class->Configurations[i];
       for (j = 0; j < NumWords; j++) {
         NewConfig[j] = OldConfig[j];
       }
@@ -703,12 +686,11 @@ void Normalize(float *Values) {
 void FreeNormProtoList(LIST CharList)
 
 {
-  LABELEDLIST char_sample;
 
   LIST nodes = CharList;
   iterate(CharList) /* iterate through all of the fonts */
   {
-    char_sample = reinterpret_cast<LABELEDLIST>(CharList->first_node());
+    LABELEDLIST char_sample = reinterpret_cast<LABELEDLIST>(CharList->first_node());
     FreeLabeledList(char_sample);
   }
   destroy(nodes);

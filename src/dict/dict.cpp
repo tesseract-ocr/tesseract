@@ -412,7 +412,7 @@ int Dict::def_letter_is_okay(void *void_dawg_args, const UNICHARSET &unicharset,
 
   if (dawg_debug_level >= 3) {
     tesserr << "def_letter_is_okay: current unichar="
-            << getUnicharset().debug_str(unichar_id)
+            << unicharset.debug_str(unichar_id)
             << " word_end=" << word_end
             << " num active dawgs=" << dawg_args->active_dawgs->size() << '\n';
   }
@@ -516,7 +516,7 @@ int Dict::def_letter_is_okay(void *void_dawg_args, const UNICHARSET &unicharset,
     // possible edges, not only for the exact unichar_id, but also
     // for all its character classes (alpha, digit, etc).
     if (dawg->type() == DAWG_TYPE_PATTERN) {
-      ProcessPatternEdges(dawg, pos, unichar_id, word_end, dawg_args, &curr_perm);
+      ProcessPatternEdges(dawg, pos, unicharset, unichar_id, word_end, dawg_args, &curr_perm);
       // There can't be any successors to dawg that is of type
       // DAWG_TYPE_PATTERN, so we are done examining this DawgPosition.
       continue;
@@ -569,14 +569,15 @@ int Dict::def_letter_is_okay(void *void_dawg_args, const UNICHARSET &unicharset,
   return dawg_args->permuter;
 }
 
-void Dict::ProcessPatternEdges(const Dawg *dawg, const DawgPosition &pos, UNICHAR_ID unichar_id,
-                               bool word_end, DawgArgs *dawg_args, PermuterType *curr_perm) const {
+void Dict::ProcessPatternEdges(const Dawg *dawg, const DawgPosition &pos,
+                               const UNICHARSET &unicharset, UNICHAR_ID unichar_id, bool word_end,
+                               DawgArgs *dawg_args, PermuterType *curr_perm) const {
   NODE_REF node = GetStartingNode(dawg, pos.dawg_ref);
   // Try to find the edge corresponding to the exact unichar_id and to all the
   // edges corresponding to the character class of unichar_id.
   std::vector<UNICHAR_ID> unichar_id_patterns;
   unichar_id_patterns.push_back(unichar_id);
-  dawg->unichar_id_to_patterns(unichar_id, getUnicharset(), &unichar_id_patterns);
+  dawg->unichar_id_to_patterns(unichar_id, unicharset, &unichar_id_patterns);
   for (int unichar_id_pattern : unichar_id_patterns) {
     // On the first iteration check all the outgoing edges.
     // On the second iteration check all self-loops.
@@ -686,8 +687,8 @@ void Dict::add_document_word(const WERD_CHOICE &best_choice) {
 
     if (!pending_words_->word_in_dawg(best_choice)) {
       if (stringlen > 2 ||
-          (stringlen == 2 && getUnicharset().get_isupper(best_choice.unichar_id(0)) &&
-           getUnicharset().get_isupper(best_choice.unichar_id(1)))) {
+          (stringlen == 2 && best_choice.unicharset()->get_isupper(best_choice.unichar_id(0)) &&
+           best_choice.unicharset()->get_isupper(best_choice.unichar_id(1)))) {
         pending_words_->add_word_to_dawg(best_choice);
       }
       return;
@@ -857,9 +858,11 @@ bool Dict::valid_bigram(const WERD_CHOICE &word1, const WERD_CHOICE &word2) cons
   const UNICHARSET &uchset = getUnicharset();
   std::vector<UNICHAR_ID> bigram_string;
   bigram_string.reserve(w1end + w2end + 1);
+  // The unichar ids of a word belong to the unicharset of that word, which is
+  // not necessarily the unicharset of this dictionary.
   for (auto i = w1start; i < w1end; i++) {
-    const auto &normed_ids = getUnicharset().normed_ids(word1.unichar_id(i));
-    if (normed_ids.size() == 1 && uchset.get_isdigit(normed_ids[0])) {
+    const auto &normed_ids = word1.unicharset()->normed_ids(word1.unichar_id(i));
+    if (normed_ids.size() == 1 && word1.unicharset()->get_isdigit(normed_ids[0])) {
       bigram_string.push_back(question_unichar_id_);
     } else {
       bigram_string.insert(bigram_string.end(), normed_ids.begin(), normed_ids.end());
@@ -867,8 +870,8 @@ bool Dict::valid_bigram(const WERD_CHOICE &word1, const WERD_CHOICE &word2) cons
   }
   bigram_string.push_back(UNICHAR_SPACE);
   for (auto i = w2start; i < w2end; i++) {
-    const auto &normed_ids = getUnicharset().normed_ids(word2.unichar_id(i));
-    if (normed_ids.size() == 1 && uchset.get_isdigit(normed_ids[0])) {
+    const auto &normed_ids = word2.unicharset()->normed_ids(word2.unichar_id(i));
+    if (normed_ids.size() == 1 && word2.unicharset()->get_isdigit(normed_ids[0])) {
       bigram_string.push_back(question_unichar_id_);
     } else {
       bigram_string.insert(bigram_string.end(), normed_ids.begin(), normed_ids.end());
@@ -887,16 +890,15 @@ bool Dict::valid_punctuation(const WERD_CHOICE &word) {
   }
   WERD_CHOICE new_word(word.unicharset());
   auto last_index = word.length() - 1;
-  int new_len;
   for (unsigned i = 0; i <= last_index; ++i) {
     UNICHAR_ID unichar_id = (word.unichar_id(i));
-    if (getUnicharset().get_ispunctuation(unichar_id)) {
+    if (word.unicharset()->get_ispunctuation(unichar_id)) {
       new_word.append_unichar_id(unichar_id, 1, 0.0, 0.0);
-    } else if (!getUnicharset().get_isalpha(unichar_id) &&
-               !getUnicharset().get_isdigit(unichar_id)) {
+    } else if (!word.unicharset()->get_isalpha(unichar_id) &&
+               !word.unicharset()->get_isdigit(unichar_id)) {
       return false; // neither punc, nor alpha, nor digit
-    } else if ((new_len = new_word.length()) == 0 ||
-               new_word.unichar_id(new_len - 1) != Dawg::kPatternUnicharID) {
+    } else if (new_word.empty() ||
+               new_word.unichar_id(new_word.length() - 1) != Dawg::kPatternUnicharID) {
       new_word.append_unichar_id(Dawg::kPatternUnicharID, 1, 0.0, 0.0);
     }
   }

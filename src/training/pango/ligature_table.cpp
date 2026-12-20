@@ -111,9 +111,8 @@ std::string LigatureTable::RemoveLigatures(const std::string &str) const {
   UNICHAR::const_iterator it_begin = UNICHAR::begin(str.c_str(), str.length());
   UNICHAR::const_iterator it_end = UNICHAR::end(str.c_str(), str.length());
   char tmp[5];
-  int len;
   for (UNICHAR::const_iterator it = it_begin; it != it_end; ++it) {
-    len = it.get_utf8(tmp);
+    int len = it.get_utf8(tmp);
     tmp[len] = '\0';
     auto lig_it = lig_to_norm_table_.find(tmp);
     if (lig_it != lig_to_norm_table_.end()) {
@@ -130,12 +129,10 @@ std::string LigatureTable::RemoveCustomLigatures(const std::string &str) const {
   UNICHAR::const_iterator it_begin = UNICHAR::begin(str.c_str(), str.length());
   UNICHAR::const_iterator it_end = UNICHAR::end(str.c_str(), str.length());
   char tmp[5];
-  int len;
-  int norm_ind;
   for (UNICHAR::const_iterator it = it_begin; it != it_end; ++it) {
-    len = it.get_utf8(tmp);
+    int len = it.get_utf8(tmp);
     tmp[len] = '\0';
-    norm_ind = -1;
+    int norm_ind = -1;
     for (int i = 0; UNICHARSET::kCustomLigatures[i][0] != nullptr && norm_ind < 0; ++i) {
       if (!strcmp(tmp, UNICHARSET::kCustomLigatures[i][1])) {
         norm_ind = i;

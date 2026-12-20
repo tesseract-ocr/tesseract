@@ -38,17 +38,16 @@ namespace tesseract {
 void complete_edge(CRACKEDGE *start, // start of loop
                    C_OUTLINE_IT *outline_it) {
   ScrollView::Color colour; // colour to draw in
-  int16_t looplength;       // steps in loop
   ICOORD botleft;           // bounding box
   ICOORD topright;
-  C_OUTLINE *outline; // new outline
 
   // check length etc.
   colour = check_path_legal(start);
 
   if (colour == ScrollView::RED || colour == ScrollView::BLUE) {
-    looplength = loop_bounding_box(start, botleft, topright);
-    outline = new C_OUTLINE(start, botleft, topright, looplength);
+    // steps in loop
+    int16_t looplength = loop_bounding_box(start, botleft, topright);
+    auto *outline = new C_OUTLINE(start, botleft, topright, looplength);
     // add to list
     outline_it->add_after_then_move(outline);
   }
@@ -68,7 +67,6 @@ ScrollView::Color check_path_legal( // certify outline
     CRACKEDGE *start                // start of loop
 ) {
   int lastchain;     // last chain code
-  int chaindiff;     // chain code diff
   int32_t length;    // length of loop
   int32_t chainsum;  // sum of chain diffs
   CRACKEDGE *edgept; // current point
@@ -82,7 +80,7 @@ ScrollView::Color check_path_legal( // certify outline
     length++;
     if (edgept->stepdir != lastchain) {
       // chain code difference
-      chaindiff = edgept->stepdir - lastchain;
+      int chaindiff = edgept->stepdir - lastchain;
       if (chaindiff > 2) {
         chaindiff -= 4;
       } else if (chaindiff < -2) {

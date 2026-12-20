@@ -273,6 +273,18 @@ TESS_API int TessBaseAPIInit4(TessBaseAPI *handle, const char *datapath,
                               char **vars_values, size_t vars_vec_size,
                               BOOL set_only_non_debug_params);
 
+/**
+ * Initializes the Tesseract engine with traineddata from memory.
+ *
+ * Same as TessBaseAPIInit4, but reads the traineddata directly from the
+ * given data[data_size] array instead of from a file in a datapath.
+ *
+ * @param handle The TessBaseAPI instance.
+ * @param data The contents of a traineddata file. Must not be NULL.
+ * @param data_size The number of bytes in data. Must be greater than 0.
+ * @param language The language code used as the name of the traineddata.
+ * @return 0 on success, -1 on failure.
+ */
 TESS_API int TessBaseAPIInit5(TessBaseAPI *handle, const char *data, int data_size,
                               const char *language, TessOcrEngineMode mode,
                               char **configs, int configs_size, char **vars_vec,

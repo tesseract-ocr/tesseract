@@ -38,7 +38,7 @@
 #include <tesseract/ocrclass.h> // for ETEXT_DESC
 #include <tesseract/unichar.h>  // for UNICHAR_ID
 
-#include <algorithm> // for std::min
+#include <algorithm> // for std::max, std::min
 #include <cstdint>   // for INT16_MAX, int16_t, int32_t
 
 namespace tesseract {
@@ -85,8 +85,6 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
   WERD_RES_IT word_res_it_to;
   WERD_RES *word_res;
   WERD_RES_LIST fuzzy_space_words;
-  int16_t new_length;
-  bool prevent_null_wd_fixsp; // DON'T process blobless wds
   int32_t word_index;         // current word
 
   block_res_it.set_to_list(&page_res->block_res_list);
@@ -117,7 +115,8 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
 
         if (!word_res_it_from.at_last()) {
           word_res_it_to = word_res_it_from;
-          prevent_null_wd_fixsp = word_res->word->cblob_list()->empty();
+          // DON'T process blobless wds
+          bool prevent_null_wd_fixsp = word_res->word->cblob_list()->empty();
           if (check_debug_pt(word_res, 60)) {
             debug_fix_space_level.set_value(10);
           }
@@ -155,7 +154,7 @@ void Tesseract::fix_fuzzy_spaces(ETEXT_DESC *monitor, int32_t word_count, PAGE_R
             fuzzy_space_words.assign_to_sublist(&word_res_it_from, &word_res_it_to);
             fix_fuzzy_space_list(fuzzy_space_words, row_res_it.data()->row,
                                  block_res_it.data()->block);
-            new_length = fuzzy_space_words.length();
+            int16_t new_length = fuzzy_space_words.length();
             word_res_it_from.add_list_before(&fuzzy_space_words);
             for (; !word_res_it_from.at_last() && new_length > 0; new_length--) {
               word_res_it_from.forward();
@@ -209,12 +208,11 @@ void Tesseract::fix_fuzzy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
 void initialise_search(WERD_RES_LIST &src_list, WERD_RES_LIST &new_list) {
   WERD_RES_IT src_it(&src_list);
   WERD_RES_IT new_it(&new_list);
-  WERD_RES *new_wd;
 
   for (src_it.mark_cycle_pt(); !src_it.cycled_list(); src_it.forward()) {
     WERD_RES *src_wd = src_it.data();
     if (!src_wd->combination) {
-      new_wd = WERD_RES::deep_copy(src_wd);
+      WERD_RES *new_wd = WERD_RES::deep_copy(src_wd);
       new_wd->combination = false;
       new_wd->part_of_combo = false;
       new_it.add_after_then_move(new_wd);
@@ -438,6 +436,9 @@ void transform_to_next_perm(WERD_RES_LIST &words) {
               auto *copy_word = new WERD;
               *copy_word = *(prev_word->word);
               // deep copy
+              // The combination is not a leader, even if its first word is
+              // one. It needs a reject map like any other word.
+              copy_word->set_flag(W_REP_CHAR, false);
               combo = new WERD_RES(copy_word);
               combo->combination = true;
               combo->x_height = prev_word->x_height;
@@ -584,7 +585,6 @@ void Tesseract::fix_noisy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
   WERD_RES_LIST current_perm;
   WERD_RES_IT current_perm_it(&current_perm);
   WERD_RES *old_word_res;
-  int16_t current_score;
   bool improved = false;
 
   best_score = fp_eval_word_spacing(best_perm); // default score
@@ -623,7 +623,7 @@ void Tesseract::fix_noisy_space_list(WERD_RES_LIST &best_perm, ROW *row, BLOCK *
       // current_perm, so it cannot be compared with best_perm.
       break;
     }
-    current_score = fp_eval_word_spacing(current_perm);
+    int16_t current_score = fp_eval_word_spacing(current_perm);
     dump_words(current_perm, current_score, 2, improved);
     if (current_score > best_score) {
       best_perm.clear();
@@ -760,26 +760,31 @@ int16_t Tesseract::worst_noise_blob(WERD_RES *word_res, float *worst_noise_score
 
   /* Now find the worst one which is far enough away from the end of the word */
 
+  // The word is split at the blob returned, so that blob must never be the
+  // first or the last one: require at least one non-noise blob on either side,
+  // even if fixsp_non_noise_limit is set to less than that.
+  const int min_non_noise_count = std::max<int>(fixsp_non_noise_limit, 1);
+
   non_noise_count = 0;
   int i;
-  for (i = 0; static_cast<unsigned>(i) < blob_count && non_noise_count < fixsp_non_noise_limit; i++) {
+  for (i = 0; static_cast<unsigned>(i) < blob_count && non_noise_count < min_non_noise_count; i++) {
     if (noise_score[i] >= non_noise_limit) {
       non_noise_count++;
     }
   }
-  if (non_noise_count < fixsp_non_noise_limit) {
+  if (non_noise_count < min_non_noise_count) {
     return -1;
   }
 
   min_noise_blob = i;
 
   non_noise_count = 0;
-  for (i = blob_count - 1; i >= 0 && non_noise_count < fixsp_non_noise_limit; i--) {
+  for (i = blob_count - 1; i >= 0 && non_noise_count < min_non_noise_count; i--) {
     if (noise_score[i] >= non_noise_limit) {
       non_noise_count++;
     }
   }
-  if (non_noise_count < fixsp_non_noise_limit) {
+  if (non_noise_count < min_non_noise_count) {
     return -1;
   }
 
@@ -846,8 +851,10 @@ void fixspace_dbg(WERD_RES *word) {
   tprintf("\n");
   if (show_map_detail) {
     tprintf("\"%s\"\n", word->best_choice->unichar_string().c_str());
-    for (unsigned i = 0; word->best_choice->unichar_string()[i] != '\0'; i++) {
-      tprintf("**** \"%c\" ****\n", word->best_choice->unichar_string()[i]);
+    // The reject map has one entry per unichar, not per byte of the UTF-8 string.
+    for (unsigned i = 0; i < word->best_choice->length() && i < word->reject_map.length(); i++) {
+      tprintf("**** \"%s\" ****\n",
+              word->best_choice->unicharset()->id_to_unichar(word->best_choice->unichar_id(i)));
       word->reject_map[i].full_print(debug_fp);
     }
   }

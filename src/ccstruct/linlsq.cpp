@@ -98,10 +98,9 @@ void LLSQ::remove(double x, double y) { // delete an element
  **********************************************************************/
 
 double LLSQ::m() const { // get gradient
-  double covar = covariance();
   double x_var = x_variance();
   if (x_var != 0.0) {
-    return covar / x_var;
+    return covariance() / x_var;
   } else {
     return 0.0; // too little
   }

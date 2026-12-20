@@ -864,7 +864,16 @@ void compute_occupation_threshold( // project blobs
   int32_t min_occ;    // min in locality
   int32_t test_index; // for finding min
 
-  divisor = static_cast<int32_t>(ceil((low_window + high_window) / textord_occupancy_threshold));
+  // textord_occupancy_threshold can be set to any value by a config file.
+  // Keep the divisor in the positive range of int32_t to avoid an integer
+  // division by zero and a conversion which is out of range. A threshold
+  // which is not positive is handled like a very small one.
+  const double occupancy_threshold = textord_occupancy_threshold;
+  divisor = INT32_MAX;
+  if (occupancy_threshold > 0) {
+    divisor = static_cast<int32_t>(ClipToRange<double>(
+        ceil((low_window + high_window) / occupancy_threshold), 1, INT32_MAX));
+  }
   if (low_window + high_window < line_count) {
     for (sum = 0, high_index = 0; high_index < low_window; high_index++) {
       sum += occupation[high_index];

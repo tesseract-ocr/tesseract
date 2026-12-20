@@ -260,6 +260,19 @@ bool Tesseract::RecogAllWordsPassN(int pass_n, ETEXT_DESC *monitor, PAGE_RES_IT 
   return true;
 }
 
+// Removes the words without symbols, as these mess up the result iterators.
+// This is for a recognition which stops early and keeps its partial result.
+// Words of spaces stay: these are the fake results of the words which were
+// not recognized, and they still have their boxes.
+static void RemoveWordsWithoutSymbols(PAGE_RES_IT *pr_it) {
+  for (pr_it->restart_page(); pr_it->word() != nullptr; pr_it->forward()) {
+    const WERD_RES *word = pr_it->word();
+    if (word->best_choice == nullptr || word->best_choice->empty()) {
+      pr_it->DeleteCurrentWord();
+    }
+  }
+}
+
 #ifndef DISABLED_LEGACY_ENGINE
 // Starts fresh per-page budgets for the legacy engine: the seam-evaluation
 // budget (see choose_best_seam() in findseam.cpp, OSS-Fuzz issue
@@ -374,6 +387,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 1 word recognition.
     if (!RecogAllWordsPassN(1, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
     // Pass 1 post-processing.
@@ -414,6 +429,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 2 word recognition.
     if (!RecogAllWordsPassN(2, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
   }
@@ -1820,7 +1837,6 @@ ACCEPTABLE_WERD_TYPE Tesseract::acceptable_word_string(const UNICHARSET &char_se
   int offset = 0;
   int leading_punct_count;
   int upper_count = 0;
-  int hyphen_pos = -1;
   ACCEPTABLE_WERD_TYPE word_type = AC_UNACCEPTABLE;
 
   if (strlen(lengths) > 20) {
@@ -1854,7 +1870,7 @@ Allow a single hyphen in a lower case word
 - don't trust upper case - I've seen several cases of "H" -> "I-I"
 */
     if (lengths[i] == 1 && s[offset] == '-') {
-      hyphen_pos = i;
+      int hyphen_pos = i;
       offset += lengths[i++];
       if (s[offset] != '\0') {
         while ((s[offset] != '\0') && char_set.get_islower(s + offset, lengths[i])) {
@@ -1990,8 +2006,11 @@ bool Tesseract::check_debug_pt(WERD_RES *word, int location) {
       tprintf("\n");
       if (show_map_detail) {
         tprintf("\"%s\"\n", word->best_choice->unichar_string().c_str());
-        for (unsigned i = 0; word->best_choice->unichar_string()[i] != '\0'; i++) {
-          tprintf("**** \"%c\" ****\n", word->best_choice->unichar_string()[i]);
+        // The reject map has one entry per unichar, not per byte of the UTF-8 string.
+        for (unsigned i = 0; i < word->best_choice->length() && i < word->reject_map.length();
+             i++) {
+          tprintf("**** \"%s\" ****\n",
+                  word->best_choice->unicharset()->id_to_unichar(word->best_choice->unichar_id(i)));
           word->reject_map[i].full_print(debug_fp);
         }
       }
