@@ -214,16 +214,123 @@ install_and_stage() {
   cp nsis/winpath.exe "$SIGN_DIR"/
 }
 
+# Build libtiff without support for JBIG compression.
+#
+# The libtiff of MSYS2 needs the JBIG-KIT library (libjbig-0.dll), which is
+# licensed under the GNU General Public License. An installer with that
+# library would have to meet the conditions of that license as a whole.
+# Therefore the installer gets a libtiff which was built from the same
+# source code and with the same options as the one of MSYS2, but without
+# JBIG. Such a libtiff cannot read TIFF images with JBIG compression.
+# Leptonica and Tesseract are still built with the headers and the import
+# library of MSYS2, which are the same for both builds.
+#
+# The source code is taken from the source package of MSYS2 for the
+# installed binary package, so it is always the same release. MSYS2 signs
+# its source packages with the keys which pacman already uses for the
+# binary packages.
+build_libtiff() {
+  local package pkgver srcpkg
+  package=$(pacman --query --owns --quiet "$MINGW/bin/libtiff-6.dll")
+  # Version of the package, for example 4.7.2-2.
+  pkgver=$(pacman --query "$package" | sed 's/^.* //')
+  # Version of libtiff without epoch and package release.
+  TIFF_VERSION=$(echo "$pkgver" | sed 's/^[0-9]*://; s/-[^-]*$//')
+  # The colon of an epoch is replaced in file names.
+  srcpkg=mingw-w64-libtiff-${pkgver//:/\~}.src.tar.zst
+  TIFF_URL=https://mirror.msys2.org/mingw/sources/$srcpkg
+  TIFF_BINDIR=$PWD/libtiff/install/bin
+  if [ ! -f "$TIFF_BINDIR/libtiff-6.dll" ]; then
+    rm -rf libtiff
+    mkdir -p libtiff/build
+    curl --fail --location --retry 5 --silent --show-error \
+      --output "libtiff/$srcpkg" "$TIFF_URL" \
+      --output "libtiff/$srcpkg.sig" "$TIFF_URL.sig"
+    $SUDO pacman-key --verify "libtiff/$srcpkg.sig" "libtiff/$srcpkg"
+    tar --extract --zstd --file "libtiff/$srcpkg" --directory libtiff \
+      --no-same-owner
+    tar --extract --gzip --directory libtiff --no-same-owner \
+      --file "libtiff/mingw-w64-libtiff/tiff-$TIFF_VERSION.tar.gz"
+    build_libtiff_dll
+  fi
+  TIFF_SHA256=$(sha256sum "libtiff/$srcpkg" | cut -d' ' -f1)
+}
+
+build_libtiff_dll() {
+  (
+    cd libtiff/build
+    "../tiff-$TIFF_VERSION/configure" --host="$HOST" \
+      --prefix="$(dirname "$TIFF_BINDIR")" \
+      CC="$HOST-clang" CXX="$HOST-clang++" \
+      CFLAGS="-g -O2 -fno-strict-aliasing" \
+      --disable-static --enable-shared --disable-cxx \
+      --disable-jbig --enable-lerc --enable-libdeflate --enable-webp \
+      --disable-docs --disable-tools --disable-tests --disable-contrib
+    make -j"$(nproc)"
+    make install-strip
+  )
+  test -f "$TIFF_BINDIR/libtiff-6.dll"
+}
+
 # Create the symbolic links for the DLL files that are needed by the
-# installer. This includes the DLL files of the compiler (C++ standard
+# installer. The DLL for libtiff is the one from build_libtiff. This includes the DLL files of the compiler (C++ standard
 # library, unwinder, threads). They are part of the MSYS2 environment which
 # was used as sysroot. They are not signed.
 make_dll_links() {
   test -d venv || python3 -m venv venv
   source venv/bin/activate
   pip install pefile
+  build_libtiff
+  rm -rf dll
   mkdir -p dll
-  ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
+  ln -svf $("$ROOTDIR/nsis/find_deps.py" --dlldir "$TIFF_BINDIR" --dlldir "$MINGW/bin" "$MINGW_INSTALL"/bin/*.exe "$MINGW_INSTALL"/bin/*.dll) dll/
+  # The library which is the reason for build_libtiff must not be included.
+  if [ -e dll/libjbig-0.dll ]; then
+    echo "The installer would include libjbig-0.dll." >&2
+    exit 1
+  fi
+}
+
+# Create the software bill of materials (SBOM) for the installer. It lists
+# Tesseract and the packages of the DLL files from make_dll_links with the
+# versions which were installed by pacman. The installer includes the SBOM,
+# therefore it must be created before makensis is run. It is created again
+# in each pass, so the checksums of the Tesseract binaries are those of the
+# signed binaries in the last pass.
+make_sbom() {
+  local version setup
+  # The Makefile for the installer uses the same version.
+  version=$(git -C "$ROOTDIR" describe --always --tags | sed s/^v//)
+  case "$HOST" in
+    aarch64-*) setup=tesseract-ocr-arm64-setup ;;
+    x86_64-*) setup=tesseract-ocr-w64-setup ;;
+    *) setup=tesseract-ocr-w32-setup ;;
+  esac
+  # Remove any SBOM of an earlier version.
+  rm -f nsis/*.spdx.json
+  SBOM=nsis/$setup-$version.spdx.json
+  # The installer uses the INetC plugin and installs winpath.exe, which is
+  # not in the installation directory.
+  make -C nsis Plugins/x86-unicode/INetC.dll winpath.exe
+  "$ROOTDIR/nsis/make_sbom.py" \
+    --source-sbom "$ROOTDIR/sbom.spdx.json" \
+    --name "$setup-$version" --version "$version" \
+    --commit "$(git -C "$ROOTDIR" rev-parse HEAD)" \
+    --prefix "$MINGW" --dlldir dll --bindir "$MINGW_INSTALL/bin" \
+    --file nsis/winpath.exe \
+    --jardir "$MINGW_INSTALL/share/tessdata" \
+    --compiler "$HOST-clang" \
+    --plugin nsis/Plugins/x86-unicode/INetC.dll \
+    --tiff-version "$TIFF_VERSION" --tiff-url "$TIFF_URL" \
+    --tiff-sha256 "$TIFF_SHA256" \
+    --output "$SBOM"
+  # Check the SBOM. A license from MSYS2 which is not a valid SPDX license
+  # expression makes the SBOM invalid, but must not stop the build.
+  # make_dll_links activated the Python environment.
+  pip install spdx-tools
+  if ! pyspdxtools --infile "$SBOM"; then
+    echo "::warning::The SBOM $SBOM is not a valid SPDX document"
+  fi
 }
 
 # Build the NSIS installer from the installed binaries: a single makensis pass
@@ -232,7 +339,8 @@ make_dll_links() {
 # uninstaller is embedded unsigned (the manual build).
 build_installer() {
   make_dll_links
-  make -C nsis winsetup prefix="$MINGW_INSTALL"
+  make_sbom
+  make -C nsis winsetup prefix="$MINGW_INSTALL" SBOM="$PWD/$SBOM"
 }
 
 # First pass of the two-pass uninstaller-signing build: build the installer
@@ -241,7 +349,8 @@ build_installer() {
 # installer built here is discarded; only the captured uninstaller is kept.
 build_installer_capture() {
   make_dll_links
-  make -C nsis winsetup-capture prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+  make_sbom
+  make -C nsis winsetup-capture prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR" SBOM="$PWD/$SBOM"
 }
 
 # Embed pass of the two-pass uninstaller-signing build: the binaries in the
@@ -250,7 +359,8 @@ build_installer_capture() {
 # SIGN_DIR) before it is embedded.
 build_installer_embed() {
   make_dll_links
-  make -C nsis winsetup prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR"
+  make_sbom
+  make -C nsis winsetup prefix="$MINGW_INSTALL" SIGN_DIR="$SIGN_DIR" SBOM="$PWD/$SBOM"
 }
 
 case "$MODE" in

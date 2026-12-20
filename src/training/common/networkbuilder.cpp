@@ -138,6 +138,12 @@ Network *NetworkBuilder::ParseInput(const char **str) {
     tprintf("Must specify an input layer as the first layer, not %s!!\n", *str);
     return nullptr;
   }
+  // An image has 1 (grey) or 3 (color) channels, unless height is 1, in which
+  // case depth is the image height.
+  if (depth <= 0 || (height != 1 && depth != 1 && depth != 3)) {
+    tprintf("Invalid depth in input spec (must be 1 or 3 if height is not 1):%s\n", *str);
+    return nullptr;
+  }
   *str += length;
   auto *input = new Input("Input", shape);
   // We want to allow [<input>rest of net... or <input>[rest of net... so we
@@ -159,10 +165,20 @@ Network *NetworkBuilder::ParseSeries(const StaticShape &input_shape, Input *inpu
     series->AddToStack(input_layer);
     shape = input_layer->OutputShape(shape);
   }
-  Network *network = nullptr;
-  while (**str != '\0' && **str != ']' && (network = BuildFromString(shape, str)) != nullptr) {
+  SkipWhitespace(str);
+  // The closing bracket of a parallel ends the series too, so that a wrong
+  // bracket is reported as the missing ] of this series.
+  while (**str != '\0' && **str != ']' && **str != ')') {
+    Network *network = BuildFromString(shape, str);
+    if (network == nullptr) {
+      // The layer has already reported its error. The series must fail too,
+      // even if the layer consumed its spec and left *str at the closing ].
+      delete series;
+      return nullptr;
+    }
     shape = network->OutputShape(shape);
     series->AddToStack(network);
+    SkipWhitespace(str);
   }
   if (**str != ']') {
     tprintf("Missing ] at end of [Series]!\n");
@@ -177,10 +193,17 @@ Network *NetworkBuilder::ParseSeries(const StaticShape &input_shape, Input *inpu
 Network *NetworkBuilder::ParseParallel(const StaticShape &input_shape, const char **str) {
   auto *parallel = new Parallel("Parallel", NT_PARALLEL);
   ++*str;
-  Network *network = nullptr;
-  while (**str != '\0' && **str != ')' &&
-         (network = BuildFromString(input_shape, str)) != nullptr) {
+  SkipWhitespace(str);
+  // As for a series, the wrong closing bracket is reported as the missing ).
+  while (**str != '\0' && **str != ')' && **str != ']') {
+    Network *network = BuildFromString(input_shape, str);
+    if (network == nullptr) {
+      // As for a series, a failed layer fails the whole parallel.
+      delete parallel;
+      return nullptr;
+    }
     parallel->AddToStack(network);
+    SkipWhitespace(str);
   }
   if (**str != ')') {
     tprintf("Missing ) at end of (Parallel)!\n");

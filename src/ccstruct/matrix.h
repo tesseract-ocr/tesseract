@@ -36,6 +36,7 @@
 #include <cstdint>   // for int32_t
 #include <cstdio>    // for FILE
 #include <cstring>   // for memcpy
+#include <stdexcept> // for std::length_error
 
 namespace tesseract {
 
@@ -129,9 +130,13 @@ public:
   // method is also called by trusted runtime callers to size inference and
   // training buffers -- e.g. a full-width OCR line through a deep Convolve
   // layer legitimately exceeds 100,000,000 floats -- so it must not impose an
-  // arbitrary element cap here: an early return would leave dim1_/dim2_
-  // stale and corrupt every later access. It only rejects corrupted values
-  // and keeps the int element count below from wrapping.
+  // arbitrary element cap here. It only rejects corrupted values and keeps
+  // the int element count below from wrapping.
+  //
+  // Throws std::length_error if the size is rejected. The callers go on to
+  // use the array with the size they asked for, so the request must not
+  // return normally: an early return would leave dim1_/dim2_ stale and
+  // corrupt every later access.
   void ResizeNoInit(int size1, int size2, int pad = 0) {
     // Compute the total element count in 64 bits so it cannot overflow
     // (in particular (-1) * (-1) must not pass as 1), then reject corrupted
@@ -139,7 +144,7 @@ public:
     // below.
     const int64_t total = static_cast<int64_t>(size1) * size2 + pad;
     if (size1 < 0 || size2 < 0 || pad < 0 || total > INT32_MAX) {
-      return;
+      throw std::length_error("GENERIC_2D_ARRAY: invalid or too large size");
     }
     const int new_size = static_cast<int>(total);
     if (new_size > size_allocated_) {
@@ -475,16 +480,6 @@ public:
     }
   }
 
-  // Scales each element using the adam algorithm, ie array_[i] by
-  // sqrt(sqsum[i] + epsilon)).
-  void AdamUpdate(const GENERIC_2D_ARRAY<T> &sum, const GENERIC_2D_ARRAY<T> &sqsum,
-                  const T &epsilon) {
-    int size = num_elements();
-    for (int i = 0; i < size; ++i) {
-      array_[i] += sum.array_[i] / (sqrt(sqsum.array_[i]) + epsilon);
-    }
-  }
-
   void AssertFinite() const {
     int size = num_elements();
     for (int i = 0; i < size; ++i) {
@@ -654,6 +649,12 @@ protected:
     const uint64_t required = (static_cast<uint64_t>(size1) * size2 + 1) *
                               static_cast<uint64_t>(sizeof(T));
     if (required > fp->RemainingBytes()) {
+      return false;
+    }
+    // Even if it is backed by the stream, the element count must fit in the
+    // int which Resize uses. Fail here like for the other bad sizes, as
+    // Resize would throw.
+    if (static_cast<uint64_t>(size1) * size2 > INT32_MAX) {
       return false;
     }
     Resize(size1, size2, empty_);

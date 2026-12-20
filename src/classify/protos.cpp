@@ -46,7 +46,6 @@ namespace tesseract {
  * @param Class The class to add to
  */
 int AddConfigToClass(CLASS_TYPE Class) {
-  int NewNumConfigs;
   int NewConfig;
   int MaxNumProtos;
   BIT_VECTOR Config;
@@ -56,7 +55,7 @@ int AddConfigToClass(CLASS_TYPE Class) {
 
   if (Class->NumConfigs >= Class->MaxNumConfigs) {
     /* add configs in CONFIG_INCREMENT chunks at a time */
-    NewNumConfigs =
+    int NewNumConfigs =
         (((Class->MaxNumConfigs + CONFIG_INCREMENT) / CONFIG_INCREMENT) * CONFIG_INCREMENT);
 
     Class->Configurations.resize(NewNumConfigs);

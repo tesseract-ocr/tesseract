@@ -19,21 +19,25 @@
 #include "tprintf.h"
 #include <tesseract/export.h> // for TESS_API
 
+#include <cstdio>  // for fputc, fwrite
 #include <ostream> // for std::ostream
 
 namespace tesseract {
 
+// Stream buffer which writes to the file for debug output.
+// The file is requested for each output because it changes when the
+// parameter debug_file is changed, and the old file is closed then.
 class TessStreamBuf : public std::streambuf {
 public:
   TessStreamBuf() = default;
 
 protected:
+  // Like tprintf, get the output file from get_debugfp() for each write.
+  // It must not be cached here because get_debugfp() closes the file
+  // when debug_file is reset.
   virtual int_type overflow(int_type c) override {
     if (c != EOF) {
-      if (debugfp == nullptr) {
-        debugfp = get_debugfp();
-      }
-      if (fputc(c, debugfp) == EOF) {
+      if (fputc(c, get_debugfp()) == EOF) {
         return EOF;
       }
     }
@@ -41,14 +45,8 @@ protected:
   }
 
   virtual std::streamsize xsputn(const char* s, std::streamsize n) override {
-    if (debugfp == nullptr) {
-      debugfp = get_debugfp();
-    }
-    return fwrite(s, 1, n, debugfp);
+    return fwrite(s, 1, n, get_debugfp());
   }
-
-private:
-  FILE *debugfp = nullptr;
 };
 
 class TessErrStream : public std::ostream {

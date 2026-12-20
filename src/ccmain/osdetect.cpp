@@ -23,6 +23,7 @@
 #include "blread.h"
 #include "colfind.h"
 #include "fontinfo.h"
+#include "helpers.h" // for ClipToRange
 #include "imagefind.h"
 #include "linefind.h"
 #include "oldlist.h"
@@ -152,12 +153,13 @@ static void remove_nontext_regions(tesseract::Tesseract *tess, BLOCK_LIST *block
   int vertical_y = 1;
   tesseract::TabVector_LIST v_lines;
   tesseract::TabVector_LIST h_lines;
-  int resolution;
-  if (kMinCredibleResolution > pixGetXRes(pix)) {
+  // The resolution comes from the image file and sets the size of the
+  // morphological operations in the line finder, so make sure it is credible.
+  int resolution = pixGetXRes(pix);
+  if (resolution < kMinCredibleResolution || resolution > kMaxCredibleResolution) {
+    tprintf("Warning. Invalid resolution %d dpi. Using %d instead.\n", resolution,
+            kMinCredibleResolution);
     resolution = kMinCredibleResolution;
-    tprintf("Warning. Invalid resolution %d dpi. Using %d instead.\n", pixGetXRes(pix), resolution);
-  } else {
-    resolution = pixGetXRes(pix);
   }
 
   tesseract::LineFinder::FindAndRemoveLines(resolution, false, pix, &vertical_x, &vertical_y,
@@ -257,6 +259,41 @@ int os_detect(TO_BLOCK_LIST *port_blocks, OSResults *osr, tesseract::Tesseract *
   return os_detect_blobs(nullptr, &filtered_list, osr, tess);
 }
 
+// Evaluates the blobs of blob_list with the indices [first, last) of the
+// quasi-random sequence in which the blobs of a list are tried, and updates
+// the best result.
+// Returns the number of blobs evaluated.
+static int DetectBlobsOfSequence(BLOBNBOX_CLIST *blob_list, int first, int last,
+                                 OrientationDetector *o, ScriptDetector *s,
+                                 OSResults *osr, tesseract::Tesseract *tess) {
+  int minCharactersToTry = tess->min_characters_to_try;
+  BLOBNBOX_C_IT filtered_it(blob_list);
+  auto **blobs = new BLOBNBOX *[filtered_it.length()];
+  int number_of_blobs = 0;
+  for (filtered_it.mark_cycle_pt(); !filtered_it.cycled_list();
+       filtered_it.forward()) {
+    blobs[number_of_blobs++] = filtered_it.data();
+  }
+  QRSequenceGenerator sequence(number_of_blobs);
+  for (int i = 0; i < first; ++i) {
+    sequence.GetVal();
+  }
+  int num_blobs_evaluated = 0;
+  for (int i = first; i < last; ++i) {
+    if (os_detect_blob(blobs[sequence.GetVal()], o, s, osr, tess) &&
+        i > minCharactersToTry) {
+      break;
+    }
+    ++num_blobs_evaluated;
+  }
+  delete[] blobs;
+
+  // Make sure the best_result is up-to-date
+  int orientation = o->get_orientation();
+  osr->update_best_script(orientation);
+  return num_blobs_evaluated;
+}
+
 // Detect orientation and script from a list of blobs.
 // Returns a non-zero number of blobs if the list was successfully processed, or
 // zero if the list had too few characters to be reliable.
@@ -288,25 +325,30 @@ int os_detect_blobs(const std::vector<int> *allowed_scripts, BLOBNBOX_CLIST *blo
     return 0;
   }
 
-  auto **blobs = new BLOBNBOX *[filtered_it.length()];
-  int number_of_blobs = 0;
-  for (filtered_it.mark_cycle_pt(); !filtered_it.cycled_list(); filtered_it.forward()) {
-    blobs[number_of_blobs++] = filtered_it.data();
-  }
-  QRSequenceGenerator sequence(number_of_blobs);
-  int num_blobs_evaluated = 0;
-  for (int i = 0; i < real_max; ++i) {
-    if (os_detect_blob(blobs[sequence.GetVal()], &o, &s, osr, tess) && i > minCharactersToTry) {
-      break;
-    }
-    ++num_blobs_evaluated;
-  }
-  delete[] blobs;
+  return DetectBlobsOfSequence(blob_list, 0, real_max, &o, &s, osr, tess);
+}
 
-  // Make sure the best_result is up-to-date
-  int orientation = o.get_orientation();
-  osr->update_best_script(orientation);
-  return num_blobs_evaluated;
+// Continues the detection of os_detect_blobs for the same list of blobs with
+// blobs which have not been evaluated yet: with as many as os_detect_blobs
+// evaluates at most, or with those which are left. num_evaluated is the
+// number of blobs which have been evaluated so far, and osr the result of
+// the detection so far, to which the scores of the blobs are added.
+// Returns the number of blobs which this call has evaluated, zero if there
+// is no blob left.
+int os_detect_more_blobs(const std::vector<int> *allowed_scripts,
+                         BLOBNBOX_CLIST *blob_list, int num_evaluated,
+                         OSResults *osr, tesseract::Tesseract *tess) {
+  int maxCharactersToTry = 5 * tess->min_characters_to_try;
+  int number_of_blobs = blob_list->length();
+  if (num_evaluated < 0 || num_evaluated >= number_of_blobs ||
+      maxCharactersToTry <= 0) {
+    return 0;
+  }
+  OrientationDetector o(allowed_scripts, osr);
+  ScriptDetector s(allowed_scripts, osr, tess);
+  int last = std::min(number_of_blobs, num_evaluated + maxCharactersToTry);
+  return DetectBlobsOfSequence(blob_list, num_evaluated, last, &o, &s, osr,
+                               tess);
 }
 
 // Processes a single blob to estimate script and orientation.
@@ -387,7 +429,10 @@ bool OrientationDetector::detect_blob(BLOB_CHOICE_LIST *scores) {
       if (choice != nullptr) {
         // The certainty score ranges between [-20,0]. This is converted here to
         // [0,1], with 1 indicating best match.
-        blob_o_score[i] = 1 + 0.05 * choice->certainty();
+        // The range of the certainty depends on certainty_scale, which a model
+        // can change, so clip the score: a negative or infinite score would
+        // end up as log(0) below.
+        blob_o_score[i] = ClipToRange(1 + 0.05 * choice->certainty(), 0.0, 1.0);
         total_blob_o_score += blob_o_score[i];
       }
     }
@@ -448,6 +493,15 @@ ScriptDetector::ScriptDetector(const std::vector<int> *allowed_scripts, OSResult
   fraktur_id_ = tess_->unicharset.add_script("Fraktur");
   japanese_id_ = tess_->unicharset.add_script("Japanese");
   korean_id_ = tess_->unicharset.add_script("Korean");
+}
+
+// Adds value to the score of a script. A unicharset can have more scripts
+// than there are scores, so the id of a script which the constructor had to
+// add to the unicharset can be too large.
+static void AddScriptScore(float *scores, int script_id, float value) {
+  if (script_id >= 0 && script_id < kMaxNumberOfScripts) {
+    scores[script_id] += value;
+  }
 }
 
 // Score the given blob and return true if it is now sure of the script after
@@ -531,24 +585,24 @@ void ScriptDetector::detect_blob(BLOB_CHOICE_LIST *scores) {
           //       prev_unichar);
           if (fi.is_fraktur()) {
             osr_->scripts_na[i][prev_id] -= 1.0;
-            osr_->scripts_na[i][fraktur_id_] += 1.0;
+            AddScriptScore(osr_->scripts_na[i], fraktur_id_, 1.0);
           }
         }
       }
 
       // Update Japanese / Korean pseudo-scripts
       if (prev_id == katakana_id_) {
-        osr_->scripts_na[i][japanese_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, 1.0);
       }
       if (prev_id == hiragana_id_) {
-        osr_->scripts_na[i][japanese_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, 1.0);
       }
       if (prev_id == hangul_id_) {
-        osr_->scripts_na[i][korean_id_] += 1.0;
+        AddScriptScore(osr_->scripts_na[i], korean_id_, 1.0);
       }
       if (prev_id == han_id_) {
-        osr_->scripts_na[i][korean_id_] += kHanRatioInKorean;
-        osr_->scripts_na[i][japanese_id_] += kHanRatioInJapanese;
+        AddScriptScore(osr_->scripts_na[i], korean_id_, kHanRatioInKorean);
+        AddScriptScore(osr_->scripts_na[i], japanese_id_, kHanRatioInJapanese);
       }
     }
   } // iterate over each orientation

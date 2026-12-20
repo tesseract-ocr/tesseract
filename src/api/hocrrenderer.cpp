@@ -18,6 +18,7 @@
  **********************************************************************/
 
 #include <tesseract/baseapi.h> // for TessBaseAPI
+#include <cstring>             // for strcmp, strlen
 #include <locale>              // for std::locale::classic
 #include <memory>              // for std::unique_ptr
 #include <sstream>             // for std::stringstream
@@ -26,6 +27,12 @@
 #include "tesseractclass.h" // for Tesseract
 
 namespace tesseract {
+
+// Maximum length of a font name which is written to the hOCR output.
+// The name comes from the model (where it can have up to 100000 bytes),
+// gets larger by escaping and is repeated for every word of the page.
+// The training tools read no longer names from a font_properties file.
+constexpr size_t kMaxHOcrFontNameLength = 1024;
 
 /**
  * Gets the block orientation at the current iterator position.
@@ -164,8 +171,11 @@ char *TessBaseAPI::GetHOCRText(ETEXT_DESC *monitor, int page_number) {
     hocr_str << "unknown";
   }
 
+  // hOCR bbox is "x0 y0 x1 y1", so convert the rectangle's width and height
+  // to right and bottom coordinates.
   hocr_str << "\"; bbox " << rect_left_ << " " << rect_top_ << " "
-           << rect_width_ << " " << rect_height_ << "; ppageno " << page_number
+           << rect_left_ + rect_width_ << " " << rect_top_ + rect_height_
+           << "; ppageno " << page_number
            << "; scan_res " << GetSourceYResolution() << " "
            << GetSourceYResolution() << "'>\n";
 
@@ -275,7 +285,7 @@ char *TessBaseAPI::GetHOCRText(ETEXT_DESC *monitor, int page_number) {
              << bottom << "; x_wconf "
              << static_cast<int>(res_it->Confidence(RIL_WORD));
     if (font_info) {
-      if (font_name) {
+      if (font_name && strlen(font_name) <= kMaxHOcrFontNameLength) {
         hocr_str << "; x_font " << HOcrEscape(font_name).c_str();
       }
       hocr_str << "; x_fsize " << pointsize;

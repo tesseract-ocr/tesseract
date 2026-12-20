@@ -185,7 +185,10 @@ public:
 
   // Returns definite 1-1 ambigs for the given unichar id.
   inline const UnicharIdVector *OneToOneDefiniteAmbigs(UNICHAR_ID unichar_id) const {
-    if (one_to_one_definite_ambigs_.empty()) {
+    // The table has an entry for each unichar that was in the unicharset when
+    // InitUnicharAmbigs() was called. The unicharset can grow after that (the
+    // ambigs and the user patterns insert unichars), so check the id.
+    if (static_cast<size_t>(unichar_id) >= one_to_one_definite_ambigs_.size()) {
       return nullptr;
     }
     return one_to_one_definite_ambigs_[unichar_id];
@@ -197,7 +200,9 @@ public:
   // m->rn,rn->m,m->iii, UnicharAmbigsForAdaption() called with unichar id of
   // m will return a pointer to a vector with unichar ids of r,n,i.
   inline const UnicharIdVector *AmbigsForAdaption(UNICHAR_ID unichar_id) const {
-    if (ambigs_for_adaption_.empty()) {
+    // Not every unichar id has an entry (see OneToOneDefiniteAmbigs), and
+    // the table is empty if the ambigs are not used for adaption.
+    if (static_cast<size_t>(unichar_id) >= ambigs_for_adaption_.size()) {
       return nullptr;
     }
     return ambigs_for_adaption_[unichar_id];
@@ -207,7 +212,7 @@ public:
   // the given unichar_id is an ambiguity (appears in the 'wrong' part of
   // some ambiguity pair).
   inline const UnicharIdVector *ReverseAmbigsForAdaption(UNICHAR_ID unichar_id) const {
-    if (reverse_ambigs_for_adaption_.empty()) {
+    if (static_cast<size_t>(unichar_id) >= reverse_ambigs_for_adaption_.size()) {
       return nullptr;
     }
     return reverse_ambigs_for_adaption_[unichar_id];

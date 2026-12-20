@@ -159,21 +159,19 @@ int FindClosestExistingProto(CLASS_TYPE Class, int NumMerged[], PROTOTYPE *Proto
   PROTO_STRUCT NewProto;
   PROTO_STRUCT MergedProto;
   int Pid;
-  PROTO_STRUCT *Proto;
   int BestProto;
   float BestMatch;
-  float Match, OldMatch, NewMatch;
 
   MakeNewFromOld(&NewProto, Prototype);
 
   BestProto = NO_PROTO;
   BestMatch = WORST_MATCH_ALLOWED;
   for (Pid = 0; Pid < Class->NumProtos; Pid++) {
-    Proto = ProtoIn(Class, Pid);
+    PROTO_STRUCT *Proto = ProtoIn(Class, Pid);
     ComputeMergedProto(Proto, &NewProto, static_cast<float>(NumMerged[Pid]), 1.0, &MergedProto);
-    OldMatch = CompareProtos(Proto, &MergedProto);
-    NewMatch = CompareProtos(&NewProto, &MergedProto);
-    Match = std::min(OldMatch, NewMatch);
+    float OldMatch = CompareProtos(Proto, &MergedProto);
+    float NewMatch = CompareProtos(&NewProto, &MergedProto);
+    float Match = std::min(OldMatch, NewMatch);
     if (Match > BestMatch) {
       BestProto = Pid;
       BestMatch = Match;

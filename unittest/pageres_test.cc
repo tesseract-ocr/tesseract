@@ -104,6 +104,24 @@ WERD_RES *MakeWholeWord(const WERD_RES &input, const UNICHARSET &unicharset) {
   return word_res;
 }
 
+// Makes the word a language gives back when its legacy engine recognized the
+// input word: its copy of the input word, with a box for each character and
+// a best_state which counts the pieces that the blobs were chopped into.
+// Unlike a fake result, it is not necessarily done.
+WERD_RES *MakeLegacyWord(const WERD_RES &input, const UNICHARSET &unicharset,
+                         const std::vector<TBOX> &char_boxes,
+                         const std::vector<int> &best_state) {
+  WERD_RES *word_res = MakeWholeWord(input, unicharset);
+  delete word_res->box_word;
+  word_res->box_word = new BoxWord;
+  for (const auto &box : char_boxes) {
+    word_res->box_word->InsertBox(word_res->box_word->length(), box);
+  }
+  word_res->best_state = best_state;
+  word_res->done = false;
+  return word_res;
+}
+
 // Checks that each word of the row has one owner: a combination owns its
 // word, any other word is on the row's word list once, and no two words of
 // the row share a WERD.
@@ -355,6 +373,142 @@ TEST(PageIteratorTest, NextAfterRestartRowVisitsEmptyBlock) {
   ASSERT_TRUE(it.Next(RIL_WORD));
   PAGE_RES_IT empty_it = PageResItAtEmptyBlock(&page_res);
   EXPECT_TRUE(it.PositionedAtSameWord(&empty_it));
+}
+
+// Adds a rejected blob (noise or a diacritic) to a word.
+void AddRejectedBlob(WERD *word, const TBOX &box) {
+  C_BLOB_IT it(word->rej_cblob_list());
+  it.add_to_end(C_BLOB::FakeBlob(box));
+}
+
+// The rows of AddBlock have the baseline at y = 10 and a line height of 35
+// (x-height 20, ascenders 10, descenders -5). With an LSTM model the words of
+// a row are recognized together as a line, unless a word is taller than 1.25
+// times the line height (43.75) or follows a gap wider than twice the line
+// height (70). A word which is added to the line has the flag W_FUZZY_NON.
+
+// A rejected blob far below a word (noise between the text lines, a
+// diacritic of the next line) must not make the word look too tall: it would
+// be cut off from the line and recognized alone, which splits a word of the
+// text if the words of the row are not the words of the text.
+TEST(RowResTest, RejectedBlobDoesNotSplitLine) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({TBOX(40, 10, 60, 40)});
+  AddRejectedBlob(second, TBOX(45, -25, 48, -20));
+  WERD *third = MakeWord({TBOX(70, 10, 90, 40)});
+  AddRow(&blocks, {first, second, third});
+  EXPECT_EQ(second->bounding_box().height(), 65);
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_TRUE(second->flag(W_FUZZY_NON));
+  EXPECT_TRUE(third->flag(W_FUZZY_NON));
+}
+
+// The same for the first word of the line.
+TEST(RowResTest, RejectedBlobOfFirstWordDoesNotSplitLine) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  AddRejectedBlob(first, TBOX(15, 70, 18, 75));
+  WERD *second = MakeWord({TBOX(40, 10, 60, 40)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_TRUE(second->flag(W_FUZZY_NON));
+}
+
+// A rejected blob in a wide gap does not join the words on both sides.
+TEST(RowResTest, RejectedBlobDoesNotBridgeGap) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  AddRejectedBlob(first, TBOX(95, 20, 98, 23));
+  WERD *second = MakeWord({TBOX(105, 10, 125, 40)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// A word whose good blobs are too tall still stays alone.
+TEST(RowResTest, TallWordStaysAlone) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({TBOX(40, 10, 60, 70)});
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// A word which has only rejected blobs is measured with these.
+TEST(RowResTest, WordOfRejectedBlobsKeepsItsBox) {
+  BLOCK_LIST blocks;
+  WERD *first = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *second = MakeWord({});
+  AddRejectedBlob(second, TBOX(40, 10, 60, 70));
+  AddRow(&blocks, {first, second});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(second->flag(W_FUZZY_NON));
+}
+
+// The whole input word can also be a result of the legacy engine, which
+// chops the blobs, so that its best_state counts more pieces than the input
+// word has blobs. ReplaceCurrentWord must give the word its blobs back and
+// keep its boxes, and the word must not be recognized again, as its blobs
+// can be fake.
+TEST(PageResTest, ReplaceCurrentWordKeepsBlobsOfChoppedWord) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  AddRow(&blocks, {MakeWord(kInputBlobs)});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+
+  WERD_RES *whole =
+      MakeLegacyWord(*it.word(), unicharset, kInputBlobs, {5, 5, 5});
+  WERD_RES *lstm = MakeLSTMWord({TBOX(60, 10, 70, 30)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(whole);
+  words.push_back(lstm);
+  it.ReplaceCurrentWord(&words);
+
+  ExpectEachWordOwnedOnce(it.row());
+  EXPECT_TRUE(whole->done);
+  // The word gets the input blobs back, and no fake blob is needed.
+  EXPECT_EQ(3, whole->word->cblob_list()->length());
+  EXPECT_EQ(TBOX(10, 10, 50, 30), whole->word->bounding_box());
+  ASSERT_EQ(3u, whole->box_word->length());
+  for (unsigned i = 0; i < kInputBlobs.size(); ++i) {
+    EXPECT_EQ(kInputBlobs[i], whole->box_word->BlobBox(i));
+  }
+  EXPECT_EQ(1, lstm->word->cblob_list()->length());
+  EXPECT_EQ(1u, lstm->box_word->length());
+}
+
+// The legacy engine can also make several characters from one blob, so that
+// the word has more characters than the input word has blobs. Without the
+// fix, ReplaceCurrentWord runs out of fake blobs for the characters which do
+// not get the blob, and writes through a null pointer.
+TEST(PageResTest, ReplaceCurrentWordKeepsBoxesOfSplitBlob) {
+  UNICHARSET unicharset;
+  BLOCK_LIST blocks;
+  AddRow(&blocks, {MakeWord({TBOX(10, 10, 50, 30)})});
+  PAGE_RES page_res(false, &blocks, nullptr);
+  PAGE_RES_IT it(&page_res);
+
+  const std::vector<TBOX> char_boxes = {
+      TBOX(10, 10, 22, 30), TBOX(24, 10, 36, 30), TBOX(38, 10, 50, 30)};
+  WERD_RES *whole =
+      MakeLegacyWord(*it.word(), unicharset, char_boxes, {1, 1, 1});
+  WERD_RES *lstm = MakeLSTMWord({TBOX(60, 10, 70, 30)}, unicharset);
+  PointerVector<WERD_RES> words;
+  words.push_back(whole);
+  words.push_back(lstm);
+  it.ReplaceCurrentWord(&words);
+
+  ExpectEachWordOwnedOnce(it.row());
+  EXPECT_TRUE(whole->done);
+  EXPECT_EQ(1, whole->word->cblob_list()->length());
+  EXPECT_EQ(TBOX(10, 10, 50, 30), whole->word->bounding_box());
+  ASSERT_EQ(3u, whole->box_word->length());
+  for (unsigned i = 0; i < char_boxes.size(); ++i) {
+    EXPECT_EQ(char_boxes[i], whole->box_word->BlobBox(i));
+  }
 }
 
 } // namespace

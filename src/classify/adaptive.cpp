@@ -21,9 +21,24 @@
 #include "tesserrstream.h" // for tesserr
 
 #include <cassert>
+#include <cstddef> // for offsetof
 #include <cstdio>
+#include <cstring> // for memcpy
+#include <vector>
 
 namespace tesseract {
+
+// The file of adapted templates holds the binary images of structs with
+// pointer members. The readers allocate whatever those members point to and
+// ignore the stored values, so the writers must not dump the structs as they
+// are in memory: that would put heap addresses of the running process into
+// the file. They start from an image of zeros instead (which also covers the
+// padding bytes) and use this helper to copy the plain members into it, so
+// the file format is unchanged.
+template <typename T>
+static void CopyToImage(std::vector<char> &Image, size_t Offset, const T &Member) {
+  memcpy(&Image[Offset], &Member, sizeof(Member));
+}
 
 /*----------------------------------------------------------------------------
               Public Code
@@ -53,6 +68,9 @@ bool AddAdaptedClass(ADAPT_TEMPLATES_STRUCT *Templates, ADAPT_CLASS_STRUCT *Clas
   }
 
   auto IntClass = new INT_CLASS_STRUCT(1);
+  // Adapted classes have no font set: their configs are not listed in the
+  // fontset table (see GetFontinfoId for the font of an adapted config).
+  IntClass->font_set_id = -1;
   if (!AddIntClass(Templates->Templates, ClassId, IntClass)) {
     delete IntClass;
     delete Class;
@@ -191,16 +209,35 @@ void Classify::PrintAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templat
 } /* PrintAdaptedTemplates */
 
 /*---------------------------------------------------------------------------*/
+// Returns the font id of the current classifier for a font id which was
+// saved with an adapted config. The id from the file indexes the font table
+// of the classifier which saved it, so it is unknown here if that table has
+// no such font or if the current classifier does not have that font.
+static int MapFontinfoId(int font_id, const std::vector<int> &font_id_map) {
+  if (font_id == kBlankFontinfoId) {
+    return font_id;
+  }
+  if (font_id < 0 || static_cast<size_t>(font_id) >= font_id_map.size()) {
+    return kUnknownFontinfoId;
+  }
+  return font_id_map[font_id];
+}
+
+/*---------------------------------------------------------------------------*/
 /**
  * Read an adapted class description from file and return
  * a ptr to the adapted class.
  *
  * @param fp open file to read adapted class from
- * @return Ptr to new adapted class.
+ * @param font_id_map if not nullptr, the font ids of the current classifier
+ *        for the font ids of the classifier which saved the class. They
+ *        replace the font ids of the configs.
+ * @return Ptr to new adapted class, or nullptr if the file is truncated or
+ *         has invalid data.
  *
  * @note Globals: none
  */
-ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
+ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp, const std::vector<int> *font_id_map) {
   int NumTempProtos = 0;
   int NumConfigs = 0;
   int i;
@@ -213,7 +250,7 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
   // allocations first or the clobbering leaks them.
   FreeBitVector(Class->PermProtos);
   FreeBitVector(Class->PermConfigs);
-  fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1);
+  bool ok = fp->FRead(Class, sizeof(ADAPT_CLASS_STRUCT), 1) == 1;
   // The read above overwrote every member with file bytes, including the
   // pointer-bearing ones (the TempProtos list and the Config[] union
   // pointers). The destructor unconditionally destroys all MAX_NUM_CONFIGS
@@ -228,8 +265,13 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
   // then read in the definitions of the permanent protos and configs
   Class->PermProtos = NewBitVector(MAX_NUM_PROTOS);
   Class->PermConfigs = NewBitVector(MAX_NUM_CONFIGS);
-  fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS));
-  fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  zero_all_bits(Class->PermProtos, WordsInVectorOfSize(MAX_NUM_PROTOS));
+  zero_all_bits(Class->PermConfigs, WordsInVectorOfSize(MAX_NUM_CONFIGS));
+  ok = ok &&
+       fp->FRead(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS)) ==
+           WordsInVectorOfSize(MAX_NUM_PROTOS) &&
+       fp->FRead(Class->PermConfigs, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_CONFIGS)) ==
+           WordsInVectorOfSize(MAX_NUM_CONFIGS);
   // The loop above activated the Temp member of every Config[] union slot.
   // For slots the file marks permanent, activate the (aliased) Perm member so
   // the destructor reads the active union member rather than an inactive one.
@@ -240,33 +282,62 @@ ADAPT_CLASS_STRUCT *ReadAdaptedClass(TFile *fp) {
   }
 
   // then read in the list of temporary protos
-  fp->FRead(&NumTempProtos, sizeof(int), 1);
-  if (NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
+  ok = ok && fp->FRead(&NumTempProtos, sizeof(int), 1) == 1;
+  if (!ok || NumTempProtos < 0 || NumTempProtos > MAX_NUM_PROTOS) {
     tprintf("Bad read of adapted class!\n");
     delete Class;
     return nullptr;
   }
   for (i = 0; i < NumTempProtos; i++) {
     auto TempProto = new TEMP_PROTO_STRUCT;
-    fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1);
+    ok = fp->FRead(TempProto, sizeof(TEMP_PROTO_STRUCT), 1) == 1;
     Class->TempProtos = push_last(Class->TempProtos, TempProto);
+    if (!ok) {
+      tprintf("Bad read of adapted class!\n");
+      delete Class;
+      return nullptr;
+    }
   }
 
   // then read in the adapted configs
-  fp->FRead(&NumConfigs, sizeof(int), 1);
+  ok = fp->FRead(&NumConfigs, sizeof(int), 1) == 1;
   // NumConfigs is used as a loop bound that writes into the fixed-size
   // Config[] array, so reject a corrupt or malicious file instead of
   // writing out of bounds.
-  if (NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
+  if (!ok || NumConfigs < 0 || NumConfigs > MAX_NUM_CONFIGS) {
     tprintf("Bad read of adapted class!\n");
     delete Class;
     return nullptr;
   }
+  // A new temporary config takes the next free slot of Config[]. If that were
+  // marked as permanent, the destructor would delete it as a permanent one.
+  for (i = NumConfigs; i < MAX_NUM_CONFIGS; i++) {
+    if (test_bit(Class->PermConfigs, i)) {
+      tprintf("Bad read of adapted class (permanent config %d of %d)!\n", i, NumConfigs);
+      delete Class;
+      return nullptr;
+    }
+  }
   for (i = 0; i < NumConfigs; i++) {
+    int *font_id = nullptr;
     if (test_bit(Class->PermConfigs, i)) {
       Class->Config[i].Perm = ReadPermConfig(fp);
+      if (Class->Config[i].Perm != nullptr) {
+        font_id = &Class->Config[i].Perm->FontinfoId;
+      }
     } else {
       Class->Config[i].Temp = ReadTempConfig(fp);
+      if (Class->Config[i].Temp != nullptr) {
+        font_id = &Class->Config[i].Temp->FontinfoId;
+      }
+    }
+    if (font_id == nullptr) {
+      tprintf("Bad read of adapted class (config %d)!\n", i);
+      delete Class;
+      return nullptr;
+    }
+    if (font_id_map != nullptr) {
+      *font_id = MapFontinfoId(*font_id, *font_id_map);
     }
   }
 
@@ -304,8 +375,11 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
     return nullptr;
   }
 
-  // then read in the basic integer templates
-  Templates->Templates = ReadIntTemplates(fp);
+  // then read in the basic integer templates, but keep the font tables of
+  // the pre-trained templates: the copy in the file is only needed to map
+  // the font ids of the adapted configs to those tables
+  std::vector<int> font_id_map;
+  Templates->Templates = ReadIntTemplates(fp, false, &font_id_map);
   if (Templates->Templates == nullptr) {
     delete Templates;
     return nullptr;
@@ -313,11 +387,28 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
 
   // then read in the adaptive info for each class
   for (unsigned i = 0; i < (Templates->Templates)->NumClasses; i++) {
-    Templates->Class[i] = ReadAdaptedClass(fp);
+    // Adapted classes have no font set (see AddAdaptedClass), whatever the
+    // file says: older versions wrote the id of an unrelated font set.
+    Templates->Templates->Class[i]->font_set_id = -1;
+    Templates->Class[i] = ReadAdaptedClass(fp, &font_id_map);
     if (Templates->Class[i] == nullptr) {
       tprintf("Bad read of adapted templates (class %u)!\n", i);
       delete Templates;
       return nullptr;
+    }
+    // The number of configs in the integer class selects the slot for a new
+    // config, so the adapted class must have the same number: no config is
+    // missing before that slot, and the slot is free.
+    const ADAPT_CLASS_STRUCT *Class = Templates->Class[i];
+    const int NumConfigs = Templates->Templates->Class[i]->NumConfigs;
+    for (int j = 0; j < MAX_NUM_CONFIGS; j++) {
+      const bool has_config = ConfigIsPermanent(Class, j) ? PermConfigFor(Class, j) != nullptr
+                                                          : TempConfigFor(Class, j) != nullptr;
+      if (has_config != (j < NumConfigs)) {
+        tprintf("Wrong number of configs in adapted templates (class %u)!\n", i);
+        delete Templates;
+        return nullptr;
+      }
     }
   }
   return (Templates);
@@ -329,18 +420,24 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
  * and return a ptr to it.
  *
  * @param fp open file to read permanent config from
- * @return Ptr to new permanent configuration description.
+ * @return Ptr to new permanent configuration description, or nullptr if the
+ *         file is truncated.
  *
  * @note Globals: none
  */
 PERM_CONFIG_STRUCT *ReadPermConfig(TFile *fp) {
-  auto Config = new PERM_CONFIG_STRUCT;
   uint8_t NumAmbigs;
-  fp->FRead(&NumAmbigs, sizeof(NumAmbigs), 1);
+  if (fp->FRead(&NumAmbigs, sizeof(NumAmbigs), 1) != 1) {
+    return nullptr;
+  }
+  auto Config = new PERM_CONFIG_STRUCT;
   Config->Ambigs = new UNICHAR_ID[NumAmbigs + 1];
-  fp->FRead(Config->Ambigs, sizeof(UNICHAR_ID), NumAmbigs);
+  if (fp->FRead(Config->Ambigs, sizeof(UNICHAR_ID), NumAmbigs) != NumAmbigs ||
+      fp->FRead(&(Config->FontinfoId), sizeof(int), 1) != 1) {
+    delete Config;
+    return nullptr;
+  }
   Config->Ambigs[NumAmbigs] = -1;
-  fp->FRead(&(Config->FontinfoId), sizeof(int), 1);
 
   return (Config);
 
@@ -352,16 +449,32 @@ PERM_CONFIG_STRUCT *ReadPermConfig(TFile *fp) {
  * and return a ptr to it.
  *
  * @param fp open file to read temporary config from
- * @return Ptr to new temporary configuration description.
+ * @return Ptr to new temporary configuration description, or nullptr if the
+ *         file is truncated or has invalid data.
  *
  * @note Globals: none
  */
 TEMP_CONFIG_STRUCT *ReadTempConfig(TFile *fp) {
   auto Config = new TEMP_CONFIG_STRUCT;
-  fp->FRead(Config, sizeof(TEMP_CONFIG_STRUCT), 1);
+  const size_t ReadCount = fp->FRead(Config, sizeof(TEMP_CONFIG_STRUCT), 1);
+  // The read above overwrote the pointer with file bytes, so reset it before
+  // the destructor can use it.
+  Config->Protos = nullptr;
+  // MaxProtoId bounds the proto ids which are looked up in Protos, so it must
+  // be a bit of that vector.
+  if (ReadCount != 1 || Config->ProtoVectorSize > WordsInVectorOfSize(MAX_NUM_PROTOS) ||
+      Config->MaxProtoId < 0 ||
+      static_cast<size_t>(Config->MaxProtoId) >= Config->ProtoVectorSize * BITSINLONG) {
+    delete Config;
+    return nullptr;
+  }
 
   Config->Protos = NewBitVector(Config->ProtoVectorSize * BITSINLONG);
-  fp->FRead(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize);
+  if (fp->FRead(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize) !=
+      Config->ProtoVectorSize) {
+    delete Config;
+    return nullptr;
+  }
 
   return (Config);
 
@@ -379,8 +492,11 @@ TEMP_CONFIG_STRUCT *ReadTempConfig(TFile *fp) {
  * @note Globals: none
  */
 void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
-  /* first write high level adapted class structure */
-  fwrite(Class, sizeof(ADAPT_CLASS_STRUCT), 1, File);
+  /* first write high level adapted class structure (without its pointers) */
+  std::vector<char> Image(sizeof(ADAPT_CLASS_STRUCT));
+  CopyToImage(Image, offsetof(ADAPT_CLASS_STRUCT, NumPermConfigs), Class->NumPermConfigs);
+  CopyToImage(Image, offsetof(ADAPT_CLASS_STRUCT, MaxNumTimesSeen), Class->MaxNumTimesSeen);
+  fwrite(Image.data(), Image.size(), 1, File);
 
   /* then write out the definitions of the permanent protos and configs */
   fwrite(Class->PermProtos, sizeof(uint32_t), WordsInVectorOfSize(MAX_NUM_PROTOS), File);
@@ -391,8 +507,11 @@ void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
   fwrite(&NumTempProtos, sizeof(NumTempProtos), 1, File);
   auto TempProtos = Class->TempProtos;
   iterate(TempProtos) {
-    void *proto = TempProtos->node;
-    fwrite(proto, sizeof(TEMP_PROTO_STRUCT), 1, File);
+    auto proto = reinterpret_cast<TEMP_PROTO_STRUCT *>(TempProtos->node);
+    std::vector<char> ProtoImage(sizeof(TEMP_PROTO_STRUCT));
+    CopyToImage(ProtoImage, offsetof(TEMP_PROTO_STRUCT, ProtoId), proto->ProtoId);
+    CopyToImage(ProtoImage, offsetof(TEMP_PROTO_STRUCT, Proto), proto->Proto);
+    fwrite(ProtoImage.data(), ProtoImage.size(), 1, File);
   }
 
   /* then write out the adapted configs */
@@ -417,8 +536,12 @@ void WriteAdaptedClass(FILE *File, ADAPT_CLASS_STRUCT *Class, int NumConfigs) {
  * @note Globals: none
  */
 void Classify::WriteAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates) {
-  /* first write the high level adaptive template struct */
-  fwrite(Templates, sizeof(ADAPT_TEMPLATES_STRUCT), 1, File);
+  /* first write the high level adaptive template struct (without its pointers) */
+  std::vector<char> Image(sizeof(ADAPT_TEMPLATES_STRUCT));
+  CopyToImage(Image, offsetof(ADAPT_TEMPLATES_STRUCT, NumNonEmptyClasses),
+              Templates->NumNonEmptyClasses);
+  CopyToImage(Image, offsetof(ADAPT_TEMPLATES_STRUCT, NumPermClasses), Templates->NumPermClasses);
+  fwrite(Image.data(), Image.size(), 1, File);
 
   /* then write out the basic integer templates */
   WriteIntTemplates(File, Templates->Templates, unicharset);
@@ -465,7 +588,13 @@ void WritePermConfig(FILE *File, PERM_CONFIG_STRUCT *Config) {
 void WriteTempConfig(FILE *File, TEMP_CONFIG_STRUCT *Config) {
   assert(Config != nullptr);
 
-  fwrite(Config, sizeof(TEMP_CONFIG_STRUCT), 1, File);
+  /* write the struct without its pointer to the protos, which follow it */
+  std::vector<char> Image(sizeof(TEMP_CONFIG_STRUCT));
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, NumTimesSeen), Config->NumTimesSeen);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, ProtoVectorSize), Config->ProtoVectorSize);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, MaxProtoId), Config->MaxProtoId);
+  CopyToImage(Image, offsetof(TEMP_CONFIG_STRUCT, FontinfoId), Config->FontinfoId);
+  fwrite(Image.data(), Image.size(), 1, File);
   fwrite(Config->Protos, sizeof(uint32_t), Config->ProtoVectorSize, File);
 
 } /* WriteTempConfig */

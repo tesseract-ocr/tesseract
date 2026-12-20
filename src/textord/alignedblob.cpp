@@ -60,6 +60,9 @@ const int kVLineSearchSize = 150;
 const int kMinRaggedTabs = 5;
 // Min number of points to accept for an aligned tab stop.
 const int kMinAlignedTabs = 4;
+// Min number of points in a rejected vector for its points to be remembered,
+// so that the search is not repeated from each one of them.
+const int kMinRejectedPoints = 32;
 // Constant number of pixels minimum height of a vertical line.
 const int kVLineMinLength = 300;
 // Minimum gradient for a vertical tab vector. Used to prune away junk
@@ -233,6 +236,20 @@ AlignedBlob::~AlignedBlob() = default;
 // Returns nullptr if no decent vector can be found.
 TabVector *AlignedBlob::FindVerticalAlignment(AlignedBlobParams align_params, BLOBNBOX *bbox,
                                               int *vertical_x, int *vertical_y) {
+  // A ragged search uses the edge of its starting blob for the whole vector.
+  // A search from another point of a long vector that has already been
+  // rejected, with the same edge and the same parameters, would walk the
+  // length of that vector again just to reject it again.
+  const TBOX &start_box = bbox->bounding_box();
+  const RejectedSearch this_search = {align_params.right_tab ? start_box.right() : start_box.left(),
+                                      align_params.max_v_gap, align_params.min_gutter,
+                                      align_params.vertical.x(), align_params.vertical.y()};
+  if (align_params.ragged) {
+    auto rejected = rejected_points_.find(bbox);
+    if (rejected != rejected_points_.end() && rejected->second == this_search) {
+      return nullptr;
+    }
+  }
   int ext_start_y, ext_end_y;
   BLOBNBOX_CLIST good_points;
   // Search up and then down from the starting bbox.
@@ -310,6 +327,14 @@ TabVector *AlignedBlob::FindVerticalAlignment(AlignedBlobParams align_params, BL
         "length %d vs min %d, min grad %g\n",
         pt_count, align_params.min_points, end_y - start_y, align_params.min_length,
         abs(end_x - start_x) * kMinTabGradient);
+  }
+  // Nothing else records a rejection, so every other candidate on the vector
+  // would repeat the search, which takes time quadratic in the length of the
+  // vector. Remember the points of a long ragged vector to prevent that.
+  if (align_params.ragged && pt_count >= kMinRejectedPoints) {
+    for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
+      rejected_points_[it.data()] = this_search;
+    }
   }
   return nullptr;
 }

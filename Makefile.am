@@ -11,7 +11,7 @@ if MINGW
 SUBDIRS += nsis
 endif
 
-EXTRA_DIST = README.md LICENSE
+EXTRA_DIST = README.md LICENSE sbom.spdx.json
 EXTRA_DIST += aclocal.m4 config configure.ac autogen.sh
 EXTRA_DIST += tesseract.pc.in doc
 if !GRAPHICS_DISABLED
@@ -187,6 +187,16 @@ libtesseract_avx512_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
 libtesseract_avx512_la_SOURCES = src/arch/dotproductavx512.cpp
 libtesseract_la_LIBADD += libtesseract_avx512.la
 noinst_LTLIBRARIES += libtesseract_avx512.la
+endif
+
+if HAVE_AVX2
+if HAVE_AVX512VNNI
+libtesseract_avx512vnni_la_CXXFLAGS = -mavx512vnni -mavx512vl
+libtesseract_avx512vnni_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
+libtesseract_avx512vnni_la_SOURCES = src/arch/intsimdmatrixavx512vnni.cpp
+libtesseract_la_LIBADD += libtesseract_avx512vnni.la
+noinst_LTLIBRARIES += libtesseract_avx512vnni.la
+endif
 endif
 
 if HAVE_FMA
@@ -1262,6 +1272,9 @@ endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += matrix_deserializesize_test
 check_PROGRAMS += matrix_test
 check_PROGRAMS += multicolumn_test
+if ENABLE_TRAINING
+check_PROGRAMS += networkbuilder_test
+endif # ENABLE_TRAINING
 check_PROGRAMS += networkio_test
 if !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += normproto_test
@@ -1311,6 +1324,7 @@ check_PROGRAMS += textlineprojection_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += tfile_test
 check_PROGRAMS += thresholder_test
+check_PROGRAMS += tprintf_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1470,6 +1484,9 @@ intsimdmatrix_test_SOURCES = unittest/intsimdmatrix_test.cc
 intsimdmatrix_test_CPPFLAGS = $(unittest_CPPFLAGS)
 if HAVE_AVX2
 intsimdmatrix_test_CPPFLAGS += -DHAVE_AVX2
+if HAVE_AVX512VNNI
+intsimdmatrix_test_CPPFLAGS += -DHAVE_AVX512VNNI
+endif
 endif
 if HAVE_SSE4_1
 intsimdmatrix_test_CPPFLAGS += -DHAVE_SSE4_1
@@ -1548,6 +1565,10 @@ matrix_test_LDADD = $(TESS_LIBS)
 multicolumn_test_SOURCES = unittest/multicolumn_test.cc
 multicolumn_test_CPPFLAGS = $(unittest_CPPFLAGS)
 multicolumn_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
+
+networkbuilder_test_SOURCES = unittest/networkbuilder_test.cc
+networkbuilder_test_CPPFLAGS = $(unittest_CPPFLAGS)
+networkbuilder_test_LDADD = $(TRAINING_LIBS)
 
 networkio_test_SOURCES = unittest/networkio_test.cc
 networkio_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1706,6 +1727,10 @@ thresholder_test_SOURCES = unittest/thresholder_test.cc
 thresholder_test_CPPFLAGS = $(unittest_CPPFLAGS)
 thresholder_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
+tprintf_test_SOURCES = unittest/tprintf_test.cc
+tprintf_test_CPPFLAGS = $(unittest_CPPFLAGS)
+tprintf_test_LDADD = $(TESS_LIBS)
+
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)
 unichar_test_LDADD = $(TRAINING_LIBS) $(ICU_UC_LIBS)
@@ -1830,33 +1855,42 @@ $(LANGDATA_DIR) $(TESSDATA_DIR) $(TESSDATA_BEST_DIR) $(TESSDATA_FAST_DIR):
 	@echo "  git clone https://github.com/tesseract-ocr/$$(basename $@).git $@"
 	@exit 1
 
+# Download the fonts which are needed for the unit tests.
+# curl must fail for HTTP errors (--fail) and retry after transient errors
+# (--retry). A font is only moved to its final name when it is complete,
+# so a failed download is not taken for a font by the next run of make.
 $(TESTING_DIR)/Arial_Bold_Italic.ttf:
-	curl -fsSL -o Arial.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/arial32.exe/download
+	curl -fsSL --retry 5 -o Arial.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/arial32.exe/download
 	cabextract -F Arialbi.TTF -q Arial.exe
 	rm Arial.exe
 	mv Arialbi.TTF $@
 
 $(TESTING_DIR)/DejaVuSans-ExtraLight.ttf:
-	curl -fsSL https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.tar.bz2 | \
-	tar -xjO dejavu-fonts-ttf-2.37/ttf/DejaVuSans-ExtraLight.ttf >$@
+	curl -fsSL --retry 5 -o dejavu-fonts.tar.bz2 https://sourceforge.net/projects/dejavu/files/dejavu/2.37/dejavu-fonts-ttf-2.37.tar.bz2
+	tar -xjOf dejavu-fonts.tar.bz2 dejavu-fonts-ttf-2.37/ttf/DejaVuSans-ExtraLight.ttf >DejaVuSans-ExtraLight.ttf
+	rm dejavu-fonts.tar.bz2
+	mv DejaVuSans-ExtraLight.ttf $@
 
 $(TESTING_DIR)/Lohit-Hindi.ttf:
-	curl -fsSL https://raw.githubusercontent.com/pratul/packageofpractices/master/assets/fonts/Lohit-Hindi.ttf -o $@
+	curl -fsSL --retry 5 -o Lohit-Hindi.ttf https://raw.githubusercontent.com/pratul/packageofpractices/master/assets/fonts/Lohit-Hindi.ttf
+	mv Lohit-Hindi.ttf $@
 
 $(TESTING_DIR)/Times_New_Roman.ttf:
-	curl -fsSL -o Times.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/times32.exe/download
+	curl -fsSL --retry 5 -o Times.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/times32.exe/download
 	cabextract -F Times.TTF -q Times.exe
 	rm Times.exe
 	mv Times.TTF $@
 
 $(TESTING_DIR)/UnBatang.ttf:
-	curl -fsSL -o $@ https://salsa.debian.org/fonts-team/fonts-unfonts-core/-/raw/master/UnBatang.ttf
+	curl -fsSL --retry 5 -o UnBatang.ttf https://salsa.debian.org/fonts-team/fonts-unfonts-core/-/raw/master/UnBatang.ttf
+	mv UnBatang.ttf $@
 
 $(TESTING_DIR)/Verdana.ttf:
-	curl -fsSL -o Verdana.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/verdan32.exe/download
+	curl -fsSL --retry 5 -o Verdana.exe https://sourceforge.net/projects/corefonts/files/the%20fonts/final/verdan32.exe/download
 	cabextract -F Verdana.TTF -q Verdana.exe
 	rm Verdana.exe
 	mv Verdana.TTF $@
 
 $(TESTING_DIR)/ae_Arab.ttf:
-	curl -fsSL -o $@ https://salsa.debian.org/fonts-team/fonts-arabeyes/-/raw/debian/2.1-7/ae_Arab.ttf
+	curl -fsSL --retry 5 -o ae_Arab.ttf https://salsa.debian.org/fonts-team/fonts-arabeyes/-/raw/debian/2.1-7/ae_Arab.ttf
+	mv ae_Arab.ttf $@

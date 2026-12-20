@@ -95,7 +95,8 @@ private:
   TabVector *vector_;
   // If true then we refer to the top of the vector_.
   bool is_top_;
-  // The allowed range of this vector_.
+  // The allowed range of this vector_. In the first element of a list it is
+  // the range allowed by all the constraints on the list.
   int y_min_;
   int y_max_;
 };

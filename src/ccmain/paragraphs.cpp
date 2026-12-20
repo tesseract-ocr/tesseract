@@ -1772,8 +1772,8 @@ static ParagraphModel InternalParagraphModelByOutline(
   }
   int ldiff = lmax - lmin;
   int rdiff = rmax - rmin;
-  int cdiff = cmax - cmin;
   if (rdiff > tolerance && ldiff > tolerance) {
+    int cdiff = cmax - cmin;
     if (cdiff < tolerance * 2) {
       if (end - start < 3) {
         return ParagraphModel();

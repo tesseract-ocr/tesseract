@@ -20,9 +20,12 @@
 #include "ambigs.h"
 
 #include "helpers.h"
+#include "matchdefs.h" // for MAX_NUM_CLASSES
 #include "universalambigs.h"
 
+#include <algorithm> // for std::sort, std::unique
 #include <cstdio>
+#include <functional> // for std::greater
 
 #if defined(_WIN32) && !defined(__GNUC__)
 #  define strtok_r(str, delim, saveptr) strtok_s(str, delim, saveptr)
@@ -38,6 +41,12 @@ static const char kIllegalUnicharMsg[] = "Illegal unichar %s in ambiguity specif
 //   10 for sizes of ambigs, tabs, abmig type and newline
 //   UNICHAR_LEN * (kMaxAmbigSize + 1) for each part of the ambig
 const int kMaxAmbigStringSize = UNICHAR_LEN * (kMaxAmbigSize + 1);
+
+// Sorts the unichar ids in descending order and removes the duplicates.
+static void SortAndRemoveDuplicates(UnicharIdVector *unichar_ids) {
+  std::sort(unichar_ids->begin(), unichar_ids->end(), std::greater<UNICHAR_ID>());
+  unichar_ids->erase(std::unique(unichar_ids->begin(), unichar_ids->end()), unichar_ids->end());
+}
 
 AmbigSpec::AmbigSpec() : correct_ngram_id(INVALID_UNICHAR_ID), type(NOT_AMBIG), wrong_ngram_size(0) {
   wrong_ngram[0] = INVALID_UNICHAR_ID;
@@ -95,6 +104,16 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
     ambig_file->Rewind();
   }
   while (ambig_file->FGets(buffer, kBufferSize) != nullptr) {
+    // Each ambiguity can insert its correct ngram and the fragments of it into
+    // the unicharset. The caller rejects a unicharset with more than
+    // MAX_NUM_CLASSES entries, so stop reading as soon as that limit is
+    // exceeded instead of letting the rest of the file grow it without bound.
+    if (unicharset->size() > MAX_NUM_CLASSES) {
+      if (debug_level) {
+        tprintf("Too many unichars in unicharset after ambiguity on line %d\n", line_num);
+      }
+      break;
+    }
     chomp_string(buffer);
     if (debug_level > 2) {
       tprintf("read line %s\n", buffer);
@@ -133,20 +152,15 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
           adaption_ambigs_entry = ambigs_for_adaption_[test_unichar_ids[i]];
           for (int id_to_insert : encoding) {
             ASSERT_HOST(id_to_insert != INVALID_UNICHAR_ID);
-            // Add the new unichar id to adaption_ambigs_entry (only if the
-            // vector does not already contain it) keeping it in sorted order.
-            size_t j;
-            for (j = 0;
-                 j < adaption_ambigs_entry->size() && (*adaption_ambigs_entry)[j] > id_to_insert;
-                 ++j) {
-            }
-            if (j < adaption_ambigs_entry->size()) {
-              if ((*adaption_ambigs_entry)[j] != id_to_insert) {
-                adaption_ambigs_entry->insert(adaption_ambigs_entry->begin() + j, id_to_insert);
-              }
-            } else {
-              adaption_ambigs_entry->push_back(id_to_insert);
-            }
+            // Add the new unichar id to adaption_ambigs_entry. The vector
+            // is sorted and the duplicates are removed after the last line,
+            // because a sorted insert here costs linear time for each id.
+            adaption_ambigs_entry->push_back(id_to_insert);
+          }
+          // Drop the duplicates now if there are so many of them that the
+          // vector is more than twice as large as it can be without them.
+          if (adaption_ambigs_entry->size() > 2 * unicharset->size()) {
+            SortAndRemoveDuplicates(adaption_ambigs_entry);
           }
         }
       }
@@ -161,6 +175,7 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
       if (adaption_ambigs_entry == nullptr) {
         continue;
       }
+      SortAndRemoveDuplicates(adaption_ambigs_entry);
       for (size_t j = 0; j < adaption_ambigs_entry->size(); ++j) {
         UNICHAR_ID ambig_id = (*adaption_ambigs_entry)[j];
         if (reverse_ambigs_for_adaption_[ambig_id] == nullptr) {

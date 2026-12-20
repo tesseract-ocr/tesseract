@@ -29,6 +29,9 @@
 #include <vector>
 #include "include_gunit.h"
 #include "image.h"
+#include "ratngs.h"         // for BLOB_CHOICE
+#include "tesseractclass.h" // for Tesseract
+#include <tesseract/osdetect.h>
 
 namespace tesseract {
 
@@ -107,6 +110,42 @@ TEST_F(TestClass, IgnoresFileWithoutExtension) {
   image.destroy();
 #endif
 }
+
+
+#ifndef DISABLED_LEGACY_ENGINE
+// A unicharset can have more scripts than OSResults has scores. The script
+// detector adds its pseudo-scripts to the unicharset, so their ids can be too
+// large for a score.
+TEST(ScriptDetectorTest, IgnoresPseudoScriptsWithoutScore) {
+  tesseract::Tesseract tess;
+  UNICHARSET &unicharset = tess.unicharset;
+  unicharset.unichar_insert("x");
+  const UNICHAR_ID unichar_id = unicharset.unichar_to_id("x");
+  const int han_id = unicharset.add_script("Han");
+  ASSERT_LT(han_id, kMaxNumberOfScripts);
+  for (int i = 0; i < kMaxNumberOfScripts; ++i) {
+    unicharset.add_script(("Script" + std::to_string(i)).c_str());
+  }
+  // The ids of Japanese and Korean are now larger than kMaxNumberOfScripts.
+  OSResults osr;
+  ScriptDetector detector(nullptr, &osr, &tess);
+  ASSERT_GE(unicharset.get_script_id_from_name("Korean"), kMaxNumberOfScripts);
+  BLOB_CHOICE_LIST scores[4];
+  for (auto &list : scores) {
+    BLOB_CHOICE_IT it(&list);
+    it.add_to_end(new BLOB_CHOICE(unichar_id, 1.0f, -1.0f, han_id, 0.0f, 0.0f, 0.0f, BCC_STATIC_CLASSIFIER));
+  }
+  detector.detect_blob(scores);
+  // Han gets its score. A score for Japanese or Korean would be written to
+  // the next orientation or behind the scores.
+  for (int i = 0; i < 4; ++i) {
+    for (int j = 0; j < kMaxNumberOfScripts; ++j) {
+      EXPECT_EQ(osr.scripts_na[i][j], j == han_id ? 1.0f : 0.0f) << "orientation " << i << ", script " << j;
+    }
+  }
+  EXPECT_EQ(osr.unicharset, nullptr);
+}
+#endif
 
 INSTANTIATE_TEST_SUITE_P(TessdataEngEuroHebrew, OSDTest,
                          ::testing::Combine(::testing::Values(0),
