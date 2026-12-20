@@ -225,11 +225,10 @@ EDGE_REF SquishedDawg::edge_char_of(NODE_REF node, UNICHAR_ID unichar_id,
   if (node == 0) { // binary search
     EDGE_REF start = 0;
     EDGE_REF end = num_forward_edges_in_node0 - 1;
-    int compare;
     while (start <= end) {
       edge = (start + end) >> 1; // (start + end) / 2
-      compare = given_greater_than_edge_rec(NO_EDGE, word_end, unichar_id,
-                                            edges_[edge]);
+      int compare = given_greater_than_edge_rec(NO_EDGE, word_end, unichar_id,
+                                                edges_[edge]);
       if (compare == 0) { // given == vec[k]
         return edge;
       } else if (compare == 1) { // given > vec[k]
@@ -278,30 +277,17 @@ void SquishedDawg::print_node(NODE_REF node, int max_num_edges) const {
   }
 
   EDGE_REF edge = node;
-  const char *forward_string = "FORWARD";
-  const char *backward_string = "       ";
-
-  const char *last_string = "LAST";
-  const char *not_last_string = "    ";
-
-  const char *eow_string = "EOW";
-  const char *not_eow_string = "   ";
-
-  const char *direction;
-  const char *is_last;
-  const char *eow;
-
-  UNICHAR_ID unichar_id;
 
   if (edge_occupied(edge)) {
-    do {
-      direction = forward_edge(edge) ? forward_string : backward_string;
-      is_last = last_edge(edge) ? last_string : not_last_string;
-      eow = end_of_word(edge) ? eow_string : not_eow_string;
+    // Prints one edge of the node.
+    auto print_node_edge = [this](EDGE_REF e) {
+      tprintf(REFFORMAT " : next = " REFFORMAT ", unichar_id = %d, %s %s %s\n", e, next_node(e),
+              edge_letter(e), forward_edge(e) ? "FORWARD" : "       ",
+              last_edge(e) ? "LAST" : "    ", end_of_word(e) ? "EOW" : "   ");
+    };
 
-      unichar_id = edge_letter(edge);
-      tprintf(REFFORMAT " : next = " REFFORMAT ", unichar_id = %d, %s %s %s\n",
-              edge, next_node(edge), unichar_id, direction, is_last, eow);
+    do {
+      print_node_edge(edge);
 
       if (edge - node > max_num_edges) {
         return;
@@ -315,14 +301,7 @@ void SquishedDawg::print_node(NODE_REF node, int max_num_edges) const {
 
     if (edge < num_edges_ && edge_occupied(edge) && backward_edge(edge)) {
       do {
-        direction = forward_edge(edge) ? forward_string : backward_string;
-        is_last = last_edge(edge) ? last_string : not_last_string;
-        eow = end_of_word(edge) ? eow_string : not_eow_string;
-
-        unichar_id = edge_letter(edge);
-        tprintf(REFFORMAT " : next = " REFFORMAT
-                          ", unichar_id = %d, %s %s %s\n",
-                edge, next_node(edge), unichar_id, direction, is_last, eow);
+        print_node_edge(edge);
 
         if (edge - node > MAX_NODE_EDGES_DISPLAY) {
           return;
@@ -479,7 +458,6 @@ std::unique_ptr<EDGE_REF[]> SquishedDawg::build_node_map(
   EDGE_REF edge;
   std::unique_ptr<EDGE_REF[]> node_map(new EDGE_REF[num_edges_]);
   int32_t node_counter;
-  int32_t num_edges;
 
   for (edge = 0; edge < num_edges_; edge++) { // init all slots
     node_map[edge] = -1;
@@ -493,7 +471,7 @@ std::unique_ptr<EDGE_REF[]> SquishedDawg::build_node_map(
     if (forward_edge(edge)) {
       (*num_nodes)++; // count nodes links
       node_map[edge] = (edge ? node_counter : 0);
-      num_edges = num_forward_edges(edge);
+      int32_t num_edges = num_forward_edges(edge);
       if (edge != 0) {
         node_counter += num_edges;
       }
@@ -519,8 +497,6 @@ bool SquishedDawg::write_squished_dawg(TFile *file) {
   EDGE_REF edge;
   int32_t num_edges;
   int32_t node_count = 0;
-  EDGE_REF old_index;
-  EDGE_RECORD temp_record;
 
   if (debug_level_) {
     tprintf("write_squished_dawg\n");
@@ -558,9 +534,9 @@ bool SquishedDawg::write_squished_dawg(TFile *file) {
   for (edge = 0; edge < num_edges_; edge++) {
     if (forward_edge(edge)) { // write forward edges
       do {
-        old_index = next_node_from_edge_rec(edges_[edge]);
+        EDGE_REF old_index = next_node_from_edge_rec(edges_[edge]);
         set_next_node(edge, node_map[old_index]);
-        temp_record = edges_[edge];
+        EDGE_RECORD temp_record = edges_[edge];
         if (!file->Serialize(&temp_record)) {
           return false;
         }

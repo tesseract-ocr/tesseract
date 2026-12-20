@@ -87,19 +87,9 @@ Wordrec::Wordrec()
                  "Max number of seam evaluations per word. Bounds the seam "
                  "search on degenerate inputs where it never converges.",
                  params())
-    , INT_MEMBER(chop_max_seam_evals_pass, 500000,
-                 "Max number of seam evaluations per recognition pass and "
-                 "per language (all words on one page, or all boxes of one "
-                 "ApplyBoxes call). Each language gets its own budget, so "
-                 "the worst case for a multilingual page is the number of "
-                 "languages times this value. The per-word seam evaluation "
-                 "budget (chop_max_seam_evals) is refreshed for every word, "
-                 "so a page with many degenerate words can take "
-                 "proportionally long in total; this cap bounds the total "
-                 "cost of the seam search over the whole pass. Read at the "
-                 "start of the pass; change it before Recognize() to take "
-                 "effect. A value changed with SetVariable() after Init() "
-                 "applies to the primary language only. 0 disables chopping.",
+    , INT_MEMBER(chop_max_seam_evals_pass, INT32_MAX,
+                 "Max number of seam evaluations of the legacy engine per page "
+                 "and language. Further blobs are not chopped.",
                  params())
     , INT_MEMBER(chop_max_classifications_pass, INT32_MAX,
                  "Max number of blob classifications of the legacy engine "

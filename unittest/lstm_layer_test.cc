@@ -25,10 +25,13 @@
 #include "network.h" // for Network, NetworkType
 #include "networkio.h"
 #include "networkscratch.h"
+#include "parallel.h"
+#include "plumbing.h" // for kMaxNetworkNestingDepth
 #include "serialis.h" // for TFile
 #include "stridemap.h"
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -165,6 +168,26 @@ TEST(LstmLayerTest, RejectsGateDim2Mismatch) {
   FAIL() << "crafted LSTM layer with inconsistent gate dim2 was accepted";
 }
 
+// An LSTM layer needs at least one state; here every gate matrix has
+// dim1=0, so ns_=0 and the gates hold no weights. All the consistency
+// checks hold for such a layer (with ns_=0 it even passes for a 2-D
+// layer, hence the fifth gate GFS), so a few bytes could declare an
+// arbitrarily wide na_, and Forward would fill a source_ buffer of that
+// width for every time step.
+TEST(LstmLayerTest, RejectsZeroStates) {
+  const int32_t dim1[4] = {0, 0, 0, 0};
+  const int32_t dim2[4] = {5, 5, 5, 5};
+  std::vector<char> bytes = MakeLstmNetwork(4, 0, 4, dim1, dim2);
+  ByteWriter gfs;
+  PutGateMatrix(&gfs, 0, 5);
+  bytes.insert(bytes.end(), gfs.data().begin(), gfs.data().end());
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  EXPECT_EQ(net, nullptr);
+  delete net;
+}
+
 // A fully consistent 1-D LSTM layer must still be accepted and usable.
 TEST(LstmLayerTest, AcceptsConsistentLayer) {
   const int32_t dim1[4] = {5, 5, 5, 5};
@@ -271,10 +294,10 @@ NetworkIO RunIntLstm(NetworkType type, int ni, int ns, int height, int width,
 }
 
 // Compares the int8 LSTM with the selected SIMD code and the generic code,
-// for one image (on aarch64 with i8mm, LSTM::ForwardRows advances all rows
-// together) and for a batch of two images (on aarch64 with i8mm, the products
-// with the inputs are computed for all timesteps first). The outputs must be
-// identical.
+// for one image (on aarch64 with i8mm and with AVX512-VNNI, LSTM::ForwardRows
+// advances all rows together) and for a batch of two images (there the
+// products with the inputs are computed for all timesteps first). The outputs
+// must be identical.
 void ExpectSameAsGeneric(NetworkType type, int ni, int ns, int height,
                          int width) {
   TRand random;
@@ -305,10 +328,11 @@ void ExpectSameAsGeneric(NetworkType type, int ni, int ns, int height,
 
 TEST(LstmLayerTest, SameResultsAsGenericCode) {
   for (NetworkType type : {NT_LSTM, NT_LSTM_SUMMARY}) {
-    // ni below, at and above blocks of 16 inputs; ns with and without
-    // padding to a multiple of 8 outputs.
+    // ni below, at and above blocks of 16 inputs (4 for x86); ns with and
+    // without padding to a multiple of 8 outputs, and with more than one set
+    // of output registers of the AVX2 weight layout.
     for (int ni : {5, 16, 20, 48}) {
-      for (int ns : {8, 12, 16}) {
+      for (int ns : {8, 12, 16, 100}) {
         for (int height : {1, 2, 3, 9}) {
           for (int width : {1, 2, 7}) {
             ExpectSameAsGeneric(type, ni, ns, height, width);
@@ -317,6 +341,73 @@ TEST(LstmLayerTest, SameResultsAsGenericCode) {
       }
     }
   }
+}
+
+// Writes the network and reads it again as a model file is read.
+// Returns nullptr if the reader rejects it.
+std::unique_ptr<Network> WriteAndRead(const Network &network) {
+  std::vector<char> bytes;
+  TFile writer;
+  writer.OpenWrite(&bytes);
+  if (!network.Serialize(&writer)) {
+    return nullptr;
+  }
+  TFile reader;
+  if (!reader.Open(bytes.data(), bytes.size())) {
+    return nullptr;
+  }
+  return std::unique_ptr<Network>(Network::CreateFromFile(&reader));
+}
+
+// An Input layer passes its input on, so it has as many outputs as the shape
+// has depth.
+TEST(InputLayerTest, AcceptsOutputsEqualToDepth) {
+  StaticShape shape;
+  shape.SetShape(1, 36, 0, 1);
+  Input input("Input", shape);
+  auto network = WriteAndRead(input);
+  ASSERT_NE(network, nullptr);
+  EXPECT_EQ(network->NumOutputs(), 1);
+  EXPECT_EQ(network->InputShape().depth(), 1);
+}
+
+// The number of outputs in the header of the layer is independent of the
+// shape in the file. Other layers and the recognizer rely on it.
+TEST(InputLayerTest, RejectsOutputsWhichDifferFromDepth) {
+  // This constructor leaves the shape empty (depth 0).
+  Input input("Input", 36, 5);
+  EXPECT_EQ(WriteAndRead(input), nullptr);
+}
+
+// Returns an Input layer which is wrapped in the given number of nested
+// Parallel networks.
+std::unique_ptr<Network> MakeNestedNetwork(int depth) {
+  StaticShape shape;
+  shape.SetShape(1, 36, 0, 1);
+  std::unique_ptr<Network> network(new Input("Input", shape));
+  for (int i = 0; i < depth; ++i) {
+    auto *parallel = new Parallel("Parallel", NT_PARALLEL);
+    parallel->AddToStack(network.release());
+    network.reset(parallel);
+  }
+  return network;
+}
+
+// Nested networks are read recursively, so the depth has a limit.
+TEST(NestedNetworkTest, AcceptsMaxNestingDepth) {
+  auto nested = MakeNestedNetwork(kMaxNetworkNestingDepth);
+  auto network = WriteAndRead(*nested);
+  ASSERT_NE(network, nullptr);
+  EXPECT_EQ(network->NumOutputs(), 1);
+  // The count of the levels starts again for the next network.
+  EXPECT_NE(WriteAndRead(*nested), nullptr);
+}
+
+TEST(NestedNetworkTest, RejectsTooDeepNesting) {
+  auto nested = MakeNestedNetwork(kMaxNetworkNestingDepth + 1);
+  EXPECT_EQ(WriteAndRead(*nested), nullptr);
+  // The count of the levels starts again after a rejected network.
+  EXPECT_NE(WriteAndRead(*MakeNestedNetwork(kMaxNetworkNestingDepth)), nullptr);
 }
 
 } // namespace

@@ -629,12 +629,15 @@ bool StrokeWidth::FixBrokenCJK(TO_BLOCK *block) {
         }
         continue;
       }
-      // The strokewidths must match amongst the join candidates.
+      // The strokewidths must match amongst the join candidates, and none of
+      // them may already be owned by a partition (eg line residue), as merging
+      // empties them and DeleteUnownedNoise only deletes unowned blobs.
       BLOBNBOX_C_IT n_it(&overlapped_blobs);
       for (n_it.mark_cycle_pt(); !n_it.cycled_list(); n_it.forward()) {
         BLOBNBOX *neighbour = nullptr;
         neighbour = n_it.data();
-        if (!blob->MatchingStrokeWidth(*neighbour, kStrokeWidthFractionCJK, kStrokeWidthCJK)) {
+        if (neighbour->owner() != nullptr ||
+            !blob->MatchingStrokeWidth(*neighbour, kStrokeWidthFractionCJK, kStrokeWidthCJK)) {
           break;
         }
       }

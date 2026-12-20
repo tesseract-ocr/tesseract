@@ -40,7 +40,6 @@ bool read_unlv_file(   // print list of sides
     BLOCK_LIST *blocks // output list
 ) {
   FILE *pdfp;   // file pointer
-  BLOCK *block; // current block
   int x;        // current top-down coords
   int y;
   int width; // of current block
@@ -60,9 +59,9 @@ bool read_unlv_file(   // print list of sides
         continue;
       }
       // make rect block
-      block = new BLOCK(name.c_str(), true, 0, 0, static_cast<int16_t>(x),
-                        static_cast<int16_t>(ysize - y - height), static_cast<int16_t>(x + width),
-                        static_cast<int16_t>(ysize - y));
+      auto *block = new BLOCK(name.c_str(), true, 0, 0, static_cast<int16_t>(x),
+                              static_cast<int16_t>(ysize - y - height),
+                              static_cast<int16_t>(x + width), static_cast<int16_t>(ysize - y));
       // on end of list
       block_it.add_to_end(block);
     }

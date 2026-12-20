@@ -19,6 +19,7 @@
 
 #include "recodebeam.h"
 
+#include "helpers.h" // for ClipToRange
 #include "networkio.h"
 #include "pageres.h"
 #include "unicharcompress.h"
@@ -652,13 +653,21 @@ WERD_RES *RecodeBeamSearch::InitializeWord(bool leading_space,
   C_BLOB_IT b_it(&blobs);
   for (int i = word_start; i < word_end; ++i) {
     if (static_cast<unsigned>(i + 1) < character_boundaries_.size()) {
-      TBOX box(static_cast<int16_t>(
-                   std::floor(character_boundaries_[i] * scale_factor)) +
-                   line_box.left(),
+      // The width of the scaled line image is rounded, so the end of the
+      // network output can map back to a position beyond the end of the line.
+      // Keep the fake blob inside the line, which also keeps its coordinates
+      // in the range of TDimension.
+      const float line_left = line_box.left();
+      const float line_right = line_box.right();
+      const float left =
+          line_left + std::floor(character_boundaries_[i] * scale_factor);
+      const float right =
+          line_left + std::ceil(character_boundaries_[i + 1] * scale_factor);
+      TBOX box(static_cast<TDimension>(
+                   ClipToRange(left, line_left, line_right - 1)),
                line_box.bottom(),
-               static_cast<int16_t>(
-                   std::ceil(character_boundaries_[i + 1] * scale_factor)) +
-                   line_box.left(),
+               static_cast<TDimension>(
+                   ClipToRange(right, line_left + 1, line_right)),
                line_box.top());
       b_it.add_after_then_move(C_BLOB::FakeBlob(box));
     }

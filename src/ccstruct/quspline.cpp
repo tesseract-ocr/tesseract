@@ -247,14 +247,13 @@ double QSPLINE::y( // evaluate
 int32_t QSPLINE::spline_index( // evaluate
     double x                   // coord to evaluate at
     ) const {
-  int32_t index;  // segment index
   int32_t bottom; // bottom of range
   int32_t top;    // top of range
 
   bottom = 0;
   top = segments;
   while (top - bottom > 1) {
-    index = (top + bottom) / 2; // centre of range
+    int32_t index = (top + bottom) / 2; // centre of range
     if (x >= xcoords[index]) {
       bottom = index; // new min
     } else {
@@ -373,13 +372,14 @@ void QSPLINE::plot(          // draw it
     ) const {
   int32_t segment;  // index of segment
   int16_t step;     // index of poly piece
-  double increment; // x increment
-  double x;         // x coord
 
   window->Pen(colour);
   for (segment = 0; segment < segments; segment++) {
-    increment = static_cast<double>(xcoords[segment + 1] - xcoords[segment]) / QSPLINE_PRECISION;
-    x = xcoords[segment];
+    // x increment
+    double increment =
+        static_cast<double>(xcoords[segment + 1] - xcoords[segment]) / QSPLINE_PRECISION;
+    // x coord
+    double x = xcoords[segment];
     for (step = 0; step <= QSPLINE_PRECISION; step++) {
       if (segment == 0 && step == 0) {
         window->SetCursor(x, quadratics[segment].y(x));
@@ -399,15 +399,16 @@ void QSPLINE::plot(Image pix) const {
 
   int32_t segment;  // Index of segment
   int16_t step;     // Index of poly piece
-  double increment; // x increment
-  double x;         // x coord
   auto height = static_cast<double>(pixGetHeight(pix));
   Pta *points = ptaCreate(QSPLINE_PRECISION * segments);
   const int kLineWidth = 5;
 
   for (segment = 0; segment < segments; segment++) {
-    increment = static_cast<double>((xcoords[segment + 1] - xcoords[segment])) / QSPLINE_PRECISION;
-    x = xcoords[segment];
+    // x increment
+    double increment =
+        static_cast<double>((xcoords[segment + 1] - xcoords[segment])) / QSPLINE_PRECISION;
+    // x coord
+    double x = xcoords[segment];
     for (step = 0; step <= QSPLINE_PRECISION; step++) {
       double y = height - quadratics[segment].y(x);
       ptaAddPt(points, x, y);

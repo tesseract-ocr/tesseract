@@ -883,6 +883,9 @@ int TabFind::FindTabVectors(int search_size_multiple, TabAlignment alignment, in
                             TabVector_LIST *vectors, int *vertical_x, int *vertical_y) {
   TabVector_IT vector_it(vectors);
   int vector_count = 0;
+  // Vectors rejected by a search for another alignment or with another search
+  // size say nothing about this search.
+  ClearRejectedPoints();
   // Search the right or left tab boxes, looking for tab vectors.
   bool right = alignment == TA_RIGHT_ALIGNED || alignment == TA_RIGHT_RAGGED;
   const std::vector<BLOBNBOX *> &boxes = right ? right_tab_boxes_ : left_tab_boxes_;

@@ -52,18 +52,22 @@ struct NORM_PROTOS {
  * Return the new type of evidence number corresponding to this
  * normalization adjustment.  The equation that represents the transform is:
  *       1 / (1 + (NormAdj / midpoint) ^ curl)
+ *
+ * The calculation uses double: NormAdj can be any value up to FLT_MAX, as it
+ * depends on values from the normproto file, and its power would overflow
+ * the range of float (the tesseract program traps that with SIGFPE).
  */
-static float NormEvidenceOf(float NormAdj) {
-  NormAdj /= static_cast<float>(classify_norm_adj_midpoint);
+static float NormEvidenceOf(double NormAdj) {
+  NormAdj /= classify_norm_adj_midpoint;
 
   if (classify_norm_adj_curl == 3) {
     NormAdj = NormAdj * NormAdj * NormAdj;
   } else if (classify_norm_adj_curl == 2) {
     NormAdj = NormAdj * NormAdj;
   } else {
-    NormAdj = std::pow(NormAdj, static_cast<float>(classify_norm_adj_curl));
+    NormAdj = std::pow(NormAdj, static_cast<double>(classify_norm_adj_curl));
   }
-  return (1 / (1 + NormAdj));
+  return static_cast<float>(1 / (1 + NormAdj));
 }
 
 /*----------------------------------------------------------------------------
@@ -116,11 +120,14 @@ float Classify::ComputeNormMatch(CLASS_ID ClassId, const FEATURE_STRUCT &feature
      return 1.0f;
   }
 
-  float BestMatch = FLT_MAX;
+  // Mean and Weight come from the normproto file and can be any float value,
+  // so calculate in double to avoid a floating point overflow. The best match
+  // is still limited to FLT_MAX.
+  double BestMatch = FLT_MAX;
   iterate(Protos) {
     auto Proto = reinterpret_cast<PROTOTYPE *>(Protos->first_node());
-    float Delta = feature.Params[CharNormY] - Proto->Mean[CharNormY];
-    float Match = Delta * Delta * Proto->Weight.Elliptical[CharNormY];
+    double Delta = feature.Params[CharNormY] - Proto->Mean[CharNormY];
+    double Match = Delta * Delta * Proto->Weight.Elliptical[CharNormY];
     if (DebugMatch) {
       tprintf("YMiddle: Proto=%g, Delta=%g, Var=%g, Dist=%g\n", Proto->Mean[CharNormY], Delta,
               Proto->Weight.Elliptical[CharNormY], Match);

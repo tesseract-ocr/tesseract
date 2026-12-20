@@ -561,11 +561,10 @@ static int Main() {
     // spaces, etc.
     const char *str8 = src_utf8.c_str();
     int len = src_utf8.length();
-    int step;
     std::vector<std::pair<int, int>> offsets;
     int offset = SpanUTF8Whitespace(str8);
     while (offset < len) {
-      step = SpanUTF8NotWhitespace(str8 + offset);
+      int step = SpanUTF8NotWhitespace(str8 + offset);
       offsets.emplace_back(offset, step);
       offset += step;
       offset += SpanUTF8Whitespace(str8 + offset);

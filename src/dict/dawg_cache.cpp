@@ -42,8 +42,26 @@ struct DawgLoader {
 
 Dawg *DawgCache::GetSquishedDawg(const std::string &lang, TessdataType tessdata_dawg_type,
                                  int debug_level, TessdataManager *data_file) {
+  TFile fp;
+  if (!data_file->GetComponent(tessdata_dawg_type, &fp)) {
+    // Nothing to load and nothing to share, so leave the cache alone.
+    return nullptr;
+  }
+  // The cache is shared by all instances in the process, so the id must
+  // identify the dawg itself. The data file name alone does not: it is just
+  // the language for data loaded from memory, it is empty for archive files,
+  // and the file of that name can be replaced between two loads.
+  // Therefore add everything else the loaded dawg depends on, including the
+  // serialized dawg.
   std::string data_id = data_file->GetDataFileName();
   data_id += kTessdataFileSuffixes[tessdata_dawg_type];
+  data_id += '\0';
+  data_id += lang;
+  data_id += '\0';
+  data_id += data_file->swap() ? 'S' : 'N';
+  const size_t header_size = data_id.size();
+  data_id.resize(header_size + fp.RemainingBytes());
+  fp.FRead(&data_id[header_size], 1, data_id.size() - header_size);
   DawgLoader loader(lang, tessdata_dawg_type, debug_level, data_file);
   return dawgs_.Get(data_id, std::bind(&DawgLoader::Load, &loader));
 }

@@ -314,6 +314,10 @@ Section -Main SEC0000
   File ${SRCDIR}\AUTHORS
   File ${SRCDIR}\LICENSE
   File ${SRCDIR}\README.md
+!ifdef SBOM
+  ; Software bill of materials for the installer (see nsis/make_sbom.py).
+  File /oname=sbom.spdx.json "${SBOM}"
+!endif
 ##  File ${SRCDIR}\ReleaseNotes
 SectionEnd
 
@@ -1318,6 +1322,7 @@ Section -un.Main UNSEC0000
   Delete "$INSTDIR\doc\AUTHORS"
   Delete "$INSTDIR\doc\LICENSE"
   Delete "$INSTDIR\doc\README.md"
+  Delete "$INSTDIR\doc\sbom.spdx.json"
   RMDir "$INSTDIR\doc"
   RMDir /r "$INSTDIR\tessdata"
   RMDir "$INSTDIR"
@@ -1524,60 +1529,71 @@ Function .onInit
     ; Make selection based on System language ID
     System::Call 'kernel32::GetSystemDefaultLangID() i .r0'
     IntOp $0 $0 & 0xFFFF ; Mask the value to 16 bits to ensure only the LANGID is kept
-    ;http://msdn.microsoft.com/en-us/library/dd318693%28v=VS.85%29.aspx
-    StrCmp $0 "1078" Afrikaans
-    StrCmp $0 "1052" Albanian
-    StrCmp $0 "5121" Arabic
-    StrCmp $0 "1068" Azerbaijani
-    StrCmp $0 "1069" Basque
-    StrCmp $0 "1059" Belarusian
-    StrCmp $0 "1093" Bengali
-    StrCmp $0 "1026" Bulgarian
-    StrCmp $0 "1027" Catalan
-    StrCmp $0 "1116" Cherokee
-    StrCmp $0 "31748" Chinese_tra
-    StrCmp $0 "4" Chinese_sim
-    StrCmp $0 "26" Croatian
-    StrCmp $0 "1029" Czech
-    StrCmp $0 "1030" Danish
-    StrCmp $0 "2067" Dutch
-    StrCmp $0 "1061" Estonian
-    StrCmp $0 "3079" German
-    StrCmp $0 "1032" Greek
-    StrCmp $0 "1035" Finnish
-    StrCmp $0 "2060" French
-    StrCmp $0 "1037" Hebrew
-    StrCmp $0 "1081" Hindi
-    StrCmp $0 "1038" Hungarian
-    StrCmp $0 "1039" Icelandic
-    StrCmp $0 "1057" Indonesian
-    StrCmp $0 "1040" Italian
-    StrCmp $0 "1041" Japanese
-    StrCmp $0 "1099" Kannada
-    StrCmp $0 "1042" Korean
-    StrCmp $0 "1062" Latvian
-    StrCmp $0 "1063" Lithuanian
-    StrCmp $0 "1071" Macedonian
-    StrCmp $0 "1100" Malayalam
-    StrCmp $0 "2110" Malay
-    StrCmp $0 "1082" Maltese
-    StrCmp $0 "1044" Norwegian
-    StrCmp $0 "1045" Polish
-    StrCmp $0 "1046" Portuguese
-    StrCmp $0 "1048" Romanian
-    StrCmp $0 "1049" Russian
-    StrCmp $0 "1051" Slovak
-    StrCmp $0 "1060" Slovenian
-    StrCmp $0 "11274" Spanish
-    StrCmp $0 "2074" Serbian
-    StrCmp $0 "1089" Swahili
-    StrCmp $0 "2077" Swedish
-    StrCmp $0 "1097" Tamil
-    StrCmp $0 "1098" Telugu
-    StrCmp $0 "1054" Thai
-    StrCmp $0 "1055" Turkish
-    StrCmp $0 "1058" Ukrainian
-    StrCmp $0 "1066" Vietnamese
+    ; $1 is the primary language ID (the lower 10 bits of the LANGID). It
+    ; is the same for all regions, for example for German (Germany),
+    ; German (Austria) and German (Switzerland).
+    IntOp $1 $0 & 0x3FF
+    ; The values are from [MS-LCID], Windows Language Code Identifier
+    ; (LCID) Reference.
+    ; Some languages share a primary language ID and need the LANGID.
+    StrCmp $0 "1028" Chinese_tra ; zh-TW
+    StrCmp $0 "3076" Chinese_tra ; zh-HK
+    StrCmp $0 "5124" Chinese_tra ; zh-MO
+    StrCmp $1 "4" Chinese_sim    ; zh-CN, zh-SG
+    StrCmp $0 "1050" Croatian    ; hr-HR
+    StrCmp $0 "4122" Croatian    ; hr-BA
+    StrCmp $0 "5146" Bosnian     ; bs-Latn-BA
+    StrCmp $0 "8218" Bosnian     ; bs-Cyrl-BA
+    StrCmp $1 "26" Serbian       ; all other LANGIDs are Serbian
+    StrCmp $1 "54" Afrikaans
+    StrCmp $1 "28" Albanian
+    StrCmp $1 "1" Arabic
+    StrCmp $1 "44" Azerbaijani
+    StrCmp $1 "45" Basque
+    StrCmp $1 "35" Belarusian
+    StrCmp $1 "69" Bengali
+    StrCmp $1 "2" Bulgarian
+    StrCmp $1 "3" Catalan
+    StrCmp $1 "92" Cherokee
+    StrCmp $1 "5" Czech
+    StrCmp $1 "6" Danish
+    StrCmp $1 "19" Dutch
+    StrCmp $1 "37" Estonian
+    StrCmp $1 "7" German
+    StrCmp $1 "8" Greek
+    StrCmp $1 "11" Finnish
+    StrCmp $1 "12" French
+    StrCmp $1 "13" Hebrew
+    StrCmp $1 "57" Hindi
+    StrCmp $1 "14" Hungarian
+    StrCmp $1 "15" Icelandic
+    StrCmp $1 "33" Indonesian
+    StrCmp $1 "16" Italian
+    StrCmp $1 "17" Japanese
+    StrCmp $1 "75" Kannada
+    StrCmp $1 "18" Korean
+    StrCmp $1 "38" Latvian
+    StrCmp $1 "39" Lithuanian
+    StrCmp $1 "47" Macedonian
+    StrCmp $1 "76" Malayalam
+    StrCmp $1 "62" Malay
+    StrCmp $1 "58" Maltese
+    StrCmp $1 "20" Norwegian
+    StrCmp $1 "21" Polish
+    StrCmp $1 "22" Portuguese
+    StrCmp $1 "24" Romanian
+    StrCmp $1 "25" Russian
+    StrCmp $1 "27" Slovak
+    StrCmp $1 "36" Slovenian
+    StrCmp $1 "10" Spanish
+    StrCmp $1 "65" Swahili
+    StrCmp $1 "29" Swedish
+    StrCmp $1 "73" Tamil
+    StrCmp $1 "74" Telugu
+    StrCmp $1 "30" Thai
+    StrCmp $1 "31" Turkish
+    StrCmp $1 "34" Ukrainian
+    StrCmp $1 "42" Vietnamese
 
     Goto lang_end
 
@@ -1597,6 +1613,8 @@ Function .onInit
             Goto lang_end
     Bengali: !insertmacro SelectSection ${SecLang_ben}
             Goto lang_end
+    Bosnian: !insertmacro SelectSection ${SecLang_bos}
+            Goto lang_end
     Bulgarian: !insertmacro SelectSection ${SecLang_bul}
             Goto lang_end
     Catalan: !insertmacro SelectSection ${SecLang_cat}
@@ -1615,7 +1633,7 @@ Function .onInit
             Goto lang_end
     Dutch: !insertmacro SelectSection ${SecLang_nld}
             Goto lang_end
-    Estonian: !insertmacro SelectSection ${SecLang_hrv}
+    Estonian: !insertmacro SelectSection ${SecLang_est}
             Goto lang_end
     German: !insertmacro SelectSection ${SecLang_deu}
             Goto lang_end
@@ -1623,16 +1641,15 @@ Function .onInit
             !insertmacro SelectSection ${SecLang_grc}
             Goto lang_end
     Finnish: !insertmacro SelectSection ${SecLang_fin}
-            !insertmacro SelectSection ${SecLang_frm}
             Goto lang_end
     French: !insertmacro SelectSection ${SecLang_fra}
             Goto lang_end
     Hebrew: !insertmacro SelectSection ${SecLang_heb}
             ;!insertmacro SelectSection ${SecLang_heb_com}
             Goto lang_end
-    Hungarian: !insertmacro SelectSection ${SecLang_hin}
+    Hungarian: !insertmacro SelectSection ${SecLang_hun}
             Goto lang_end
-    Hindi: !insertmacro SelectSection ${SecLang_hun}
+    Hindi: !insertmacro SelectSection ${SecLang_hin}
             Goto lang_end
     Icelandic: !insertmacro SelectSection ${SecLang_isl}
             Goto lang_end
@@ -1653,9 +1670,9 @@ Function .onInit
             Goto lang_end
     Macedonian: !insertmacro SelectSection ${SecLang_mkd}
             Goto lang_end
-    Malayalam: !insertmacro SelectSection ${SecLang_msa}
+    Malayalam: !insertmacro SelectSection ${SecLang_mal}
             Goto lang_end
-    Malay: !insertmacro SelectSection ${SecLang_mal}
+    Malay: !insertmacro SelectSection ${SecLang_msa}
             Goto lang_end
     Maltese: !insertmacro SelectSection ${SecLang_mlt}
             Goto lang_end

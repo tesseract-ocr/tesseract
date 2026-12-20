@@ -440,7 +440,7 @@ void Wordrec::chop_word_main(WERD_RES *word) {
   }
   if (wordrec_debug_level > 0) {
     tprintf("Final Ratings Matrix:\n");
-    word->ratings->print(getDict().getUnicharset());
+    word->ratings->print(unicharset);
   }
   word->FilterWordChoices(getDict().stopper_debug_level);
 }
@@ -519,7 +519,7 @@ void Wordrec::improve_by_chopping(float rating_cert_scale, WERD_RES *word,
       !word->blamer_bundle->ChoiceIsCorrect(word->best_choice)) {
     bool valid_permuter = word->best_choice != nullptr &&
                           Dict::valid_word_permuter(word->best_choice->permuter(), false);
-    word->blamer_bundle->BlameClassifierOrLangModel(word, getDict().getUnicharset(), valid_permuter,
+    word->blamer_bundle->BlameClassifierOrLangModel(word, unicharset, valid_permuter,
                                                     wordrec_debug_blamer);
   }
 }
@@ -550,7 +550,7 @@ int Wordrec::select_blob_to_split(const std::vector<BLOB_CHOICE *> &blob_choices
   if (split_next_to_fragment && blob_choices.size() > 0) {
     fragments.resize(blob_choices.size());
     if (blob_choices[0] != nullptr) {
-      fragments[0] = getDict().getUnicharset().get_fragment(blob_choices[0]->unichar_id());
+      fragments[0] = unicharset.get_fragment(blob_choices[0]->unichar_id());
     } else {
       fragments[0] = nullptr;
     }
@@ -565,7 +565,7 @@ int Wordrec::select_blob_to_split(const std::vector<BLOB_CHOICE *> &blob_choices
       if (split_next_to_fragment && x + 1 < blob_choices.size()) {
         if (blob_choices[x + 1] != nullptr) {
           fragments[x + 1] =
-              getDict().getUnicharset().get_fragment(blob_choices[x + 1]->unichar_id());
+              unicharset.get_fragment(blob_choices[x + 1]->unichar_id());
         } else {
           fragments[x + 1] = nullptr;
         }

@@ -52,7 +52,6 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
                                   ParamsVectors *member_params) {
   char line[MAX_PATH]; // input line
   bool anyerr = false; // true if any error
-  bool foundit;        // found parameter
   char *valptr;        // value field
 
   while (fp->FGets(line, MAX_PATH) != nullptr) {
@@ -67,7 +66,8 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
           valptr++; // find end of blanks
         } while (*valptr == ' ' || *valptr == '\t');
       }
-      foundit = SetParam(line, valptr, constraint, member_params);
+      // found parameter
+      bool foundit = SetParam(line, valptr, constraint, member_params);
 
       if (!foundit) {
         anyerr = true; // had an error

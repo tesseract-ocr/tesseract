@@ -32,6 +32,9 @@ public:
   TessStreamBuf() = default;
 
 protected:
+  // Like tprintf, get the output file from get_debugfp() for each write.
+  // It must not be cached here because get_debugfp() closes the file
+  // when debug_file is reset.
   virtual int_type overflow(int_type c) override {
     if (c != EOF) {
       if (fputc(c, get_debugfp()) == EOF) {

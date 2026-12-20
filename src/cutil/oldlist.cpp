@@ -201,10 +201,8 @@ LIST push(LIST list, void *element) {
  *  Create a list element. Add the element onto the end of the list.
  **********************************************************************/
 LIST push_last(LIST list, void *item) {
-  LIST t;
-
   if (list != NIL_LIST) {
-    t = last(list);
+    LIST t = last(list);
     t->next = push(NIL_LIST, item);
     return (list);
   } else {

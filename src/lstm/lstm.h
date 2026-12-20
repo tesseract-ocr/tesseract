@@ -123,11 +123,9 @@ public:
 private:
   // Resizes forward data to cope with an input image of the given width.
   void ResizeForward(const NetworkIO &input);
-#if defined(__aarch64__)
-  // aarch64 fast path of Forward for several rows of the same length (see
-  // lstm.cpp). Returns false if it cannot be used.
+  // Fast path of Forward for several rows of the same length (see lstm.cpp).
+  // Returns false if it cannot be used.
   bool ForwardRows(int ro, NetworkIO *output);
-#endif
 
 private:
   // Size of padded input to weight matrices = ni_ + no_ for 1-D operation

@@ -83,8 +83,9 @@ void AppendNetworkHeader(ByteWriter *w, NetworkType type, int no = 0) {
   w->PutString(""); // name
 }
 
-// A minimal valid NT_INPUT network (header plus a 1x1x1x1 shape).
-// Declares three outputs, matching what a real pass-through model with the
+// A minimal valid NT_INPUT network (header plus a 1x1x1x3 shape).
+// An Input layer has as many outputs as its shape has depth.
+// It has three outputs, matching what a real pass-through model with the
 // two-unichar, no-special-codes fixture unicharset would have (the
 // pass-through recoder codes unichars 0..1 plus one extra, so
 // code_range = 3 and the softmax is sized to it). With no=3 both the
@@ -98,7 +99,7 @@ void AppendInputNetwork(ByteWriter *w) {
   w->PutS32(1); // batch
   w->PutS32(1); // height
   w->PutS32(1); // width
-  w->PutS32(1); // depth
+  w->PutS32(3); // depth
   w->PutS32(0); // loss type
 }
 
