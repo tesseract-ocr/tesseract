@@ -20,10 +20,12 @@
 #include "tesseractclass.h" // for Tesseract
 
 #include <tesseract/baseapi.h>
+#include <tesseract/ocrclass.h> // for ETEXT_DESC
 #include <tesseract/renderer.h>
 
 #include "gmock/gmock-matchers.h"
 
+#include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <memory>
@@ -36,6 +38,7 @@
 namespace tesseract {
 
 using ::testing::ContainsRegex;
+using ::testing::ElementsAre;
 using ::testing::HasSubstr;
 using ::testing::Not;
 
@@ -48,6 +51,7 @@ static const char *gt_text[] = {"Hello Google", "\x74\x69\xe1\xba\xbf\x6e\x67",
 
 class FriendlyTessBaseAPI : public tesseract::TessBaseAPI {
   FRIEND_TEST(TesseractTest, LSTMGeometryTest);
+  FRIEND_TEST(TesseractTest, NoWordWithoutSymbolsAfterCancel);
 
 public:
   int FindLines() {
@@ -178,6 +182,29 @@ TEST_F(TesseractTest, ClassificationBudgetTest) {
 #endif
 }
 
+// With matcher_reliable_adaptive_result > 0 the legacy engine can accept the
+// result of the adaptive classifier and then only matches the ambiguities of
+// that result (Classify::AmbigClassifier), which used to write to a nullptr.
+TEST_F(TesseractTest, ReliableAdaptiveResultTest) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because the legacy engine is missing.
+  GTEST_SKIP();
+#else
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_TESSERACT_ONLY) != 0) {
+    // eng.traineddata without legacy model.
+    GTEST_SKIP();
+  }
+  ASSERT_TRUE(api.SetVariable("matcher_reliable_adaptive_result", "1"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  CHECK(src_pix);
+  const std::string text = GetCleanedTextResult(&api, src_pix);
+  src_pix.destroy();
+  EXPECT_FALSE(text.empty());
+#endif
+}
+
 // Test that api.GetComponentImages() will return a set of images for
 // paragraphs even if text recognition was not run.
 TEST_F(TesseractTest, IteratesParagraphsEvenIfNotDetected) {
@@ -224,6 +251,26 @@ TEST_F(TesseractTest, HOCRWorksWithoutSetInputName) {
   EXPECT_TRUE(result != nullptr);
   EXPECT_THAT(result, HasSubstr("Hello"));
   EXPECT_THAT(result, HasSubstr("<div class='ocr_page'"));
+  delete[] result;
+  src_pix.destroy();
+}
+
+// The bbox of the hOCR page element must be "x0 y0 x1 y1" even if a
+// rectangle was set (i.e. right and bottom, not width and height).
+TEST_F(TesseractTest, HOCRPageBboxWithRectangle) {
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng") == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  CHECK(src_pix);
+  api.SetImage(src_pix);
+  api.SetRectangle(10, 5, 100, 40);
+  char *result = api.GetHOCRText(0);
+  ASSERT_TRUE(result != nullptr);
+  EXPECT_THAT(result, HasSubstr("; bbox 10 5 110 45; ppageno 0;"));
   delete[] result;
   src_pix.destroy();
 }
@@ -426,6 +473,46 @@ TEST_F(TesseractTest, EmptyPageOutputConsistency) {
   blank_pix.destroy();
 }
 
+// Tests that a failed Recognize() is not marked as done, so that the functions
+// which call Recognize() if needed fail too instead of using a missing result.
+TEST_F(TesseractTest, FailedRecognizeNotMarkedDone) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because tessedit_resegment_from_boxes is ignored.
+  GTEST_SKIP();
+#else
+  FriendlyTessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  // A white page with a row of hollow black boxes, so that layout analysis
+  // finds a text line to recognize.
+  Image text_pix = pixCreate(600, 120, 8);
+  CHECK(text_pix);
+  pixSetAll(text_pix);
+  for (int x = 20; x < 560; x += 36) {
+    Box *box = boxCreate(x, 30, 22, 44);
+    pixRenderBox(text_pix, box, 4, L_CLEAR_PIXELS);
+    boxDestroy(&box);
+  }
+  // Resegmenting from boxes fails because there is no box file.
+  EXPECT_TRUE(api.SetVariable("tessedit_resegment_from_boxes", "1"));
+  api.SetImage(text_pix);
+  api.SetInputName("no_such_box_file.tif");
+  EXPECT_EQ(-1, api.Recognize(nullptr));
+  EXPECT_FALSE(api.recognition_done());
+
+  EXPECT_EQ(nullptr, api.GetUTF8Text());
+  EXPECT_EQ(0, api.MeanTextConf());
+  EXPECT_EQ(nullptr, api.AllWordConfidences());
+  EXPECT_EQ(nullptr, api.GetBoxText(0));
+  EXPECT_EQ(nullptr, api.GetUNLVText());
+
+  text_pix.destroy();
+#endif
+}
+
 // Tests that Tesseract gets exactly the right answer on some page numbers.
 TEST_F(TesseractTest, AdaptToWordStrTest) {
 #ifdef DISABLED_LEGACY_ENGINE
@@ -474,6 +561,48 @@ TEST_F(TesseractTest, AdaptToWordStrTest) {
 #endif
 }
 
+// Tests that AdaptToWordStr fails cleanly (instead of crashing) when LSTM
+// recognized the word as the given text. Such a word has no blobs for the
+// adaptive classifier of the legacy engine to learn from.
+TEST_F(TesseractTest, AdaptToWordStrFailsForLSTMWord) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because TessBaseAPI::AdaptToWordStr is missing.
+  GTEST_SKIP();
+#else
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    // eng.traineddata not found.
+    GTEST_SKIP();
+  }
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  CHECK(src_pix);
+  api.SetPageSegMode(tesseract::PSM_SINGLE_WORD);
+  // Teach the text which LSTM reads, as space-delimited UTF-8 characters.
+  std::string ocr_text = GetCleanedTextResult(&api, src_pix);
+  ASSERT_FALSE(ocr_text.empty());
+  std::string word_str;
+  for (char ch : ocr_text) {
+    if (ch == ' ' || ch == '\n') {
+      continue;
+    }
+    if (!word_str.empty() && (ch & 0xc0) != 0x80) {
+      word_str += ' ';
+    }
+    word_str += ch;
+  }
+  EXPECT_FALSE(api.AdaptToWordStr(tesseract::PSM_SINGLE_WORD, word_str.c_str()));
+  // The recognition results are still those of LSTM.
+  char *result = api.GetUTF8Text();
+  ASSERT_TRUE(result != nullptr);
+  std::string text_after = result;
+  delete[] result;
+  trim(text_after);
+  EXPECT_EQ(ocr_text, text_after);
+  src_pix.destroy();
+#endif
+}
+
 // A rectangle that extends beyond the image must be clipped to the image.
 // Thresholding reads rect_width_ x rect_height_ pixels from the source image
 // and used to read past its end.
@@ -519,6 +648,39 @@ TEST_F(TesseractTest, SetRectangleIsClippedToImage) {
   src_pix.destroy();
 }
 
+// SetImage takes its own copy of the image and must not change the image of
+// the caller. It used to remove the alpha channel of a PNG image in place.
+TEST_F(TesseractTest, SetImageKeepsImageWithAlpha) {
+  // A half transparent black image, as it comes from a PNG file.
+  const l_uint32 kPixel = 0x00000080;
+  Image src_pix = pixCreate(100, 60, 32);
+  CHECK(src_pix);
+  pixSetAllArbitrary(src_pix, kPixel);
+  pixSetSpp(src_pix, 4);
+  pixSetInputFormat(src_pix, IFF_PNG);
+  pixSetText(src_pix, "comment");
+  tesseract::TessBaseAPI api;
+  api.InitForAnalysePage();
+  api.SetImage(src_pix);
+  // The image of the caller is unchanged.
+  EXPECT_EQ(4, pixGetSpp(src_pix));
+  l_uint32 pixel = 0;
+  pixGetPixel(src_pix, 50, 30, &pixel);
+  EXPECT_EQ(kPixel, pixel);
+  ASSERT_NE(nullptr, pixGetText(src_pix));
+  EXPECT_STREQ("comment", pixGetText(src_pix));
+  // The input image has no alpha channel: black was blended with white.
+  Pix *input_pix = api.GetInputImage();
+  ASSERT_NE(nullptr, input_pix);
+  EXPECT_EQ(3, pixGetSpp(input_pix));
+  l_int32 red = 0, green = 0, blue = 0;
+  pixGetRGBPixel(input_pix, 50, 30, &red, &green, &blue);
+  EXPECT_NEAR(127, red, 2);
+  EXPECT_NEAR(127, green, 2);
+  EXPECT_NEAR(127, blue, 2);
+  src_pix.destroy();
+}
+
 // Tests that LSTM gets exactly the right answer on phototest.
 TEST_F(TesseractTest, BasicLSTMTest) {
   tesseract::TessBaseAPI api;
@@ -546,13 +708,14 @@ TEST_F(TesseractTest, BasicLSTMTest) {
 // errors due to float/int conversions (e.g., see OUTLINE::move() in
 // ccstruct/poutline.h) Instead, we do a loose check.
 TEST_F(TesseractTest, LSTMGeometryTest) {
-  Image src_pix = pixRead(TestDataNameToPath("deslant.tif").c_str());
   FriendlyTessBaseAPI api;
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
   if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
     // eng.traineddata not found.
     GTEST_SKIP();
   }
+  // Read the image after the checks which can skip the test.
+  Image src_pix = pixRead(TestDataNameToPath("deslant.tif").c_str());
   api.SetImage(src_pix);
   ASSERT_EQ(api.Recognize(nullptr), 0);
 
@@ -576,7 +739,7 @@ TEST_F(TesseractTest, LSTMGeometryTest) {
     tess_blob_box.rotate(block->re_rotation());
     // verify that each of LSTM's character boxes lies close to within
     // tesseract's word box
-    for (int i = 0; i < word->box_word->length(); ++i) {
+    for (unsigned i = 0; i < word->box_word->length(); ++i) {
       TBOX lstm_blob_box = word->box_word->BlobBox(i);
       // LSTM character box should not spill out of tesseract word box
       // by more than a few pixels in any direction
@@ -730,6 +893,62 @@ TEST_F(TesseractTest, RecognizeWithoutLanguage) {
   text_pix.destroy();
 }
 
+// Tests that Init drops the results of the last page when it replaces the
+// Tesseract object, which it does if the language, the engine mode or the
+// data path changes, and also if it fails then. The results point into the
+// old object, so GetUTF8Text has to recognize the image again.
+TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  // A white page with a row of hollow black boxes, so that layout analysis
+  // finds a text line to recognize.
+  Image text_pix = pixCreate(600, 120, 8);
+  CHECK(text_pix);
+  pixSetAll(text_pix);
+  for (int x = 20; x < 560; x += 36) {
+    Box *box = boxCreate(x, 30, 22, 44);
+    pixRenderBox(text_pix, box, 4, L_CLEAR_PIXELS);
+    boxDestroy(&box);
+  }
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_DEFAULT));
+  api.SetImage(text_pix);
+  EXPECT_EQ(0, api.Recognize(nullptr));
+  EXPECT_TRUE(api.recognition_done());
+  // Another engine mode.
+  EXPECT_EQ(0, api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY));
+  EXPECT_FALSE(api.recognition_done());
+  char *text = api.GetUTF8Text();
+  EXPECT_TRUE(text != nullptr);
+  delete[] text;
+  EXPECT_TRUE(api.recognition_done());
+  // Another language, which cannot be loaded.
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_language"));
+  EXPECT_FALSE(api.recognition_done());
+  EXPECT_EQ(nullptr, api.GetUTF8Text());
+  text_pix.destroy();
+}
+
+// Tests that Init loads the requested languages again if only the first of
+// the previously loaded languages is requested (issue #4777).
+TEST_F(TesseractTest, InitWithFirstOfPreviousLanguages) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "deu");
+  tesseract::TessBaseAPI api;
+  std::vector<std::string> langs;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng+deu"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng", "deu"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "deu+eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("deu", "eng"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
+}
+
 // Tests that creating training data (the lstm.train config) still works: it
 // sets tessedit_init_config_only, so no unicharset is loaded, but needs no
 // model to turn the line boxes into an .lstmf file.
@@ -772,10 +991,15 @@ TEST(TesseractInstanceTest, TestMultipleTessInstances) {
 
   const std::string kTessdataPath = TESSDATA_DIR;
 
+  // Check for all models before an image is read, because the images
+  // would be leaked if the test is skipped later.
+  for (int i = 0; i < num_langs; ++i) {
+    REQUIRE_TRAINEDDATA(TESSDATA_DIR, langs[i]);
+  }
+
   // Preload images and verify that OCR is correct on them individually.
   std::vector<Image > pix(num_langs);
   for (int i = 0; i < num_langs; ++i) {
-    REQUIRE_TRAINEDDATA(TESSDATA_DIR, langs[i]);
     std::string tracestring = "Single instance test with lang = ";
     tracestring += langs[i];
     SCOPED_TRACE(tracestring);
@@ -1162,6 +1386,65 @@ TEST_F(TesseractTest, PAGEXMLNoReadingOrderWithoutText) {
   EXPECT_LT(page_str.find("</ReadingOrder>"), page_str.find("<TextRegion "));
 }
 
+// A word which loses all its blobs as noise in the layout analysis gets a
+// result without symbols. A complete recognition removes such words, but they
+// stayed on the page when the recognition was cancelled or ran out of time.
+// The PAGE renderer then accessed the heap out of bounds in RecalcPolygonline
+// (reported by AddressSanitizer), and the coordinates of the text line and of
+// the region started at 0,0.
+TEST_F(TesseractTest, NoWordWithoutSymbolsAfterCancel) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  ASSERT_TRUE(src_pix) << "Could not read phototest.tif";
+  api.SetImage(src_pix);
+  src_pix.destroy();
+
+  // Take the blobs of the second word of a text line away.
+  ASSERT_EQ(0, api.FindLines());
+  WERD *word = nullptr;
+  BLOCK_IT block_it(api.block_list_);
+  for (block_it.mark_cycle_pt(); word == nullptr && !block_it.cycled_list(); block_it.forward()) {
+    ROW_IT row_it(block_it.data()->row_list());
+    for (row_it.mark_cycle_pt(); word == nullptr && !row_it.cycled_list(); row_it.forward()) {
+      WERD_IT word_it(row_it.data()->word_list());
+      if (word_it.length() > 2) {
+        word = word_it.data_relative(1);
+      }
+    }
+  }
+  ASSERT_NE(word, nullptr);
+  word->cblob_list()->clear();
+
+  // Cancel the recognition at its first word.
+  ETEXT_DESC monitor;
+  monitor.cancel = [](void *, int) { return true; };
+  EXPECT_EQ(-1, api.Recognize(&monitor));
+
+  // All words of the partial result have symbols.
+  std::unique_ptr<ResultIterator> it(api.GetIterator());
+  ASSERT_NE(it, nullptr);
+  int num_words = 0;
+  do {
+    if (!it->Empty(RIL_WORD)) {
+      std::unique_ptr<const char[]> symbol(it->GetUTF8Text(RIL_SYMBOL));
+      EXPECT_TRUE(symbol != nullptr);
+      ++num_words;
+    }
+  } while (it->Next(RIL_WORD));
+  EXPECT_GT(num_words, 2);
+
+  for (const char *level : {"0", "1"}) {
+    api.SetVariable("page_xml_level", level);
+    std::unique_ptr<const char[]> page(api.GetPAGEText(0));
+    ASSERT_TRUE(page != nullptr);
+    const std::string page_str(page.get());
+    EXPECT_NE(page_str.find("<TextLine "), std::string::npos);
+    EXPECT_EQ(page_str.find("<Coords points=\"0,0"), std::string::npos) << page_str;
+  }
+}
+
 // The hOCR lang attribute carries the name the model was loaded under, which
 // must be escaped like the other strings in the output (input name, font
 // name, text). Install a copy of the eng model under a name that contains a
@@ -1222,6 +1505,41 @@ TEST_F(TesseractTest, HOCREscapesDocumentTitle) {
   EXPECT_THAT(hocr, HasSubstr("<title>&lt;b&gt;title&lt;/b&gt; &amp; co</title>"));
 
   src_pix.destroy();
+}
+
+// ProcessPage tries a page which failed again with the parameters from
+// retry_config, and restores the old values after that. The old values were
+// saved in a file made by PrintVariables and read back as a config file,
+// which appended the description of each string parameter to its value.
+TEST_F(TesseractTest, ProcessPageRestoresParamsAfterRetry) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  file::MakeTmpdir();
+  const std::string retry_config = file::JoinPath(FLAGS_test_tmpdir, "retry-config");
+  ASSERT_TRUE(file::WriteStringToFile("tessedit_char_blacklist xyz\ntessedit_pageseg_mode 6\n",
+                                      retry_config));
+  tesseract::TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  ASSERT_TRUE(api.SetVariable("tessedit_char_whitelist", " abc"));
+  ASSERT_TRUE(api.SetVariable("tessedit_char_blacklist", "q"));
+  ASSERT_TRUE(api.SetVariable("textord_tabfind_aligned_gap_fraction", "0.123456789012345"));
+  api.SetPageSegMode(tesseract::PSM_AUTO);
+
+  // An image which is too wide for the layout analysis, so that Recognize
+  // fails for it, also with the parameters from retry_config.
+  Image wide_pix = pixCreate(INT16_MAX + 1, 1, 1);
+  ASSERT_TRUE(wide_pix);
+  EXPECT_FALSE(api.ProcessPage(wide_pix, 0, "wide", retry_config.c_str(), 0, nullptr));
+  wide_pix.destroy();
+
+  EXPECT_STREQ(" abc", api.GetStringVariable("tessedit_char_whitelist"));
+  EXPECT_STREQ("q", api.GetStringVariable("tessedit_char_blacklist"));
+  EXPECT_STREQ("", api.GetStringVariable("tessedit_char_unblacklist"));
+  int psm = -1;
+  EXPECT_TRUE(api.GetIntVariable("tessedit_pageseg_mode", &psm));
+  EXPECT_EQ(tesseract::PSM_AUTO, psm);
+  double fraction = 0.0;
+  EXPECT_TRUE(api.GetDoubleVariable("textord_tabfind_aligned_gap_fraction", &fraction));
+  EXPECT_EQ(0.123456789012345, fraction);
 }
 
 } // namespace tesseract

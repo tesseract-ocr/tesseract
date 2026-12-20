@@ -1,7 +1,8 @@
 ///////////////////////////////////////////////////////////////////////
 // File:        fontattributes_test.cc
 // Description: Unit tests for the font attributes (bold, italic, small
-//              caps) in ALTO and PAGE output.
+//              caps) in ALTO and PAGE output, and for the font name in
+//              hOCR output.
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -24,6 +25,7 @@
 #include <tesseract/baseapi.h>
 #include <tesseract/resultiterator.h>
 
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <vector>
@@ -120,6 +122,7 @@ protected:
       bool bold = false;
       bool italic = false;
       bool smallcaps = false;
+      bool underlined = false;
       bool has_font = true;
       switch (line) {
         case 0:
@@ -129,7 +132,7 @@ protected:
           italic = true;
           break;
         case 2:
-          bold = italic = smallcaps = true;
+          bold = italic = smallcaps = underlined = true;
           break;
         case 3:
           bold = word_in_line == 0;
@@ -138,18 +141,25 @@ protected:
           bold = true;
           italic = word_in_line % 2 == 1;
           break;
+        case 5:
+          underlined = true;
+          break;
         default:
           has_font = false;
       }
       word->fontinfo = has_font ? &fonts_[(italic ? 1 : 0) | (bold ? 2 : 0)] : nullptr;
       word->small_caps = smallcaps;
+      word->underlined = underlined;
+      num_underlined_ += underlined;
       expected_alto_.push_back(std::string(bold ? "bold " : "") + (italic ? "italics " : "") +
-                               (smallcaps ? "smallcaps " : ""));
+                               (smallcaps ? "smallcaps " : "") +
+                               (underlined ? "underline " : ""));
       if (!expected_alto_.back().empty()) {
         expected_alto_.back().pop_back();
       }
       expected_page_.push_back(std::string(bold ? " bold=\"true\"" : "") +
                                (italic ? " italic=\"true\"" : "") +
+                               (underlined ? " underlined=\"true\"" : "") +
                                (smallcaps ? " smallCaps=\"true\"" : ""));
       ++word_in_line;
     }
@@ -157,8 +167,10 @@ protected:
     // A line has the attributes which all of its words have.
     expected_lines_[0] = " bold=\"true\"";
     expected_lines_[1] = " italic=\"true\"";
-    expected_lines_[2] = " bold=\"true\" italic=\"true\" smallCaps=\"true\"";
+    expected_lines_[2] =
+        " bold=\"true\" italic=\"true\" underlined=\"true\" smallCaps=\"true\"";
     expected_lines_[4] = " bold=\"true\"";
+    expected_lines_[5] = " underlined=\"true\"";
 
     std::unique_ptr<ResultIterator> result(api_.GetIterator());
     ASSERT_NE(result, nullptr);
@@ -189,7 +201,35 @@ protected:
   std::vector<std::string> expected_page_;
   // The same for each text line.
   std::vector<std::string> expected_lines_;
+  // Number of the underlined words.
+  int num_underlined_ = 0;
 };
+
+// Returns how often a text contains another one.
+static int Count(const std::string &text, const std::string &part) {
+  int count = 0;
+  for (size_t pos = text.find(part); pos != std::string::npos; pos = text.find(part, pos + 1)) {
+    ++count;
+  }
+  return count;
+}
+
+TEST_F(FontAttributesTest, Hocr) {
+  ASSERT_NO_FATAL_FAILURE(Recognize());
+  if (IsSkipped()) {
+    return;
+  }
+  std::unique_ptr<char[]> hocr(api_.GetHOCRText(0));
+  ASSERT_NE(hocr, nullptr);
+  const std::string text(hocr.get());
+  ASSERT_GT(num_underlined_, 0);
+  EXPECT_EQ(Count(text, "<u>"), num_underlined_);
+  EXPECT_EQ(Count(text, "</u>"), num_underlined_);
+  // The element for underlined text is the innermost one.
+  EXPECT_NE(text.find("<strong><em><u>"), std::string::npos);
+  EXPECT_NE(text.find("</u></em></strong>"), std::string::npos);
+  EXPECT_EQ(text.find("<u><"), std::string::npos);
+}
 
 TEST_F(FontAttributesTest, Alto) {
   ASSERT_NO_FATAL_FAILURE(Recognize());
@@ -283,10 +323,14 @@ TEST_F(FontAttributesTest, NoAttributes) {
   for (it.restart_page(); it.word() != nullptr; it.forward()) {
     it.word()->fontinfo = nullptr;
     it.word()->small_caps = false;
+    it.word()->underlined = false;
   }
   std::unique_ptr<char[]> alto(api_.GetAltoText(0));
   ASSERT_NE(alto, nullptr);
   EXPECT_EQ(std::string(alto.get()).find("STYLE"), std::string::npos);
+  std::unique_ptr<char[]> hocr(api_.GetHOCRText(0));
+  ASSERT_NE(hocr, nullptr);
+  EXPECT_EQ(std::string(hocr.get()).find("<u>"), std::string::npos);
   for (const char *level : {"0", "1"}) {
     ASSERT_TRUE(api_.SetVariable("page_xml_level", level));
     std::unique_ptr<char[]> page(api_.GetPAGEText(0));
@@ -294,5 +338,94 @@ TEST_F(FontAttributesTest, NoAttributes) {
     EXPECT_EQ(std::string(page.get()).find("TextStyle"), std::string::npos);
   }
 }
+
+// hOCR output repeats the name of the font for each word. A model can have
+// font names of up to 100000 bytes, which must not be written.
+TEST_F(FontAttributesTest, HocrFontName) {
+  ASSERT_TRUE(api_.SetVariable("hocr_font_info", "1"));
+  // Italic gets the longest name which is still written, Bold Italic the
+  // longest name which a model can have. Each quote needs six bytes in the
+  // output.
+  names_[1].assign(1024, 'i');
+  fonts_[1].name = &names_[1][0];
+  names_[3].assign(100000, '"');
+  fonts_[3].name = &names_[3][0];
+  ASSERT_NO_FATAL_FAILURE(Recognize());
+  if (IsSkipped()) {
+    return;
+  }
+  std::unique_ptr<char[]> hocr(api_.GetHOCRText(0));
+  ASSERT_NE(hocr, nullptr);
+  const std::vector<std::string> words = Split(hocr.get(), "<span class='ocrx_word'");
+  size_t num_words = 0;
+  size_t num_names = 0;
+  PAGE_RES_IT it(api_.page_res());
+  for (it.restart_page(); it.word() != nullptr; it.forward()) {
+    ASSERT_LT(num_words, words.size());
+    const std::string &word = words[num_words];
+    const FontInfo *font = it.word()->fontinfo;
+    // The font size is written for all words.
+    const size_t size_pos = word.find("; x_fsize ");
+    ASSERT_NE(size_pos, std::string::npos) << "word " << num_words;
+    const size_t name_pos = word.find("; x_font ");
+    if (font == nullptr || font == &fonts_[3]) {
+      EXPECT_EQ(name_pos, std::string::npos) << "word " << num_words;
+    } else {
+      ASSERT_LT(name_pos, size_pos) << "word " << num_words;
+      EXPECT_EQ(word.substr(name_pos + 9, size_pos - name_pos - 9), font->name)
+          << "word " << num_words;
+      ++num_names;
+    }
+    ++num_words;
+  }
+  EXPECT_EQ(num_words, words.size());
+  EXPECT_GT(num_names, 0u);
+}
+
+#ifndef DISABLED_LEGACY_ENGINE
+// A character without spacing information is written as two invalid gaps and
+// an invalid number of kerned characters. The second gap used to be read from
+// beyond the variable which holds the first one.
+TEST(FontInfoTableTest, SerializesMissingSpacing) {
+  FontInfoTable table;
+  FontInfo font;
+  font.name = new char[2]{'f', '\0'};
+  font.init_spacing(2);
+  auto *spacing = new FontSpacingInfo;
+  spacing->x_gap_before = 3;
+  spacing->x_gap_after = 4;
+  // The character 0 gets no spacing information.
+  font.add_spacing(1, spacing);
+  // The table takes the ownership of the name and of the spacing information.
+  table.push_back(font);
+  // Only this test reads the data back, so a temporary file is enough. It is
+  // removed again when the stream is closed.
+  FILE *fp = tmpfile();
+  ASSERT_NE(nullptr, fp);
+  // The assertions below return on failure, so the stream must be closed by a
+  // destructor rather than by an explicit fclose().
+  std::unique_ptr<FILE, int (*)(FILE *)> stream(fp, &fclose);
+  ASSERT_TRUE(table.Serialize(fp));
+  // The spacing information is at the end of the data.
+  const int32_t expected_size[] = {2};
+  const int16_t expected_missing[] = {-1, -1};
+  const int32_t expected_missing_kerned[] = {-1};
+  const int16_t expected_gaps[] = {3, 4};
+  const int32_t expected_kerned[] = {0};
+  std::string expected;
+  expected.append(reinterpret_cast<const char *>(expected_size), sizeof(expected_size));
+  expected.append(reinterpret_cast<const char *>(expected_missing), sizeof(expected_missing));
+  expected.append(reinterpret_cast<const char *>(expected_missing_kerned),
+                  sizeof(expected_missing_kerned));
+  expected.append(reinterpret_cast<const char *>(expected_gaps), sizeof(expected_gaps));
+  expected.append(reinterpret_cast<const char *>(expected_kerned), sizeof(expected_kerned));
+  const long size = ftell(fp);
+  ASSERT_GE(size, static_cast<long>(expected.size()));
+  ASSERT_EQ(0, fseek(fp, size - static_cast<long>(expected.size()), SEEK_SET));
+  std::string written(expected.size(), '\0');
+  ASSERT_EQ(written.size(), fread(&written[0], 1, written.size(), fp));
+  EXPECT_EQ(expected, written);
+}
+#endif // ndef DISABLED_LEGACY_ENGINE
 
 } // namespace tesseract

@@ -45,6 +45,7 @@
 #include <cmath> // for M_PI, std::floor
 #include <cstdio>
 #include <cstdlib>         // for strtol
+#include <numeric>         // for std::iota
 
 namespace tesseract {
 
@@ -286,9 +287,8 @@ int AddIntProto(INT_CLASS_STRUCT *Class) {
 
   if (Class->NumProtos > MaxNumIntProtosIn(Class)) {
     int ProtoSetId = Class->NumProtoSets++;
-    auto ProtoSet = new PROTO_SET_STRUCT;
+    auto ProtoSet = new PROTO_SET_STRUCT();
     Class->ProtoSets[ProtoSetId] = ProtoSet;
-    memset(ProtoSet, 0, sizeof(*ProtoSet));
 
     /* reallocate space for the proto lengths and install in class */
     Class->ProtoLengths.resize(MaxNumIntProtosIn(Class));
@@ -328,7 +328,12 @@ void AddProtoToClassPruner(PROTO_STRUCT *Proto, CLASS_ID ClassId, INT_TEMPLATES_
   WordIndex = CPrunerWordIndexFor(ClassId);
   ClassMask = CPrunerMaskFor(MAX_LEVEL, ClassId);
 
-  for (Level = classify_num_cp_levels - 1; Level >= 0; Level--) {
+  // Only the levels 0..MAX_LEVEL exist. A higher level has the pads and the
+  // (saturated) count of MAX_LEVEL, so it would only repeat that fill, and
+  // classify_num_cp_levels can be set to any int by a config file.
+  const int NumLevels = ClipToRange<int>(classify_num_cp_levels, 0, MAX_LEVEL + 1);
+
+  for (Level = NumLevels - 1; Level >= 0; Level--) {
     GetCPPadsForLevel(Level, &EndPad, &SidePad, &AnglePad);
     ClassCount = CPrunerMaskFor(Level, ClassId);
     InitTableFiller(EndPad, SidePad, AnglePad, Proto, &TableFiller);
@@ -607,8 +612,7 @@ INT_CLASS_STRUCT::INT_CLASS_STRUCT(int MaxNumProtos) :
 
   for (int i = 0; i < NumProtoSets; i++) {
     // allocate space for a proto set, install in class, and initialize
-    auto ProtoSet = new PROTO_SET_STRUCT;
-    memset(ProtoSet, 0, sizeof(*ProtoSet));
+    auto ProtoSet = new PROTO_SET_STRUCT();
     ProtoSets[i] = ProtoSet;
 
     // allocate space for the proto lengths and install in class
@@ -645,10 +649,19 @@ INT_TEMPLATES_STRUCT::~INT_TEMPLATES_STRUCT() {
  * File.  File must already be open and must be in the
  * correct binary format.
  * @param  fp open file to read templates from
+ * @param  install_font_tables true for the pre-trained templates, whose font
+ *         tables become fontinfo_table_ and fontset_table_. If false (adapted
+ *         templates), the font tables in the file are read and discarded.
+ * @param  font_id_map if not nullptr and install_font_tables is false, gets
+ *         for each font in the file its id in fontinfo_table_ (fonts are
+ *         the same if they have the same name), or kUnknownFontinfoId.
+ *         A file without font tables (version < 4) gets the ids of
+ *         fontinfo_table_ unchanged.
  * @return Pointer to integer templates read from File.
  * @note Globals: none
  */
-INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
+INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_tables,
+                                                 std::vector<int> *font_id_map) {
   int j, w, x, y, z;
   INT_TEMPLATES_STRUCT *Templates;
   CLASS_PRUNER_STRUCT *Pruner;
@@ -701,6 +714,18 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
     return nullptr;
   }
 
+  // Each class pruner covers CLASSES_PER_CP classes. ClassPruner sizes its
+  // arrays from NumClasses, but writes the scores of all class pruners, and
+  // a class without a class pruner would use a nullptr. The class pruners of
+  // versions before 2 are converted below.
+  if (version_id >= 2 &&
+      Templates->NumClassPruners != (Templates->NumClasses + CLASSES_PER_CP - 1) / CLASSES_PER_CP) {
+    tprintf("Error: wrong number of class pruners in inttemp: NumClassPruners=%u, NumClasses=%u\n",
+            Templates->NumClassPruners, Templates->NumClasses);
+    delete Templates;
+    return nullptr;
+  }
+
   if (version_id < 3) {
     MaxNumConfigs = OLD_MAX_NUM_CONFIGS;
     WerdsPerConfigVec = OLD_WERDS_PER_CONFIG_VEC;
@@ -725,6 +750,19 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
         delete Templates;
         return nullptr;
       }
+    }
+    // The classes must be contiguous after the empty class 0 was added below,
+    // so the file must have each of the ids 1 to NumClasses exactly once.
+    std::vector<bool> seen(Templates->NumClasses + 1);
+    for (unsigned i = 0; i < Templates->NumClasses; i++) {
+      const unsigned id = ClassIdFor[i];
+      if (id == 0 || id > Templates->NumClasses || seen[id]) {
+        tprintf("Error: non-contiguous class ids in inttemp (class id %u, NumClasses=%u)\n", id,
+                Templates->NumClasses);
+        delete Templates;
+        return nullptr;
+      }
+      seen[id] = true;
     }
   }
 
@@ -809,6 +847,8 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
     for (unsigned i = 0; i < Templates->NumClassPruners; i++) {
       delete TempClassPruner[i];
     }
+    // The number in the file is the one of the class pruners in the old format.
+    Templates->NumClassPruners = CPrunerIdFor(max_class_id) + 1;
   }
 
   /* then read in each class */
@@ -859,7 +899,7 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
     if (MaxNumIntProtosIn(Class) > 0) {
       Class->ProtoLengths.resize(MaxNumIntProtosIn(Class));
       if (fp->FRead(&Class->ProtoLengths[0], sizeof(uint8_t), MaxNumIntProtosIn(Class)) !=
-          MaxNumIntProtosIn(Class)) {
+          static_cast<size_t>(MaxNumIntProtosIn(Class))) {
         tprintf("Bad read of inttemp!\n");
       }
     }
@@ -900,29 +940,67 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp) {
     ClassForClassId(Templates, 0) = new INT_CLASS_STRUCT(1);
     ClassForClassId(Templates, 0)->font_set_id = -1;
     Templates->NumClasses++;
-    /* make sure the classes are contiguous */
-    for (unsigned i = 0; i < MAX_NUM_CLASSES; i++) {
-      if (i < Templates->NumClasses) {
-        if (ClassForClassId(Templates, i) == nullptr) {
-          fprintf(stderr, "Non-contiguous class ids in inttemp\n");
-          exit(1);
-        }
-      } else {
-        if (ClassForClassId(Templates, i) != nullptr) {
-          fprintf(stderr, "Class id %u exceeds NumClassesIn (Templates) %u\n", i,
-                  Templates->NumClasses);
-          exit(1);
-        }
-      }
-    }
   }
   if (version_id >= 4) {
     using namespace std::placeholders; // for _1, _2
-    this->fontinfo_table_.read(fp, std::bind(read_info, _1, _2));
-    if (version_id >= 5) {
-      this->fontinfo_table_.read(fp, std::bind(read_spacing_info, _1, _2));
+    // The font tables of the classifier belong to the pre-trained templates:
+    // the font_set_id of their classes and the font or shape ids in the font
+    // sets index them and the shape table. WriteIntTemplates stores a copy of
+    // the tables in adapted templates, too. That copy comes from an untrusted
+    // file and must not replace the tables of the classifier, but it has to
+    // be read to get to the data which follows it.
+    UnicityTable<FontInfo> unused_fontinfo_table;
+    UnicityTable<FontSet> unused_fontset_table;
+    unused_fontinfo_table.set_clear_callback(std::bind(FontInfoDeleteCallback, _1));
+    auto &fontinfo_table = install_font_tables ? this->fontinfo_table_ : unused_fontinfo_table;
+    auto &fontset_table = install_font_tables ? this->fontset_table_ : unused_fontset_table;
+    bool ok = fontinfo_table.read(fp, std::bind(read_info, _1, _2));
+    if (ok && version_id >= 5) {
+      // The spacing info is read into the same table in a second pass, so it
+      // must have an entry for each font.
+      const int num_fonts = fontinfo_table.size();
+      ok = fontinfo_table.read(fp, std::bind(read_spacing_info, _1, _2)) &&
+           fontinfo_table.size() == num_fonts;
     }
-    this->fontset_table_.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); } );
+    ok = ok && fontset_table.read(fp, [](auto *f, auto *fs) { return f->DeSerialize(*fs); });
+    if (!ok) {
+      tprintf("Error: invalid font tables in inttemp\n");
+      delete Templates;
+      return nullptr;
+    }
+    if (install_font_tables) {
+      // Class->font_set_id indexes the font set table, and each config of the
+      // class indexes that font set (see ClassAndConfigIDToFontOrShapeID and
+      // ComputeCharNormArrays). WriteIntTemplates writes one font set entry
+      // per config, so reject a corrupt or malicious file with a font set id
+      // which is not in the table or with more configs than font set entries.
+      // Adapted classes have no font set, so this is only for the model.
+      for (unsigned i = 0; i < Templates->NumClasses; i++) {
+        const INT_CLASS_STRUCT *Class = ClassForClassId(Templates, i);
+        if (Class->font_set_id < 0 || Class->font_set_id >= this->fontset_table_.size() ||
+            Class->NumConfigs > this->fontset_table_.at(Class->font_set_id).size()) {
+          tprintf("Error: invalid font set for class %u in inttemp: font_set_id=%d, "
+                  "NumConfigs=%u\n",
+                  i, Class->font_set_id, Class->NumConfigs);
+          delete Templates;
+          return nullptr;
+        }
+      }
+    }
+    if (!install_font_tables && font_id_map != nullptr) {
+      // The adapted configs which follow in the file have the font ids of
+      // the classifier which saved them.
+      font_id_map->clear();
+      for (int i = 0; i < unused_fontinfo_table.size(); i++) {
+        const int font_id = this->fontinfo_table_.get_index(unused_fontinfo_table.at(i));
+        font_id_map->push_back(font_id >= 0 ? font_id : kUnknownFontinfoId);
+      }
+    }
+  } else if (!install_font_tables && font_id_map != nullptr) {
+    // Older files have no font tables, so the font ids of their adapted
+    // configs can only be ids of the font table of the classifier.
+    font_id_map->resize(this->fontinfo_table_.size());
+    std::iota(font_id_map->begin(), font_id_map->end(), 0);
   }
 
   return (Templates);
@@ -1019,7 +1097,10 @@ void Classify::WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates,
     /* first write out the high level struct for the class */
     fwrite(&Class->NumProtos, sizeof(Class->NumProtos), 1, File);
     fwrite(&Class->NumProtoSets, sizeof(Class->NumProtoSets), 1, File);
-    ASSERT_HOST(Class->NumConfigs == this->fontset_table_.at(Class->font_set_id).size());
+    // A class with a font set has one font (or shape) per config. Adapted
+    // classes and classes from old inttemps have no font set (id -1).
+    ASSERT_HOST(Class->font_set_id < 0 ||
+                Class->NumConfigs == this->fontset_table_.at(Class->font_set_id).size());
     fwrite(&Class->NumConfigs, sizeof(Class->NumConfigs), 1, File);
     for (int j = 0; j < Class->NumConfigs; ++j) {
       fwrite(&Class->ConfigLengths[j], sizeof(uint16_t), 1, File);

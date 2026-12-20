@@ -35,6 +35,10 @@ set(TESSERACT_SRC_ARCH_AVX512F
     src/arch/dotproductavx512.cpp
 )
 
+set(TESSERACT_SRC_ARCH_AVX512VNNI
+    src/arch/intsimdmatrixavx512vnni.cpp
+)
+
 set(TESSERACT_SRC_ARCH_FMA
     src/arch/dotproductfma.cpp
 )
@@ -371,6 +375,7 @@ set(TESSERACT_HDR_INTERNAL
     src/api/hocrrenderer_internal.h
     src/api/pdf_ttf.h
     src/arch/dotproduct.h
+    src/arch/intsimdmatrixi8mm.h
     src/arch/intsimdmatrix.h
     src/arch/simddetect.h
     src/ccmain/control.h

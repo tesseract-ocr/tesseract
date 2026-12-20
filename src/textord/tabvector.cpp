@@ -29,6 +29,8 @@
 #include "tabvector.h"
 
 #include <algorithm>
+#include <cstdint> // for int64_t, INT32_MAX
+#include <cstdlib> // for std::abs
 
 namespace tesseract {
 
@@ -96,6 +98,11 @@ void TabConstraint::MergeConstraints(TabConstraint_LIST *list1, TabConstraint_LI
   if (list1 == list2) {
     return;
   }
+  // The range of the merged list is the intersection of both ranges.
+  int y_min = -INT32_MAX;
+  int y_max = INT32_MAX;
+  GetConstraints(list1, &y_min, &y_max);
+  GetConstraints(list2, &y_min, &y_max);
   TabConstraint_IT it(list2);
   if (textord_debug_tabfind > 3) {
     tprintf("Merging constraints\n");
@@ -115,6 +122,10 @@ void TabConstraint::MergeConstraints(TabConstraint_LIST *list1, TabConstraint_LI
   it = list1;
   it.add_list_before(list2);
   delete list2;
+  // Keep the range of the whole list in its first element for GetConstraints.
+  it.move_to_first();
+  it.data()->y_min_ = y_min;
+  it.data()->y_max_ = y_max;
 }
 
 // Set all the tops and bottoms as appropriate to a mean of the
@@ -150,17 +161,19 @@ TabConstraint::TabConstraint(TabVector *vector, bool is_top) : vector_(vector), 
 }
 
 // Get the max of the mins and the min of the maxes.
+// The first element of a list always holds the range of the whole list
+// (see MergeConstraints), so there is no need to walk the list, which can
+// hold most of the TabVectors on the page and is tested against every other
+// list by TabFind::ApplyTabConstraints.
 void TabConstraint::GetConstraints(TabConstraint_LIST *constraints, int *y_min, int *y_max) {
   TabConstraint_IT it(constraints);
-  for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
-    TabConstraint *constraint = it.data();
-    if (textord_debug_tabfind > 3) {
-      tprintf("Constraint is [%d,%d]", constraint->y_min_, constraint->y_max_);
-      constraint->vector_->Print(" for");
-    }
-    *y_min = std::max(*y_min, constraint->y_min_);
-    *y_max = std::min(*y_max, constraint->y_max_);
+  TabConstraint *constraint = it.data();
+  if (textord_debug_tabfind > 3) {
+    tprintf("Constraint is [%d,%d]", constraint->y_min_, constraint->y_max_);
+    constraint->vector_->Print(" for");
   }
+  *y_min = std::max(*y_min, constraint->y_min_);
+  *y_max = std::min(*y_max, constraint->y_max_);
 }
 
 // The constructor is private. See the bottom of the file...
@@ -184,8 +197,15 @@ TabVector *TabVector::FitVector(TabAlignment alignment, ICOORD vertical, int ext
   if (!vector->IsRagged()) {
     vertical = vector->endpt_ - vector->startpt_;
     int weight = vector->BoxCount();
-    *vertical_x += vertical.x() * weight;
-    *vertical_y += vertical.y() * weight;
+    // The totals only encode a direction, but a page with many long lines
+    // made of many pieces can overflow them, so stop adding once they are
+    // full. Otherwise a wrapped total could be scaled to a zero vertical.
+    int64_t total_x = *vertical_x + static_cast<int64_t>(vertical.x()) * weight;
+    int64_t total_y = *vertical_y + static_cast<int64_t>(vertical.y()) * weight;
+    if (std::abs(total_x) <= INT32_MAX && std::abs(total_y) <= INT32_MAX) {
+      *vertical_x = static_cast<int>(total_x);
+      *vertical_y = static_cast<int>(total_y);
+    }
   }
   return vector;
 }
@@ -235,13 +255,15 @@ TabVector *TabVector::ShallowCopy() const {
 
 // Extend this vector to include the supplied blob if it doesn't
 // already have it.
+// The boxes are kept in order of their bottom edge, as in MergeWith, so that
+// the first and last box always give the vector a positive length.
 void TabVector::ExtendToBox(BLOBNBOX *new_blob) {
   TBOX new_box = new_blob->bounding_box();
   BLOBNBOX_C_IT it(&boxes_);
   if (!it.empty()) {
     BLOBNBOX *blob = it.data();
     TBOX box = blob->bounding_box();
-    while (!it.at_last() && box.top() <= new_box.top()) {
+    while (!it.at_last() && box.bottom() <= new_box.bottom()) {
       if (blob == new_blob) {
         return; // We have it already.
       }
@@ -249,7 +271,7 @@ void TabVector::ExtendToBox(BLOBNBOX *new_blob) {
       blob = it.data();
       box = blob->bounding_box();
     }
-    if (box.top() >= new_box.top()) {
+    if (box.bottom() >= new_box.bottom()) {
       it.add_before_stay_put(new_blob);
       needs_refit_ = true;
       return;
@@ -730,8 +752,11 @@ void TabVector::Evaluate(const ICOORD &vertical, TabFind *finder) {
   if (prev_good_box != nullptr) {
     SetYEnd(prev_good_box->top());
     // Compute the percentage of the vector that is occupied by good boxes.
+    // The boxes are not necessarily sorted by both top and bottom (see
+    // MergeWith and ExtendToBox), so the top of the last good box can be
+    // level with the bottom of the first one, giving a zero length.
     int length = endpt_.y() - startpt_.y();
-    percent_score_ = 100 * good_length / length;
+    percent_score_ = length != 0 ? 100 * good_length / length : 0;
     if (num_deleted_boxes > 0) {
       needs_refit_ = true;
       FitAndEvaluateIfNeeded(vertical, finder);

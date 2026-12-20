@@ -1,0 +1,40 @@
+<!--
+SignPath artifact configuration: Tesseract Windows binaries
+
+This signs the Tesseract programs, the library and winpath.exe that are
+built from the source code in this repository. The GitHub workflow stages
+exactly those PE files (and nothing else) in a directory and uploads them
+as a ZIP archive, so the patterns below match the files at the root of the
+archive.
+
+The DLL files of the other open source projects (leptonica, openjpeg, ...)
+and the ScrollView Java jars are NOT part of this artifact and are not
+signed. See the "Code signing policy" section in README.md.
+
+Only files with the product name of Tesseract and the product version of
+the build are accepted. The workflow passes that version as the parameter
+"version" of the signing request. A DLL file which is not the Tesseract
+library does not match and makes the signing request fail.
+
+This file is a reference copy. SignPath does not read it from the
+repository: the configuration in effect is the one which is stored in the
+SignPath project as the artifact configuration with the slug
+"tesseract-binaries" (SIGNPATH_ARTIFACT_CONFIG_BINARIES in
+.github/workflows/installer-for-windows.yml). When this file is changed,
+the stored configuration must be replaced by hand with the XML below.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="*.exe" max-matches="unbounded"
+             product-name="Tesseract-OCR" product-version="${version}">
+      <authenticode-sign/>
+    </pe-file>
+    <pe-file path="libtesseract-*.dll"
+             product-name="Tesseract-OCR" product-version="${version}">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

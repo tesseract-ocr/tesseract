@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sstream> // for std::ostringstream
+#include <vector>
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #  include <intrin.h> // _BitScanReverse
@@ -271,6 +272,12 @@ bool LSTM::DeSerialize(TFile *fp) {
     }
     if (w == CI) {
       ns_ = gate_weights_[CI].NumOutputs();
+      // An LSTM needs at least one state. Without states the gate matrices
+      // hold no weights, so nothing in the file would back na_, which sizes
+      // the buffers of the forward pass.
+      if (ns_ < 1) {
+        return false;
+      }
       is_2d_ = na_ - nf_ == ni_ + 2 * ns_;
     }
   }
@@ -302,6 +309,108 @@ bool LSTM::DeSerialize(TFile *fp) {
       return false;
     }
     softmax_ = softmax;
+  }
+  return true;
+}
+
+// Forward for an input of several independent rows of the same length (for
+// example the columns which a y-direction LSTM sees), with the inputs from the
+// previous layer already in source_. All rows advance together, one timestep
+// after the other, so the gate products (input and recurrent part) of all rows
+// are one matrix product for each timestep (WeightMatrix::InputSums), and the
+// activations and state updates work on one long vector for all rows. Each
+// value is computed with the same operations as in the loop of Forward, so
+// the results are identical.
+// Only used for 1-D int mode inference without softmax (see Forward).
+bool LSTM::ForwardRows(int ro, NetworkIO *output) {
+  const int rows = input_map_.Size(FD_HEIGHT);
+  const int width = input_map_.Size(FD_WIDTH);
+  if (input_map_.Size(FD_BATCH) != 1 || rows < 2 || width < 1) {
+    return false;
+  }
+  // The timestep of row y, column x must be t0 + y * y_step + x. The
+  // timesteps of a StrideMap are linear in y and x, so it is enough to check
+  // the step from one column to the next.
+  const int t0 = StrideMap::Index(input_map_, 0, 0, 0).t();
+  const int y_step = StrideMap::Index(input_map_, 0, 1, 0).t() - t0;
+  if (width > 1 && StrideMap::Index(input_map_, 0, 0, 1).t() != t0 + 1) {
+    return false;
+  }
+  // All inputs, rounded up to complete blocks. source_ and the weights are
+  // padded up to them.
+  const int inputs_per_block = WeightMatrix::SplitInputsPerBlock();
+  const int all_blocks = (na_ + inputs_per_block - 1) / inputs_per_block;
+  const int row_stride = static_cast<int>(source_.i(1) - source_.i(0));
+  const int gates[] = {CI, GI, GF1, GO};
+  const size_t n = static_cast<size_t>(rows) * ns_;
+  std::vector<TFloat> states(n, 0);
+  std::vector<TFloat> outs(n, 0);
+  std::vector<TFloat> gate_values[WT_COUNT];
+  for (int w : gates) {
+    gate_values[w].resize(static_cast<size_t>(rows) * ro);
+  }
+  std::vector<int32_t> sums(static_cast<size_t>(rows) * ro);
+  for (int x = 0; x < width; ++x) {
+    const int tx = t0 + x;
+    for (int y = 0; y < rows; ++y) {
+      source_.WriteTimeStepPart(tx + y * y_step, ni_, ns_,
+                                &outs[static_cast<size_t>(y) * ns_]);
+    }
+    for (int w : gates) {
+      gate_weights_[w].InputSums(all_blocks, source_.i(tx), y_step * row_stride,
+                                 rows, sums.data(), ro);
+      for (int y = 0; y < rows; ++y) {
+        TFloat *g = &gate_values[w][static_cast<size_t>(y) * ro];
+        gate_weights_[w].MatrixDotVectorWithSums(
+            all_blocks, &sums[static_cast<size_t>(y) * ro],
+            source_.i(tx + y * y_step), g);
+        if (ro != ns_) {
+          if (w == CI) {
+            FuncInplace<GFunc>(ns_, g);
+          } else {
+            FuncInplace<FFunc>(ns_, g);
+          }
+        }
+      }
+      if (ro == ns_) {
+        // The rows are contiguous: one call for all of them.
+        if (w == CI) {
+          FuncInplace<GFunc>(rows * ns_, gate_values[w].data());
+        } else {
+          FuncInplace<FFunc>(rows * ns_, gate_values[w].data());
+        }
+      }
+    }
+    if (ro == ns_) {
+      const int count = rows * ns_;
+      MultiplyVectorsInPlace(count, gate_values[GF1].data(), states.data());
+      MultiplyAccumulate(count, gate_values[CI].data(), gate_values[GI].data(),
+                         states.data());
+      ClipVector<TFloat>(count, -kStateClip, kStateClip, states.data());
+      FuncMultiply<HFunc>(states.data(), gate_values[GO].data(), count,
+                          outs.data());
+    }
+    for (int y = 0; y < rows; ++y) {
+      TFloat *state = &states[static_cast<size_t>(y) * ns_];
+      TFloat *out = &outs[static_cast<size_t>(y) * ns_];
+      if (ro != ns_) {
+        const size_t g = static_cast<size_t>(y) * ro;
+        MultiplyVectorsInPlace(ns_, &gate_values[GF1][g], state);
+        MultiplyAccumulate(ns_, &gate_values[CI][g], &gate_values[GI][g],
+                           state);
+        ClipVector<TFloat>(ns_, -kStateClip, kStateClip, state);
+        FuncMultiply<HFunc>(state, &gate_values[GO][g], ns_, out);
+      }
+      if (type_ == NT_LSTM_SUMMARY) {
+        // Output only at the end of a row.
+        if (x == width - 1) {
+          output->WriteTimeStep(
+              StrideMap::Index(output->stride_map(), 0, y, 0).t(), out);
+        }
+      } else {
+        output->WriteTimeStep(tx + y * y_step, out);
+      }
+    }
   }
   return true;
 }
@@ -365,6 +474,54 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
   }
   NetworkScratch::FloatVec curr_input;
   curr_input.Init(na_, scratch);
+  // With SIMD code which can split the matrix product (aarch64 with i8mm,
+  // AVX512-VNNI): the products of the weights with the inputs from the
+  // previous layer do not depend on the recurrence, so they are computed for
+  // all timesteps at once before the loop over the timesteps. The loop only
+  // adds the products with the recurrent inputs. The int32 sums are exact, so
+  // the results are identical.
+  const int inputs_per_block = WeightMatrix::SplitInputsPerBlock();
+  const bool split_gates =
+      source_.int_mode() && !Is2D() && softmax_ == nullptr && nf_ == 0 &&
+      !IsTraining() && ni_ > 0 && inputs_per_block > 0;
+  if (split_gates) {
+    for (int t = 0; t < input.Width(); ++t) {
+      source_.CopyTimeStepGeneral(t, 0, ni_, input, t, 0);
+    }
+    if (ForwardRows(ro, output)) {
+#ifndef GRAPHICS_DISABLED
+      if (debug) {
+        DisplayForward(*output);
+      }
+#endif
+      return;
+    }
+  }
+  // Number of blocks of inputs which only contain inputs from the previous
+  // layer.
+  const int in_blocks = split_gates ? ni_ / inputs_per_block : 0;
+  const bool use_input_sums = split_gates && in_blocks > 0 && input.Width() > 1;
+  std::vector<int32_t> input_sums[WT_COUNT];
+  if (use_input_sums) {
+    const int width = input.Width();
+    const int8_t *u0 = source_.i(0);
+    const int u_stride = static_cast<int>(source_.i(1) - u0);
+    for (int w : {CI, GI, GF1, GO}) {
+      input_sums[w].resize(static_cast<size_t>(width) * ro);
+      gate_weights_[w].InputSums(in_blocks, u0, u_stride, width,
+                                 input_sums[w].data(), ro);
+    }
+  }
+  // Computes the gate product of weight matrix w for timestep t.
+  auto gate_product = [&](int w, int t, TFloat *v) {
+    if (use_input_sums) {
+      gate_weights_[w].MatrixDotVectorWithSums(
+          in_blocks, &input_sums[w][static_cast<size_t>(t) * ro], source_.i(t),
+          v);
+    } else {
+      gate_weights_[w].MatrixDotVector(source_.i(t), v);
+    }
+  };
   StrideMap::Index src_index(input_map_);
   // Used only by NT_LSTM_SUMMARY.
   StrideMap::Index dest_index(output->stride_map());
@@ -381,7 +538,9 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     // Index of the 2-D revolving buffers (outputs, states).
     int mod_t = Modulo(t, buf_width); // Current timestep.
     // Setup the padded input in source.
-    source_.CopyTimeStepGeneral(t, 0, ni_, input, t, 0);
+    if (!split_gates) {
+      source_.CopyTimeStepGeneral(t, 0, ni_, input, t, 0);
+    }
     if (softmax_ != nullptr) {
       source_.WriteTimeStepPart(t, ni_, nf_, softmax_output);
     }
@@ -399,7 +558,7 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     // the t-loop and then tasks in place of the sections is a *lot* slower.
     // Cell inputs.
     if (source_.int_mode()) {
-      gate_weights_[CI].MatrixDotVector(source_.i(t), temp_lines[CI]);
+      gate_product(CI, t, temp_lines[CI]);
     } else {
       gate_weights_[CI].MatrixDotVector(curr_input, temp_lines[CI]);
     }
@@ -408,7 +567,7 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     SECTION_IF_OPENMP
     // Input Gates.
     if (source_.int_mode()) {
-      gate_weights_[GI].MatrixDotVector(source_.i(t), temp_lines[GI]);
+      gate_product(GI, t, temp_lines[GI]);
     } else {
       gate_weights_[GI].MatrixDotVector(curr_input, temp_lines[GI]);
     }
@@ -417,7 +576,7 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     SECTION_IF_OPENMP
     // 1-D forget gates.
     if (source_.int_mode()) {
-      gate_weights_[GF1].MatrixDotVector(source_.i(t), temp_lines[GF1]);
+      gate_product(GF1, t, temp_lines[GF1]);
     } else {
       gate_weights_[GF1].MatrixDotVector(curr_input, temp_lines[GF1]);
     }
@@ -436,7 +595,7 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     SECTION_IF_OPENMP
     // Output gates.
     if (source_.int_mode()) {
-      gate_weights_[GO].MatrixDotVector(source_.i(t), temp_lines[GO]);
+      gate_product(GO, t, temp_lines[GO]);
     } else {
       gate_weights_[GO].MatrixDotVector(curr_input, temp_lines[GO]);
     }

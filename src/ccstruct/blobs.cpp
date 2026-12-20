@@ -45,7 +45,8 @@
 #include "helpers.h"
 
 #include <algorithm>
-#include <cstdint>    // for INT16_MAX, int8_t
+#include <cinttypes>  // for PRId64
+#include <cstdint>    // for INT16_MAX, int64_t, int8_t
 
 namespace tesseract {
 
@@ -86,10 +87,13 @@ static void cutline(       // recursive refine
   int vlen;         // approx length of vecsum
   TPOINT vec;       // accumulated vector
   EDGEPT *maxpoint; // worst point
-  int maxperp;      // max deviation
-  int perp;         // perp distance
-  int ptcount;      // no of points
-  int squaresum;    // sum of perps
+  // The squared deviations and their sum need 64 bits. A deviation is the
+  // cross product of two vectors in the outline, so it can be as large as
+  // twice the area of the bounding box of the outline.
+  int64_t maxperp;   // max deviation
+  int64_t perp;      // perp distance
+  int ptcount;       // no of points
+  int64_t squaresum; // sum of perps
 
   edge = first; // start of line
   if (edge->next == last) {
@@ -126,7 +130,7 @@ static void cutline(       // recursive refine
     squaresum += perp; // sum squares
     ptcount++;         // count points
     if (poly_debug) {
-      tprintf("Cutline:Final perp=%d\n", perp);
+      tprintf("Cutline:Final perp=%" PRId64 "\n", perp);
     }
     if (perp > maxperp) {
       maxperp = perp;
@@ -160,7 +164,8 @@ static void cutline(       // recursive refine
             maxperp / 256.0, maxperp * 200.0 / area, perp / 256.0,
             perp * 300.0 / area);
   }
-  if (maxperp * par1 >= 10 * area || perp * par2 >= 10 * area || vlen >= 126) {
+  const int64_t limit = 10 * static_cast<int64_t>(area);
+  if (maxperp * par1 >= limit || perp * par2 >= limit || vlen >= 126) {
     maxpoint->fixed = true;
     // partitions
     cutline(first, maxpoint, area);
@@ -275,12 +280,10 @@ static void fix2(  // polygonal approx
     EDGEPT *start, // loop to approximate
     int area) {
   EDGEPT *edgept; // current point
-  EDGEPT *edgept1;
   EDGEPT *loopstart; // modified start of loop
   EDGEPT *linestart; // start of line segment
   int fixed_count;   // no of fixed points
   int8_t dir;
-  int d01, d12, d23, gapmin;
   TPOINT d01vec, d12vec, d23vec;
   EDGEPT *edgefix, *startfix;
   EDGEPT *edgefix0, *edgefix1, *edgefix2, *edgefix3;
@@ -347,7 +350,7 @@ static void fix2(  // polygonal approx
         ((edgept->runlength >= 8) &&
          ((edgept->dir == 2) || (edgept->dir == 6)))) {
       edgept->fixed = true;
-      edgept1 = edgept->next;
+      EDGEPT *edgept1 = edgept->next;
       edgept1->fixed = true;
     }
     edgept = edgept->next;
@@ -378,7 +381,9 @@ static void fix2(  // polygonal approx
     area = 450;
   }
 
-  gapmin = area * fixed_dist * fixed_dist / 44000;
+  // The product needs 64 bits for outlines which are larger than 2317 pixels.
+  int gapmin = static_cast<int>(static_cast<int64_t>(area) * fixed_dist *
+                                fixed_dist / 44000);
 
   edgept = start;
   fixed_count = 0;
@@ -418,7 +423,7 @@ static void fix2(  // polygonal approx
       break; // already too few
     }
     d12vec.diff(edgefix1->pos, edgefix2->pos);
-    d12 = d12vec.length2();
+    int d12 = d12vec.length2();
     // TODO(rays) investigate this change:
     // Only unfix a point if it is part of a low-curvature section
     // of outline and the total angle change of the outlines is
@@ -426,9 +431,9 @@ static void fix2(  // polygonal approx
     // if (d12 <= gapmin && edgefix0->vec.dot(edgefix2->vec) > 0) {
     if (d12 <= gapmin) {
       d01vec.diff(edgefix0->pos, edgefix1->pos);
-      d01 = d01vec.length2();
+      int d01 = d01vec.length2();
       d23vec.diff(edgefix2->pos, edgefix3->pos);
-      d23 = d23vec.length2();
+      int d23 = d23vec.length2();
       if (d01 > d23) {
         edgefix2->fixed = false;
         fixed_count--;
@@ -466,7 +471,6 @@ static EDGEPT *poly2( // second poly
   EDGEPT *edgept;    // current outline point
   EDGEPT *loopstart; // starting point
   EDGEPT *linestart; // start of line
-  int edgesum;       // correction count
 
   if (area < 1200) {
     area = 1200; // minimum value
@@ -490,6 +494,7 @@ static EDGEPT *poly2( // second poly
     loopstart = startpt; // or start of loop
   }
   if (loopstart) {
+    int edgesum; // correction count
     do {
       edgept = loopstart; // first to do
       do {

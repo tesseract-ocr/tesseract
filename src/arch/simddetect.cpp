@@ -18,11 +18,14 @@
 #ifdef HAVE_CONFIG_H
 #  include "config_auto.h" // for HAVE_AVX, ...
 #endif
+#include <cmath>   // for sqrt
 #include <cstdlib> // for getenv
 #include <numeric> // for std::inner_product
+#include <type_traits> // for std::is_same
 #include "dotproduct.h"
 #include "functions.h"     // for Tanh, Logistic
 #include "intsimdmatrix.h" // for IntSimdMatrix
+#include "intsimdmatrixi8mm.h" // for HAVE_NEON_I8MM
 #include "params.h"        // for STRING_VAR
 #include "simddetect.h"
 #include "tprintf.h" // for tprintf
@@ -67,12 +70,20 @@
 #  endif
 #endif
 
-#if defined(__aarch64__) && defined(__linux__) && \
-    !defined(__ARM_FEATURE_DOTPROD)
-// Needed for the detection of the NEON dot product instructions at runtime.
-#  include <sys/auxv.h>
+#if defined(__aarch64__)
+// Needed for the detection of the NEON dot product instructions and of i8mm
+// at runtime.
+#  if defined(__linux__) || defined(__FreeBSD__)
+#    include <sys/auxv.h>
+#  elif defined(__APPLE__)
+#    include <sys/sysctl.h>
+#  endif
+// Linux and FreeBSD use the same bits.
 #  if !defined(HWCAP_ASIMDDP)
 #    define HWCAP_ASIMDDP (1 << 20)
+#  endif
+#  if !defined(HWCAP2_I8MM)
+#    define HWCAP2_I8MM (1 << 13)
 #  endif
 #endif
 
@@ -111,6 +122,7 @@ CrossDotProductsFunction CrossDotProducts;
 VectorFunction TanhVector;
 VectorFunction LogisticVector;
 FloatToInt8Function FloatToInt8Vector;
+AdamUpdateFunction AdamUpdate;
 
 static STRING_VAR(dotproduct, "auto", "Function used for calculation of dot product");
 
@@ -143,7 +155,11 @@ static const SIMDDetect &detector_init = SIMDDetect::GetDetector();
 bool SIMDDetect::neon_available_ = true;
 // If true, then the NEON dot product instructions have been detected.
 bool SIMDDetect::neon_dotprod_available_;
+// If true, then i8mm has been detected.
+bool SIMDDetect::i8mm_available_;
 #elif defined(HAVE_NEON)
+// i8mm is only used for ARM64.
+bool SIMDDetect::i8mm_available_;
 // If true, then Neon has been detected.
 bool SIMDDetect::neon_available_;
 // The NEON dot product instructions are only used for ARMv8.
@@ -156,6 +172,7 @@ bool SIMDDetect::avx_available_;
 bool SIMDDetect::avx2_available_;
 bool SIMDDetect::avx512F_available_;
 bool SIMDDetect::avx512BW_available_;
+bool SIMDDetect::avx512VL_available_;
 bool SIMDDetect::avx512VNNI_available_;
 // If true, then FMA has been detected.
 bool SIMDDetect::fma_available_;
@@ -233,30 +250,59 @@ static void FloatToInt8VectorGeneric(int n, const TFloat *in, int8_t *out) {
   }
 }
 
+// Computes w[i] += sum[i] / (sqrt(sqsum[i]) + epsilon) for n values.
+// Note that sqrt is not std::sqrt: with most C++ libraries it is the function
+// for double, so the whole expression is calculated with double precision
+// also for float values. Compilers don't use SIMD instructions for this loop
+// unless they are allowed to ignore errno.
+static void AdamUpdateGeneric(int n, const TFloat *sum, const TFloat *sqsum,
+                              TFloat epsilon, TFloat *w) {
+  for (int i = 0; i < n; ++i) {
+    w[i] += sum[i] / (sqrt(sqsum[i]) + epsilon);
+  }
+}
+
+#if defined(FAST_FLOAT)
+// The optimized functions for the update with Adam calculate with double
+// precision. They only give the same results as the generic function (and
+// are only used) if that does so, too.
+[[maybe_unused]] static constexpr bool kAdamUpdateUsesDouble =
+    std::is_same<decltype(sqrt(TFloat())), double>::value;
+#endif
+
 static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr) {
   TanhVector = TanhVectorGeneric;
   LogisticVector = LogisticVectorGeneric;
   FloatToInt8Vector = FloatToInt8VectorGeneric;
+  AdamUpdate = AdamUpdateGeneric;
 #if defined(FAST_FLOAT) && defined(HAVE_AVX2)
   // The integer matrix for AVX2 is only selected for a CPU with AVX2.
   if (m == &IntSimdMatrix::intSimdMatrixAVX2) {
     TanhVector = TanhVectorAVX2;
     LogisticVector = LogisticVectorAVX2;
     FloatToInt8Vector = FloatToInt8VectorAVX2;
+    if (kAdamUpdateUsesDouble) {
+      AdamUpdate = AdamUpdateAVX2;
+    }
   }
 #endif
-#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64)
+#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
+    (defined(HAVE_NEON) || defined(__aarch64__))
   // The integer matrices for NEON are only selected for a CPU with NEON.
   if (m == &IntSimdMatrix::intSimdMatrixNEON ||
       m == &IntSimdMatrix::intSimdMatrixNEONDotProd) {
     TanhVector = TanhVectorNEON;
     LogisticVector = LogisticVectorNEON;
     FloatToInt8Vector = FloatToInt8VectorNEON;
+    if (kAdamUpdateUsesDouble) {
+      AdamUpdate = AdamUpdateNEON;
+    }
   }
 #endif
   RowDotProductsFunction rows = RowDotProductsGeneric;
   CrossDotProductsFunction cross = CrossDotProductsGeneric;
-#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64)
+#if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
+    (defined(HAVE_NEON) || defined(__aarch64__))
   if (f == DotProductNEON) {
     rows = RowDotProductsNEON;
     cross = CrossDotProductsNEON;
@@ -317,9 +363,20 @@ SIMDDetect::SIMDDetect() {
         // be used inside an if.
         __cpuid_count(7, 0, eax, ebx, ecx, edx);
         avx2_available_ = (ebx & 0x00000020) != 0;
-        avx512F_available_ = (ebx & 0x00010000) != 0;
-        avx512BW_available_ = (ebx & 0x40000000) != 0;
-        avx512VNNI_available_ = (ecx & 0x00000800) != 0;
+        // AVX512 also needs the opmask and ZMM state.
+#        if defined(__APPLE__)
+        // macOS enables that state for a thread when it executes its first
+        // AVX512 instruction, so it is normally not enabled here.
+        const bool avx512_state = true;
+#        else
+        const bool avx512_state = (xgetbv() & 0xe6) == 0xe6;
+#        endif
+        if (avx512_state) {
+          avx512F_available_ = (ebx & 0x00010000) != 0;
+          avx512BW_available_ = (ebx & 0x40000000) != 0;
+          avx512VL_available_ = (ebx & 0x80000000) != 0;
+          avx512VNNI_available_ = (ecx & 0x00000800) != 0;
+        }
       }
 #      endif
     }
@@ -348,9 +405,13 @@ SIMDDetect::SIMDDetect() {
       if (max_function_id >= 7) {
         __cpuid(cpuInfo, 7);
         avx2_available_ = (cpuInfo[1] & 0x00000020) != 0;
-        avx512F_available_ = (cpuInfo[1] & 0x00010000) != 0;
-        avx512BW_available_ = (cpuInfo[1] & 0x40000000) != 0;
-        avx512VNNI_available_ = (cpuInfo[2] & 0x00000800) != 0;
+        // AVX512 also needs the opmask and ZMM state.
+        if ((_xgetbv(0) & 0xe6) == 0xe6) {
+          avx512F_available_ = (cpuInfo[1] & 0x00010000) != 0;
+          avx512BW_available_ = (cpuInfo[1] & 0x40000000) != 0;
+          avx512VL_available_ = (cpuInfo[1] & 0x80000000) != 0;
+          avx512VNNI_available_ = (cpuInfo[2] & 0x00000800) != 0;
+        }
       }
 #      endif
     }
@@ -385,7 +446,36 @@ SIMDDetect::SIMDDetect() {
   neon_dotprod_available_ = true;
 #  elif defined(__linux__)
   neon_dotprod_available_ = (getauxval(AT_HWCAP) & HWCAP_ASIMDDP) != 0;
+#  elif defined(__FreeBSD__)
+  unsigned long dotprod_hwcap;
+  if (elf_aux_info(AT_HWCAP, &dotprod_hwcap, sizeof dotprod_hwcap) != 0) {
+    dotprod_hwcap = 0;
+  }
+  neon_dotprod_available_ = (dotprod_hwcap & HWCAP_ASIMDDP) != 0;
 #  endif
+#endif
+
+#if defined(HAVE_NEON_I8MM)
+#  if defined(__ARM_FEATURE_MATMUL_INT8)
+  // The code was built for a CPU with i8mm.
+  i8mm_available_ = true;
+#  elif defined(__linux__)
+  i8mm_available_ = (getauxval(AT_HWCAP2) & HWCAP2_I8MM) != 0;
+#  elif defined(__FreeBSD__) && defined(AT_HWCAP2)
+  unsigned long i8mm_hwcap2;
+  if (elf_aux_info(AT_HWCAP2, &i8mm_hwcap2, sizeof i8mm_hwcap2) != 0) {
+    i8mm_hwcap2 = 0;
+  }
+  i8mm_available_ = (i8mm_hwcap2 & HWCAP2_I8MM) != 0;
+#  elif defined(__APPLE__)
+  int i8mm = 0;
+  size_t i8mm_size = sizeof i8mm;
+  i8mm_available_ = sysctlbyname("hw.optional.arm.FEAT_I8MM", &i8mm, &i8mm_size,
+                                 nullptr, 0) == 0 &&
+                    i8mm != 0;
+#  endif
+  // The i8mm code is used together with the NEON dot product kernel.
+  i8mm_available_ = i8mm_available_ && neon_dotprod_available_;
 #endif
 
 #if defined(HAVE_RVV)
@@ -449,7 +539,10 @@ void SIMDDetect::Update() {
   (void)GetDetector();
   // Select code for calculation of dot product based on the
   // value of the config variable if that value is not empty.
-  const char *dotproduct_method = "generic";
+  // This function is called for each model which is loaded, so the variable
+  // must keep a value which selects the same code again. An unsupported value
+  // is ignored like "auto".
+  const char *dotproduct_method = "auto";
   if (dotproduct == "auto") {
     // Automatic detection. Nothing to be done.
   } else if (dotproduct == "generic") {
@@ -487,6 +580,7 @@ void SIMDDetect::Update() {
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
   } else if (dotproduct == "accelerate") {
     SetDotProduct(DotProductAccelerate, IntSimdMatrix::intSimdMatrix);
+    dotproduct_method = "accelerate";
 #endif
 #if defined(HAVE_NEON) || defined(__aarch64__)
   } else if (dotproduct == "neon" && neon_available_) {

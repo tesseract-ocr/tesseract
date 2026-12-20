@@ -320,7 +320,8 @@ public:
   void ComputeIntCharNormArray(const FEATURE_STRUCT &norm_feature, uint8_t *char_norm_array);
   void ComputeIntFeatures(FEATURE_SET Features, INT_FEATURE_ARRAY &IntFeatures);
   /* intproto.cpp *************************************************************/
-  INT_TEMPLATES_STRUCT *ReadIntTemplates(TFile *fp);
+  INT_TEMPLATES_STRUCT *ReadIntTemplates(TFile *fp, bool install_font_tables,
+                                         std::vector<int> *font_id_map = nullptr);
   void WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates, const UNICHARSET &target_unicharset);
   CLASS_ID GetClassToDebug(const char *Prompt, bool *adaptive_on, bool *pretrained_on,
                            int *shape_id);
@@ -454,6 +455,9 @@ protected:
   // mean an index to the shape_table_ and the choices returned are *all* the
   // shape_table_ entries at that index.
   ShapeTable *shape_table_ = nullptr;
+  // Maximum number of unichars over all shapes of shape_table_, computed once
+  // when the shape_table_ is loaded, as it is needed for each classified blob.
+  int shape_table_max_unichars_ = 0;
 
 private:
   // The currently active static classifier.

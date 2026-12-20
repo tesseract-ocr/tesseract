@@ -531,6 +531,12 @@ void BaselineBlock::SetupBlockParameters() const {
     // Where was block_line_spacing set before?
     float min_spacing =
         std::min(block_->line_spacing, static_cast<float>(line_spacing_));
+    // The measured spacing can be arbitrarily close to 0, e.g. if two
+    // baselines cross, and it is used even if the spacing model was rejected.
+    // Like compute_row_stats, don't let it reduce line_size to less than the
+    // minimum credible x-height.
+    min_spacing =
+        std::max(min_spacing, static_cast<float>(textord_min_xheight));
     if (min_spacing < block_->line_size) {
       block_->line_size = min_spacing;
     }
@@ -576,7 +582,6 @@ void BaselineBlock::PrepareForSplineFitting(ICOORD page_tr, bool remove_noise) {
 void BaselineBlock::FitBaselineSplines(bool enable_splines,
                                        bool show_final_rows, Textord *textord) {
   double gradient = tan(skew_angle_);
-  FCOORD rotation(1.0f, 0.0f);
 
   if (enable_splines) {
     textord->make_spline_rows(block_, gradient, show_final_rows);

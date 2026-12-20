@@ -15,6 +15,10 @@
 // limitations under the License.
 ///////////////////////////////////////////////////////////////////////
 
+#ifdef HAVE_CONFIG_H
+#  include "config_auto.h" // for HAVE_AVX2, HAVE_AVX512VNNI
+#endif
+
 #include "weightmatrix.h"
 
 #include <algorithm> // for std::min
@@ -22,6 +26,7 @@
 #include <cfloat>    // for FLT_MAX
 #include <cstring>   // for std::memcpy
 #include "intsimdmatrix.h"
+#include "intsimdmatrixi8mm.h"
 #include "simddetect.h" // for RowDotProducts, CrossDotProducts
 #include "statistc.h"
 #include "tprintf.h"    // forTFloat
@@ -112,6 +117,11 @@ static bool Serialize(TFile *fp, const GENERIC_2D_ARRAY<TFloat> &tfloat_array) {
 #endif
 }
 
+// Returns true if both arrays have the same dimensions.
+static bool SameSize(const GENERIC_2D_ARRAY<TFloat> &a, const GENERIC_2D_ARRAY<TFloat> &b) {
+  return a.dim1() == b.dim1() && a.dim2() == b.dim2();
+}
+
 // Computes matrix.vector v = Wu.
 // u is of size W.dim2() - add_bias_fwd and the output v is of size
 // W.dim1() - skip_bias_back.
@@ -155,6 +165,7 @@ TransposedArray::~TransposedArray() = default;
 int WeightMatrix::InitWeightsFloat(int no, int ni, bool use_adam, float weight_range,
                                    TRand *randomizer) {
   int_mode_ = false;
+  float_from_int_ = false;
   wf_.Resize(no, ni, 0.0);
   if (randomizer != nullptr) {
     for (int i = 0; i < no; ++i) {
@@ -206,6 +217,7 @@ int WeightMatrix::RemapOutputs(const std::vector<int> &code_map) {
 // Store a multiplicative scale factor (as a TFloat) that will reproduce
 // the original value, subject to rounding errors.
 void WeightMatrix::ConvertToInt() {
+  float_from_int_ = false;
   wi_.ResizeNoInit(wf_.dim1(), wf_.dim2());
   scales_.reserve(wi_.dim1());
   int dim2 = wi_.dim2();
@@ -230,9 +242,10 @@ void WeightMatrix::ConvertToInt() {
   }
   wf_.Resize(1, 1, 0.0);
   int_mode_ = true;
-  if (IntSimdMatrix::intSimdMatrix) {
+  shaped_simd_ = IntSimdMatrix::intSimdMatrix;
+  if (shaped_simd_) {
     int32_t rounded_num_out;
-    IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+    shaped_simd_->Init(wi_, shaped_w_, rounded_num_out);
     scales_.resize(rounded_num_out);
   }
 }
@@ -303,6 +316,7 @@ bool WeightMatrix::Serialize(bool training, TFile *fp) const {
 // Reads from the given file. Returns false in case of error.
 
 bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
+  float_from_int_ = false;
   uint8_t mode;
   if (!fp->DeSerialize(&mode)) {
     return false;
@@ -372,9 +386,10 @@ bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
       scale /= INT8_MAX;
     }
 #endif
-    if (IntSimdMatrix::intSimdMatrix) {
+    shaped_simd_ = IntSimdMatrix::intSimdMatrix;
+    if (shaped_simd_) {
       int32_t rounded_num_out;
-      IntSimdMatrix::intSimdMatrix->Init(wi_, shaped_w_, rounded_num_out);
+      shaped_simd_->Init(wi_, shaped_w_, rounded_num_out);
       scales_.resize(rounded_num_out);
     }
   } else {
@@ -383,11 +398,14 @@ bool WeightMatrix::DeSerialize(bool training, TFile *fp) {
     }
     if (training) {
       InitBackward();
-      if (!tesseract::DeSerialize(fp, updates_)) {
+      // Update() combines the arrays with dw_, which has the size of the
+      // weights, and reads beyond its end if one of them is larger. So reject
+      // a corrupt checkpoint with arrays of a different size.
+      if (!tesseract::DeSerialize(fp, updates_) || !SameSize(updates_, wf_)) {
         return false;
       }
       if (use_adam_) {
-        if (!tesseract::DeSerialize(fp, dw_sq_sum_)) {
+        if (!tesseract::DeSerialize(fp, dw_sq_sum_) || !SameSize(dw_sq_sum_, wf_)) {
           return false;
         }
       }
@@ -457,6 +475,10 @@ bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
       return false;
     }
     FloatToDouble(float_array, updates_);
+    // See DeSerialize.
+    if (!int_mode_ && !SameSize(updates_, wf_)) {
+      return false;
+    }
     // Errs was only used in int training, which is now dead.
     if (!float_array.DeSerialize(fp)) {
       return false;
@@ -472,18 +494,94 @@ bool WeightMatrix::DeSerializeOld([[maybe_unused]] bool training,
 // implement the bias, but it doesn't actually have it.
 // Asserts that the call matches what we have.
 void WeightMatrix::MatrixDotVector(const TFloat *u, TFloat *v) const {
-  assert(!int_mode_);
+  // In int mode this needs the float copy of the weights, see
+  // InitFloatFromInt.
+  assert(!int_mode_ || float_from_int_);
   MatrixDotVectorInternal(wf_, true, false, u, v);
+}
+
+// Makes a float copy of the int weights, so that MatrixDotVector can also be
+// used with a float input. The result is the same as for an int8 input of
+// INT8_MAX * u. Does nothing if the copy exists or if not in int mode.
+void WeightMatrix::InitFloatFromInt() {
+  if (!int_mode_ || float_from_int_) {
+    return;
+  }
+  float_from_int_ = true;
+  int dim1 = wi_.dim1();
+  int dim2 = wi_.dim2();
+  wf_.ResizeNoInit(dim1, dim2);
+  for (int i = 0; i < dim1; ++i) {
+    const int8_t *i_line = wi_[i];
+    TFloat *f_line = wf_[i];
+    // scales_ includes a factor 1 / INT8_MAX for the int8 input.
+    TFloat scale = scales_[i] * INT8_MAX;
+    for (int j = 0; j < dim2; ++j) {
+      f_line[j] = i_line[j] * scale;
+    }
+  }
 }
 
 void WeightMatrix::MatrixDotVector(const int8_t *u, TFloat *v) const {
   assert(int_mode_);
-  if (IntSimdMatrix::intSimdMatrix) {
-    IntSimdMatrix::intSimdMatrix->matrixDotVectorFunction(wi_.dim1(), wi_.dim2(), &shaped_w_[0],
-                                                          &scales_[0], u, v);
+  // shaped_w_ and the size of scales_ only fit the implementation which
+  // reshaped the weights. SIMDDetect::Update() can select a different one
+  // after the weights were loaded, and then the generic code is used.
+  const IntSimdMatrix *simd = IntSimdMatrix::intSimdMatrix;
+  if (simd != nullptr && simd == shaped_simd_) {
+    simd->matrixDotVectorFunction(wi_.dim1(), wi_.dim2(), &shaped_w_[0], &scales_[0], u, v);
   } else {
     IntSimdMatrix::MatrixDotVector(wi_, scales_, u, v);
   }
+}
+
+int WeightMatrix::SplitInputsPerBlock() {
+#if defined(__aarch64__)
+  // The sums need the int8 matrix multiply instructions, the rest of the
+  // product the weight layout of the NEON dot product kernel.
+  if (SIMDDetect::IsI8MMAvailable() &&
+      IntSimdMatrix::intSimdMatrix == &IntSimdMatrix::intSimdMatrixNEONDotProd) {
+    return kI8MMInputsPerBlock;
+  }
+#elif defined(HAVE_AVX2) && defined(HAVE_AVX512VNNI)
+  // The split uses VPDPBUSD with the weight layout of the AVX2 kernel.
+  if (SIMDDetect::IsAVX512VNNIAvailable() &&
+      SIMDDetect::IsAVX512VLAvailable() &&
+      IntSimdMatrix::intSimdMatrix == &IntSimdMatrix::intSimdMatrixAVX2) {
+    return IntSimdMatrix::intSimdMatrixAVX2.num_inputs_per_group_;
+  }
+#endif
+  return 0;
+}
+
+void WeightMatrix::InputSums(int in_blocks, const int8_t *u, int u_stride,
+                             int num_t, int32_t *out, int out_stride) const {
+  assert(int_mode_);
+#if defined(HAVE_NEON_I8MM)
+  InputSumsI8MM(wi_.dim1(), wi_.dim2(), &shaped_w_[0], in_blocks, u, u_stride,
+                num_t, out, out_stride);
+#elif defined(HAVE_AVX2) && defined(HAVE_AVX512VNNI) && !defined(__aarch64__)
+  InputSumsAVX512VNNI(wi_.dim1(), wi_.dim2(), &shaped_w_[0], in_blocks, u,
+                      u_stride, num_t, out, out_stride);
+#else
+  // Never called: SplitInputsPerBlock() is 0.
+  assert(false);
+#endif
+}
+
+void WeightMatrix::MatrixDotVectorWithSums(int in_blocks, const int32_t *pre,
+                                           const int8_t *u, TFloat *v) const {
+  assert(int_mode_);
+#if defined(__aarch64__)
+  MatrixDotVectorWithSumsNEON(wi_.dim1(), wi_.dim2(), &shaped_w_[0],
+                              &scales_[0], in_blocks, pre, u, v);
+#elif defined(HAVE_AVX2) && defined(HAVE_AVX512VNNI)
+  MatrixDotVectorWithSumsAVX512VNNI(wi_.dim1(), wi_.dim2(), &shaped_w_[0],
+                                    &scales_[0], in_blocks, pre, u, v);
+#else
+  // Never called: SplitInputsPerBlock() is 0.
+  assert(false);
+#endif
 }
 
 // MatrixDotVector for peep weights, MultiplyAccumulate adds the
@@ -559,7 +657,8 @@ void WeightMatrix::Update(float learning_rate, float momentum, float adam_beta, 
     dw_ *= learning_rate * (1.0f - momentum);
     updates_ *= momentum;
     updates_ += dw_;
-    wf_.AdamUpdate(updates_, dw_sq_sum_, learning_rate * kAdamEpsilon);
+    AdamUpdate(wf_.num_elements(), updates_[0], dw_sq_sum_[0],
+               learning_rate * kAdamEpsilon, wf_[0]);
   } else {
     dw_ *= learning_rate;
     updates_ += dw_;

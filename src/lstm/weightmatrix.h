@@ -139,9 +139,25 @@ public:
   // u is of size W.dim2() - 1 and the output v is of size W.dim1().
   // u is imagined to have an extra element at the end with value 1, to
   // implement the bias, but it doesn't actually have it.
-  // Asserts that the call matches what we have.
+  // Asserts that the call matches what we have. The float version can also
+  // be used in int mode after a call of InitFloatFromInt.
   void MatrixDotVector(const TFloat *u, TFloat *v) const;
+  // Makes a float copy of the int weights for MatrixDotVector with a float
+  // input.
+  void InitFloatFromInt();
   void MatrixDotVector(const int8_t *u, TFloat *v) const;
+  // Split of the int8 MatrixDotVector (see intsimdmatrixi8mm.h for aarch64
+  // and intsimdmatrix.h for AVX512-VNNI): InputSums computes the int32 sums
+  // of the inputs of the first in_blocks blocks of inputs for num_t vectors
+  // u + t * u_stride, MatrixDotVectorWithSums completes the product for one
+  // vector. The results are the same as those of MatrixDotVector.
+  // Returns the number of inputs in a block for the selected SIMD code, or 0
+  // if it has no split. The other functions must not be called in that case.
+  static int SplitInputsPerBlock();
+  void InputSums(int in_blocks, const int8_t *u, int u_stride, int num_t,
+                 int32_t *out, int out_stride) const;
+  void MatrixDotVectorWithSums(int in_blocks, const int32_t *pre,
+                               const int8_t *u, TFloat *v) const;
   // MatrixDotVector for peep weights, MultiplyAccumulate adds the
   // component-wise products of *this[0] and v to inout.
   void MultiplyAccumulate(const TFloat *v, TFloat *inout);
@@ -175,6 +191,8 @@ private:
   TransposedArray wf_t_;
   // Which of wf_ and wi_ are we actually using.
   bool int_mode_;
+  // True if wf_ is a float copy of wi_ (see InitFloatFromInt).
+  bool float_from_int_ = false;
   // True if we are running adam in this weight matrix.
   bool use_adam_;
   // If we are using wi_, then scales_ is a factor to restore the row product
@@ -189,6 +207,9 @@ private:
   GENERIC_2D_ARRAY<TFloat> dw_sq_sum_;
   // The weights matrix reorganized in whatever way suits this instance.
   std::vector<int8_t> shaped_w_;
+  // The SIMD implementation which shaped_w_ was reorganized for (nullptr if
+  // none). shaped_w_ must not be used with any other implementation.
+  const IntSimdMatrix *shaped_simd_ = nullptr;
 };
 
 } // namespace tesseract.

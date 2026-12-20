@@ -121,6 +121,9 @@ static void PrintVersionInfo() {
   if (tesseract::SIMDDetect::IsAVX512FAvailable()) {
     printf(" Found AVX512F\n");
   }
+  if (tesseract::SIMDDetect::IsAVX512VLAvailable()) {
+    printf(" Found AVX512VL\n");
+  }
   if (tesseract::SIMDDetect::IsAVX512VNNIAvailable()) {
     printf(" Found AVX512VNNI\n");
   }
@@ -717,9 +720,6 @@ static int main1(int argc, char **argv) {
 
   const int init_failed = api.Init(datapath, lang, enginemode, &(argv[arg_i]), argc - arg_i,
                                    &vars_vec, &vars_values, false);
-
-  // SIMD settings might be overridden by config variable.
-  tesseract::SIMDDetect::Update();
 
   if (list_langs) {
     PrintLangsList(api);

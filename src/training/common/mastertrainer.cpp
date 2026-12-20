@@ -23,6 +23,7 @@
 
 #include <cmath>
 #include <ctime>
+#include <set>
 #include "boxread.h"
 #include "classify.h"
 #include "errorcounter.h"
@@ -225,6 +226,8 @@ void MasterTrainer::AddSample(bool verification, const char *unichar,
 // is used as an offset for page numbers in the samples.
 void MasterTrainer::LoadPageImages(const char *filename) {
   size_t offset = 0;
+  // Offsets of the image file directories which were already read.
+  std::set<size_t> seen_offsets;
   int page;
   Image pix;
   for (page = 0;; page++) {
@@ -234,6 +237,12 @@ void MasterTrainer::LoadPageImages(const char *filename) {
     }
     page_images_.push_back(pix);
     if (!offset) {
+      break;
+    }
+    // The offset comes from the file: a repeated one would loop forever,
+    // so treat a cyclic chain of pages as the end of the document.
+    if (!seen_offsets.insert(offset).second) {
+      tprintf("Warning, TIFF file %s has a cyclic chain of pages\n", filename);
       break;
     }
   }
@@ -990,16 +999,16 @@ void MasterTrainer::ReplaceFragmentedSamples() {
 const float kInfiniteDist = 999.0f;
 void MasterTrainer::ClusterShapes(int min_shapes, int max_shape_unichars,
                                   float max_dist, ShapeTable *shapes) {
-  int num_shapes = shapes->NumShapes();
+  auto num_shapes = shapes->NumShapes();
   int max_merges = num_shapes - min_shapes;
   // TODO: avoid new / delete.
   auto *shape_dists = new std::vector<ShapeDist>[num_shapes];
   float min_dist = kInfiniteDist;
-  int min_s1 = 0;
-  int min_s2 = 0;
+  unsigned min_s1 = 0;
+  unsigned min_s2 = 0;
   tprintf("Computing shape distances...");
-  for (int s1 = 0; s1 < num_shapes; ++s1) {
-    for (int s2 = s1 + 1; s2 < num_shapes; ++s2) {
+  for (unsigned s1 = 0; s1 < num_shapes; ++s1) {
+    for (unsigned s2 = s1 + 1; s2 < num_shapes; ++s2) {
       ShapeDist dist(s1, s2, ShapeDistance(*shapes, s1, s2));
       shape_dists[s1].push_back(dist);
       if (dist.distance < min_dist) {
@@ -1008,7 +1017,7 @@ void MasterTrainer::ClusterShapes(int min_shapes, int max_shape_unichars,
         min_s2 = s2;
       }
     }
-    tprintf(" %d", s1);
+    tprintf(" %u", s1);
   }
   tprintf("\n");
   int num_merged = 0;
@@ -1017,34 +1026,34 @@ void MasterTrainer::ClusterShapes(int min_shapes, int max_shape_unichars,
     int num_unichars = shapes->MergedUnicharCount(min_s1, min_s2);
     shape_dists[min_s1][min_s2 - min_s1 - 1].distance = kInfiniteDist;
     if (num_unichars > max_shape_unichars) {
-      tprintf("Merge of %d and %d with %d would exceed max of %d unichars\n",
+      tprintf("Merge of %u and %u with %d would exceed max of %d unichars\n",
               min_s1, min_s2, num_unichars, max_shape_unichars);
     } else {
       shapes->MergeShapes(min_s1, min_s2);
       shape_dists[min_s2].clear();
       ++num_merged;
 
-      for (int s = 0; s < min_s1; ++s) {
+      for (unsigned s = 0; s < min_s1; ++s) {
         if (!shape_dists[s].empty()) {
           shape_dists[s][min_s1 - s - 1].distance =
               ShapeDistance(*shapes, s, min_s1);
           shape_dists[s][min_s2 - s - 1].distance = kInfiniteDist;
         }
       }
-      for (int s2 = min_s1 + 1; s2 < num_shapes; ++s2) {
+      for (unsigned s2 = min_s1 + 1; s2 < num_shapes; ++s2) {
         if (shape_dists[min_s1][s2 - min_s1 - 1].distance < kInfiniteDist) {
           shape_dists[min_s1][s2 - min_s1 - 1].distance =
               ShapeDistance(*shapes, min_s1, s2);
         }
       }
-      for (int s = min_s1 + 1; s < min_s2; ++s) {
+      for (unsigned s = min_s1 + 1; s < min_s2; ++s) {
         if (!shape_dists[s].empty()) {
           shape_dists[s][min_s2 - s - 1].distance = kInfiniteDist;
         }
       }
     }
     min_dist = kInfiniteDist;
-    for (int s1 = 0; s1 < num_shapes; ++s1) {
+    for (unsigned s1 = 0; s1 < num_shapes; ++s1) {
       for (unsigned i = 0; i < shape_dists[s1].size(); ++i) {
         if (shape_dists[s1][i].distance < min_dist) {
           min_dist = shape_dists[s1][i].distance;
@@ -1057,7 +1066,7 @@ void MasterTrainer::ClusterShapes(int min_shapes, int max_shape_unichars,
   tprintf("Stopped with %d merged, min dist %f\n", num_merged, min_dist);
   delete[] shape_dists;
   if (debug_level_ > 1) {
-    for (int s1 = 0; s1 < num_shapes; ++s1) {
+    for (unsigned s1 = 0; s1 < num_shapes; ++s1) {
       if (shapes->MasterDestinationIndex(s1) == s1) {
         tprintf("Master shape:%s\n", shapes->DebugStr(s1).c_str());
       }

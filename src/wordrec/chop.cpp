@@ -142,13 +142,12 @@ int Wordrec::angle_change(EDGEPT *point1, EDGEPT *point2, EDGEPT *point3) {
  */
 EDGEPT *Wordrec::pick_close_point(EDGEPT *critical_point, EDGEPT *vertical_point, int *best_dist) {
   EDGEPT *best_point = nullptr;
-  int this_distance;
   bool found_better;
 
   do {
     found_better = false;
 
-    this_distance = edgept_dist(critical_point, vertical_point);
+    int this_distance = edgept_dist(critical_point, vertical_point);
     if (this_distance <= *best_dist) {
       if (!(same_point(critical_point->pos, vertical_point->pos) ||
             same_point(critical_point->pos, vertical_point->next->pos) ||

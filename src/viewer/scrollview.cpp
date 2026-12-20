@@ -97,20 +97,29 @@ void ScrollView::MessageReceiver() {
     // The new event we create.
     std::unique_ptr<SVEvent> cur(new SVEvent);
     // The ID of the corresponding window.
-    int window_id;
+    int window_id = 0;
 
-    int ev_type;
+    int ev_type = 0;
 
-    int n;
+    int n = -1;
     // Fill the new SVEvent properly.
-    sscanf(message, "%d,%d,%d,%d,%d,%d,%d,%n", &window_id, &ev_type, &cur->x, &cur->y, &cur->x_size,
-           &cur->y_size, &cur->command_id, &n);
-    char *p = (message + n);
+    // n is only set if the whole format matches. Ignore any other message
+    // and any message with an event type which is not known.
+    bool valid = sscanf(message, "%d,%d,%d,%d,%d,%d,%d,%n", &window_id, &ev_type, &cur->x,
+                        &cur->y, &cur->x_size, &cur->y_size, &cur->command_id, &n) == 7 &&
+                 n >= 0 && ev_type >= 0 && ev_type < SVET_COUNT;
+    const char *p = valid ? message + n : "";
 
     svmap_mu->lock();
-    cur->window = svmap[window_id];
+    if (valid) {
+      auto it = svmap.find(window_id);
+      valid = it != svmap.end() && it->second != nullptr;
+      if (valid) {
+        cur->window = it->second;
+      }
+    }
 
-    if (cur->window != nullptr) {
+    if (valid) {
       auto length = strlen(p);
       cur->parameter = std::string(p, length);
       if (length > 0 && cur->parameter.back() == '\n') { // remove the last \n

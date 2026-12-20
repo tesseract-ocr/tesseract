@@ -191,6 +191,10 @@ public:
   int code_range() const {
     return code_range_;
   }
+  // Returns the number of unichar-ids which have a code.
+  size_t size() const {
+    return encoder_.size();
+  }
 
   // Encodes a single unichar_id. Returns the length of the code, (or zero if
   // invalid input), and the encoding itself in code.

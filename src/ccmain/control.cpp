@@ -25,8 +25,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint> // for int16_t, int32_t
-#include <cstdio>  // for fclose, fopen, FILE
 #include <ctime>   // for clock
+#include <memory>  // for std::make_unique
 #include <utility> // for std::pair
 #include <vector>  // for std::vector
 #include "control.h"
@@ -48,7 +48,6 @@
 #include "tessvars.h"
 #include "werdit.h"
 
-const char *const kBackUpConfigFile = "tempconfigdata.config";
 #ifndef DISABLED_LEGACY_ENGINE
 // Min believable x-height for any text when refitting as a fraction of
 // original x-height
@@ -114,9 +113,6 @@ bool Tesseract::recog_interactive(PAGE_RES_IT *pr_it) {
 //   return true.
 // else
 //   If the word_box and target_word_box overlap or pass <= 1, return true.
-// Note that this function uses a fixed temporary file for storing the previous
-// configs, so it is neither thread-safe, nor process-safe, but the assumption
-// is that it will only be used for one debug window at a time.
 //
 // Since this function is used for debugging (and not to change OCR results)
 // set only debug params from the word config file.
@@ -124,21 +120,15 @@ bool Tesseract::ProcessTargetWord(const TBOX &word_box, const TBOX &target_word_
                                   const char *word_config, int pass) {
   if (word_config != nullptr) {
     if (word_box.major_overlap(target_word_box)) {
-      if (backup_config_file_ == nullptr) {
-        backup_config_file_ = kBackUpConfigFile;
-        FILE *config_fp = fopen(backup_config_file_, "wb");
-        if (config_fp == nullptr) {
-          tprintf("Error, failed to open file \"%s\"\n", backup_config_file_);
-        } else {
-          ParamUtils::PrintParams(config_fp, params());
-          fclose(config_fp);
-        }
+      if (backup_config_ == nullptr) {
+        backup_config_ = std::make_unique<ParamsBackup>();
+        ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_DEBUG_ONLY, params(), backup_config_.get());
         ParamUtils::ReadParamsFile(word_config, SET_PARAM_CONSTRAINT_DEBUG_ONLY, params());
       }
     } else {
-      if (backup_config_file_ != nullptr) {
-        ParamUtils::ReadParamsFile(backup_config_file_, SET_PARAM_CONSTRAINT_DEBUG_ONLY, params());
-        backup_config_file_ = nullptr;
+      if (backup_config_ != nullptr) {
+        ParamUtils::RestoreParams(*backup_config_);
+        backup_config_ = nullptr;
       }
     }
   } else if (pass > 1 && !word_box.major_overlap(target_word_box)) {
@@ -270,6 +260,19 @@ bool Tesseract::RecogAllWordsPassN(int pass_n, ETEXT_DESC *monitor, PAGE_RES_IT 
   return true;
 }
 
+// Removes the words without symbols, as these mess up the result iterators.
+// This is for a recognition which stops early and keeps its partial result.
+// Words of spaces stay: these are the fake results of the words which were
+// not recognized, and they still have their boxes.
+static void RemoveWordsWithoutSymbols(PAGE_RES_IT *pr_it) {
+  for (pr_it->restart_page(); pr_it->word() != nullptr; pr_it->forward()) {
+    const WERD_RES *word = pr_it->word();
+    if (word->best_choice == nullptr || word->best_choice->empty()) {
+      pr_it->DeleteCurrentWord();
+    }
+  }
+}
+
 #ifndef DISABLED_LEGACY_ENGINE
 // Starts fresh per-page budgets for the legacy engine: the seam-evaluation
 // budget (see choose_best_seam() in findseam.cpp, OSS-Fuzz issue
@@ -384,6 +387,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 1 word recognition.
     if (!RecogAllWordsPassN(1, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
     // Pass 1 post-processing.
@@ -424,6 +429,8 @@ bool Tesseract::recog_all_words(PAGE_RES *page_res, ETEXT_DESC *monitor,
     most_recently_used_ = this;
     // Run pass 2 word recognition.
     if (!RecogAllWordsPassN(2, monitor, &page_res_it, &words)) {
+      // A word without blobs got a fake result without symbols.
+      RemoveWordsWithoutSymbols(&page_res_it);
       return false;
     }
   }
@@ -701,21 +708,23 @@ void Tesseract::rejection_passes(PAGE_RES *page_res, ETEXT_DESC *monitor,
     page_res_it.forward();
   }
 
+  // A page can hold words but no characters (all blobs on the reject lists),
+  // so the ratios below must not be computed with char_count == 0.
   if (tessedit_debug_quality_metrics) {
+    const float char_count = (page_res->char_count > 0) ? page_res->char_count : 1;
     tprintf(
         "QUALITY: num_chs= %d  num_rejs= %d %5.3f blob_qual= %d %5.3f"
         " outline_errs= %d %5.3f char_qual= %d %5.3f good_ch_qual= %d %5.3f\n",
-        page_res->char_count, page_res->rej_count,
-        page_res->rej_count / static_cast<float>(page_res->char_count), stats_.doc_blob_quality,
-        stats_.doc_blob_quality / static_cast<float>(page_res->char_count), stats_.doc_outline_errs,
-        stats_.doc_outline_errs / static_cast<float>(page_res->char_count), stats_.doc_char_quality,
-        stats_.doc_char_quality / static_cast<float>(page_res->char_count),
-        stats_.doc_good_char_quality,
+        page_res->char_count, page_res->rej_count, page_res->rej_count / char_count,
+        stats_.doc_blob_quality, stats_.doc_blob_quality / char_count, stats_.doc_outline_errs,
+        stats_.doc_outline_errs / char_count, stats_.doc_char_quality,
+        stats_.doc_char_quality / char_count, stats_.doc_good_char_quality,
         (stats_.good_char_count > 0)
             ? (stats_.doc_good_char_quality / static_cast<float>(stats_.good_char_count))
             : 0.0);
   }
   bool good_quality_doc =
+      (page_res->char_count > 0) &&
       ((page_res->rej_count / static_cast<float>(page_res->char_count)) <= quality_rej_pc) &&
       (stats_.doc_blob_quality / static_cast<float>(page_res->char_count) >= quality_blob_pc) &&
       (stats_.doc_outline_errs / static_cast<float>(page_res->char_count) <= quality_outline_pc) &&
@@ -1828,7 +1837,6 @@ ACCEPTABLE_WERD_TYPE Tesseract::acceptable_word_string(const UNICHARSET &char_se
   int offset = 0;
   int leading_punct_count;
   int upper_count = 0;
-  int hyphen_pos = -1;
   ACCEPTABLE_WERD_TYPE word_type = AC_UNACCEPTABLE;
 
   if (strlen(lengths) > 20) {
@@ -1862,7 +1870,7 @@ Allow a single hyphen in a lower case word
 - don't trust upper case - I've seen several cases of "H" -> "I-I"
 */
     if (lengths[i] == 1 && s[offset] == '-') {
-      hyphen_pos = i;
+      int hyphen_pos = i;
       offset += lengths[i++];
       if (s[offset] != '\0') {
         while ((s[offset] != '\0') && char_set.get_islower(s + offset, lengths[i])) {
@@ -1908,20 +1916,21 @@ ACCEPTABLE_WERD_TYPE Tesseract::check_abbreviation(const UNICHARSET &char_set, c
                                                    ACCEPTABLE_WERD_TYPE word_type) {
   if (word_type == AC_UNACCEPTABLE) {
     /* Look for abbreviation string */
+    int i = 0;
     int offset = 0;
     if (s[0] != '\0' && char_set.get_isupper(s, lengths[0])) {
       word_type = AC_UC_ABBREV;
-      while (s[offset] != '\0' && char_set.get_isupper(s + offset, lengths[offset]) &&
-             lengths[offset + 1] == 1 && s[offset + lengths[offset]] == '.') {
-        offset += lengths[offset++];
-        offset += lengths[offset++];
+      while (s[offset] != '\0' && char_set.get_isupper(s + offset, lengths[i]) &&
+             lengths[i + 1] == 1 && s[offset + lengths[i]] == '.') {
+        offset += lengths[i++];
+        offset += lengths[i++];
       }
     } else if (s[0] != '\0' && char_set.get_islower(s, lengths[0])) {
       word_type = AC_LC_ABBREV;
-      while (s[offset] != '\0' && char_set.get_islower(s + offset, lengths[offset]) &&
-             lengths[offset + 1] == 1 && s[offset + lengths[offset]] == '.') {
-        offset += lengths[offset++];
-        offset += lengths[offset++];
+      while (s[offset] != '\0' && char_set.get_islower(s + offset, lengths[i]) &&
+             lengths[i + 1] == 1 && s[offset + lengths[i]] == '.') {
+        offset += lengths[i++];
+        offset += lengths[i++];
       }
     }
     if (s[offset] != '\0') {
@@ -1997,8 +2006,11 @@ bool Tesseract::check_debug_pt(WERD_RES *word, int location) {
       tprintf("\n");
       if (show_map_detail) {
         tprintf("\"%s\"\n", word->best_choice->unichar_string().c_str());
-        for (unsigned i = 0; word->best_choice->unichar_string()[i] != '\0'; i++) {
-          tprintf("**** \"%c\" ****\n", word->best_choice->unichar_string()[i]);
+        // The reject map has one entry per unichar, not per byte of the UTF-8 string.
+        for (unsigned i = 0; i < word->best_choice->length() && i < word->reject_map.length();
+             i++) {
+          tprintf("**** \"%s\" ****\n",
+                  word->best_choice->unicharset()->id_to_unichar(word->best_choice->unichar_id(i)));
           word->reject_map[i].full_print(debug_fp);
         }
       }

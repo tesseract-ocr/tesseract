@@ -51,7 +51,7 @@ static const ICOORD *dirtab = reinterpret_cast<const ICOORD *>(idirtab);
 DIR128::DIR128(     // from fcoord
     const FCOORD fc // vector to quantize
 ) {
-  int high, low, current; // binary search
+  int high, low; // binary search
 
   low = 0;
   if (fc.y() == 0) {
@@ -64,7 +64,7 @@ DIR128::DIR128(     // from fcoord
   }
   high = MODULUS;
   do {
-    current = (high + low) / 2;
+    int current = (high + low) / 2;
     if (dirtab[current] * fc >= 0) {
       low = current;
     } else {

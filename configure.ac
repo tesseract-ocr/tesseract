@@ -29,7 +29,7 @@ AM_INIT_AUTOMAKE([foreign subdir-objects nostdinc])
 # Define date of package, etc. Could be useful in auto-generated
 # documentation.
 PACKAGE_YEAR=2026
-PACKAGE_DATE="10/28"
+PACKAGE_DATE="12/19"
 
 abs_top_srcdir=`AS_DIRNAME([$0])`
 
@@ -93,6 +93,10 @@ case "${host_os}" in
         AM_CONDITIONAL([MINGW], true)
         AM_CONDITIONAL([ADD_RT], false)
         AC_SUBST([AM_LDFLAGS], ['-no-undefined'])
+        # The resource compiler is needed for the version resource.
+        AC_CHECK_TOOL([WINDRES], [windres])
+        AS_IF([test -z "$WINDRES"],
+              [AC_MSG_ERROR([windres is required for the Windows version resource])])
         ;;
     cygwin*)
         AM_CONDITIONAL([ADD_RT], false)
@@ -128,6 +132,7 @@ AX_CHECK_COMPILE_FLAG([-Werror=unused-command-line-argument], [WERROR=-Werror=un
 AM_CONDITIONAL([HAVE_AVX], false)
 AM_CONDITIONAL([HAVE_AVX2], false)
 AM_CONDITIONAL([HAVE_AVX512F], false)
+AM_CONDITIONAL([HAVE_AVX512VNNI], false)
 AM_CONDITIONAL([HAVE_FMA], false)
 AM_CONDITIONAL([HAVE_SSE4_1], false)
 AM_CONDITIONAL([HAVE_NEON], false)
@@ -153,6 +158,12 @@ case "${host_cpu}" in
     AM_CONDITIONAL([HAVE_AVX512F], $avx512f)
     if $avx512f; then
       AC_DEFINE([HAVE_AVX512F], [1], [Enable AVX512F instructions])
+    fi
+
+    AX_CHECK_COMPILE_FLAG([-mavx512vnni -mavx512vl], [avx512vnni=true], [avx512vnni=false], [$WERROR])
+    AM_CONDITIONAL([HAVE_AVX512VNNI], $avx512vnni)
+    if $avx512vnni; then
+      AC_DEFINE([HAVE_AVX512VNNI], [1], [Enable AVX512VNNI instructions])
     fi
 
     AX_CHECK_COMPILE_FLAG([-mfma], [fma=true], [fma=false], [$WERROR])

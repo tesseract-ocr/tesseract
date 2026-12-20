@@ -52,7 +52,6 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
                                   ParamsVectors *member_params) {
   char line[MAX_PATH]; // input line
   bool anyerr = false; // true if any error
-  bool foundit;        // found parameter
   char *valptr;        // value field
 
   while (fp->FGets(line, MAX_PATH) != nullptr) {
@@ -67,7 +66,8 @@ bool ParamUtils::ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,
           valptr++; // find end of blanks
         } while (*valptr == ' ' || *valptr == '\t');
       }
-      foundit = SetParam(line, valptr, constraint, member_params);
+      // found parameter
+      bool foundit = SetParam(line, valptr, constraint, member_params);
 
       if (!foundit) {
         anyerr = true; // had an error
@@ -185,6 +185,56 @@ void ParamUtils::PrintParams(FILE *fp, const ParamsVectors *member_params) {
     }
   }
   fprintf(fp, "%s", stream.str().c_str());
+}
+
+// Saves the current values of all global and member parameters which
+// satisfy the given constraint.
+void ParamUtils::SaveParams(SetParamConstraint constraint, const ParamsVectors *member_params,
+                            ParamsBackup *backup) {
+  backup->int_params.clear();
+  backup->bool_params.clear();
+  backup->string_params.clear();
+  backup->double_params.clear();
+  int num_iterations = (member_params == nullptr) ? 1 : 2;
+  for (int v = 0; v < num_iterations; ++v) {
+    const ParamsVectors *vec = (v == 0) ? GlobalParams() : member_params;
+    for (auto *param : vec->int_params) {
+      if (param->constraint_ok(constraint)) {
+        backup->int_params.emplace_back(param, static_cast<int32_t>(*param));
+      }
+    }
+    for (auto *param : vec->bool_params) {
+      if (param->constraint_ok(constraint)) {
+        backup->bool_params.emplace_back(param, bool(*param));
+      }
+    }
+    for (auto *param : vec->string_params) {
+      if (param->constraint_ok(constraint)) {
+        backup->string_params.emplace_back(param, param->c_str());
+      }
+    }
+    for (auto *param : vec->double_params) {
+      if (param->constraint_ok(constraint)) {
+        backup->double_params.emplace_back(param, static_cast<double>(*param));
+      }
+    }
+  }
+}
+
+// Restores the parameter values which were saved by SaveParams.
+void ParamUtils::RestoreParams(const ParamsBackup &backup) {
+  for (const auto &[param, value] : backup.int_params) {
+    param->set_value(value);
+  }
+  for (const auto &[param, value] : backup.bool_params) {
+    param->set_value(value);
+  }
+  for (const auto &[param, value] : backup.string_params) {
+    param->set_value(value);
+  }
+  for (const auto &[param, value] : backup.double_params) {
+    param->set_value(value);
+  }
 }
 
 // Resets all parameters back to default values;

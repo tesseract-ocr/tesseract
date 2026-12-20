@@ -28,6 +28,12 @@
 #include "include_gunit.h"
 
 #include "blobs.h"
+#include "coutln.h"   // for C_OUTLINE
+#include "mod128.h"   // for DIR128
+#include "stepblob.h" // for C_BLOB
+
+#include <memory> // for std::unique_ptr
+#include <vector> // for std::vector
 
 namespace tesseract {
 
@@ -119,6 +125,42 @@ TEST(EliminateDuplicateOutlinesTest, SameBoxDifferentCycleIsKept) {
   // Both cycles must remain intact.
   EXPECT_EQ(CycleSize(outline1->loop), 4);
   EXPECT_EQ(CycleSize(outline2->loop), 4);
+}
+
+// Returns the number of points of the polygonal approximation of an outline
+// which is a rectangle with a square bump in the middle of its right side.
+int PolygonSizeOfRectangleWithBump(int width, int height, int bump) {
+  // Directions of the steps of an outline.
+  const int kWest = 0, kSouth = 32, kEast = 64, kNorth = 96;
+  std::vector<DIR128> steps;
+  auto add_steps = [&steps](int dir, int count) {
+    steps.insert(steps.end(), count, DIR128(static_cast<int16_t>(dir)));
+  };
+  const int below = (height - bump) / 2;
+  add_steps(kEast, width);
+  add_steps(kNorth, below);
+  add_steps(kEast, bump);
+  add_steps(kNorth, bump);
+  add_steps(kWest, bump);
+  add_steps(kNorth, height - bump - below);
+  add_steps(kWest, width);
+  add_steps(kSouth, height);
+  // The blob takes the ownership of the outline.
+  C_BLOB blob(new C_OUTLINE(ICOORD(0, 0), &steps[0],
+                            static_cast<int16_t>(steps.size())));
+  std::unique_ptr<TBLOB> tblob(TBLOB::PolygonalCopy(false, &blob));
+  return CycleSize(tblob->outlines->loop);
+}
+
+// The polygonal approximation removes points which are close to each other.
+// The limit for that grows with the size of the outline, and its calculation
+// had a signed integer overflow for outlines which are larger than 2317
+// pixels. The limit was negative then, so no point was removed.
+TEST(PolygonalCopyTest, LargeOutlineLosesSmallBump) {
+  // A bump of 4 pixels is too small to be kept for outlines of this size.
+  EXPECT_EQ(PolygonSizeOfRectangleWithBump(10, 2000, 4), 4);
+  // 2400 * 2400 * 400 is more than INT32_MAX.
+  EXPECT_EQ(PolygonSizeOfRectangleWithBump(10, 2400, 4), 4);
 }
 
 } // namespace

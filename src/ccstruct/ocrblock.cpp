@@ -129,7 +129,6 @@ void BLOCK::compress() { // squash it up
 #define ROW_SPACING 5
 
   ROW_IT row_it(&rows);
-  ROW *row;
   ICOORD row_spacing(0, ROW_SPACING);
 
   ICOORDELT_IT icoordelt_it;
@@ -139,7 +138,7 @@ void BLOCK::compress() { // squash it up
   pdblk.box = TBOX(pdblk.box.topleft(), pdblk.box.topleft());
   pdblk.box.move_bottom_edge(ROW_SPACING);
   for (row_it.mark_cycle_pt(); !row_it.cycled_list(); row_it.forward()) {
-    row = row_it.data();
+    ROW *row = row_it.data();
     row->move(pdblk.box.botleft() - row_spacing - row->bounding_box().topleft());
     pdblk.box += row->bounding_box();
   }

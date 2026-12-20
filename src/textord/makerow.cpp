@@ -28,6 +28,7 @@
 #include "ccstruct.h"
 #include "detlinefit.h"
 #include "drawtord.h"
+#include "helpers.h" // for ClipToRange
 #include "oldbasel.h"
 #include "sortflts.h"
 #include "statistc.h"
@@ -169,6 +170,9 @@ static float MakeRowFromSubBlobs(TO_BLOCK *block, C_BLOB *blob, TO_ROW_IT *row_i
     // Correct direction as needed.
     blob->CheckInverseFlagAndDirection();
     auto *bbox = new BLOBNBOX(blob);
+    // The copy belongs to nobody else, so the BLOBNBOX has to delete it
+    // unless it is moved to a word later.
+    bbox->set_owns_cblob(true);
     bb_it.add_after_then_move(bbox);
   }
   // Now we can make a row from the blobs.
@@ -860,7 +864,16 @@ void compute_occupation_threshold( // project blobs
   int32_t min_occ;    // min in locality
   int32_t test_index; // for finding min
 
-  divisor = static_cast<int32_t>(ceil((low_window + high_window) / textord_occupancy_threshold));
+  // textord_occupancy_threshold can be set to any value by a config file.
+  // Keep the divisor in the positive range of int32_t to avoid an integer
+  // division by zero and a conversion which is out of range. A threshold
+  // which is not positive is handled like a very small one.
+  const double occupancy_threshold = textord_occupancy_threshold;
+  divisor = INT32_MAX;
+  if (occupancy_threshold > 0) {
+    divisor = static_cast<int32_t>(ClipToRange<double>(
+        ceil((low_window + high_window) / occupancy_threshold), 1, INT32_MAX));
+  }
   if (low_window + high_window < line_count) {
     for (sum = 0, high_index = 0; high_index < low_window; high_index++) {
       sum += occupation[high_index];
@@ -1165,7 +1178,7 @@ void compute_row_stats( // find lines
   float iqr;         // inter quartile range
   TO_ROW_IT row_it = block->get_rows();
   // number of rows
-  int16_t rowcount = row_it.length();
+  int32_t rowcount = row_it.length();
   // for choose nth
   std::vector<TO_ROW *> rows(rowcount);
   rowcount = 0;
@@ -1820,7 +1833,8 @@ void separate_underlines(TO_BLOCK *block,   // block to do
         ASSERT_HOST(blob->cblob() != nullptr);
         rotated_blob = crotate_cblob(blob->cblob(), blob_rotation);
         if (test_underline(testing_on && textord_show_final_rows, rotated_blob,
-                           static_cast<int16_t>(row->intercept()),
+                           static_cast<int16_t>(
+                               ClipToRange<float>(row->intercept(), -INT16_MAX, INT16_MAX)),
                            static_cast<int16_t>(block->line_size *
                                                 (tesseract::CCStruct::kXHeightFraction +
                                                  tesseract::CCStruct::kAscenderFraction / 2.0f)))) {
@@ -2291,7 +2305,7 @@ void assign_blobs_to_rows( // find lines
   float ycoord;                 // current y
   float top, bottom;            // of blob
   float g_length = 1.0f;        // from gradient
-  int16_t row_count;            // no of rows
+  int32_t row_count;            // no of rows
   int16_t left_x;               // left edge
   int16_t last_x;               // previous edge
   float block_skew;             // y delta

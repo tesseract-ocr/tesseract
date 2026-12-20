@@ -59,6 +59,14 @@ extern TESS_API VectorFunction LogisticVector;
 using FloatToInt8Function = void (*)(int n, const TFloat *in, int8_t *out);
 extern TESS_API FloatToInt8Function FloatToInt8Vector;
 
+// Function pointer for the update of n weights with Adam:
+// w[i] += sum[i] / (sqrt(sqsum[i]) + epsilon). All implementations give
+// exactly the same results.
+using AdamUpdateFunction = void (*)(int n, const TFloat *sum,
+                                    const TFloat *sqsum, TFloat epsilon,
+                                    TFloat *w);
+extern TESS_API AdamUpdateFunction AdamUpdate;
+
 // Architecture detector. Add code here to detect any other architectures for
 // SIMD-based faster dot product functions. Intended to be a single static
 // object, but it does no real harm to have more than one.
@@ -80,6 +88,11 @@ public:
   static inline bool IsAVX512BWAvailable() {
     return GetDetector().avx512BW_available_;
   }
+  // Returns true if AVX512 Vector Length Extensions (AVX512 instructions for
+  // registers of 128 and 256 bits) are available.
+  static inline bool IsAVX512VLAvailable() {
+    return GetDetector().avx512VL_available_;
+  }
   // Returns true if AVX512 Vector Neural Network Instructions are available.
   static inline bool IsAVX512VNNIAvailable() {
     return GetDetector().avx512VNNI_available_;
@@ -100,6 +113,12 @@ public:
   // of ARMv8.2) are available on this system.
   static inline bool IsNEONDotProdAvailable() {
     return GetDetector().neon_dotprod_available_;
+  }
+  // Returns true if the Armv8.6 int8 matrix multiply instructions (i8mm) are
+  // available on this system together with the NEON dot product instructions
+  // (aarch64 only).
+  static inline bool IsI8MMAvailable() {
+    return GetDetector().i8mm_available_;
   }
   // Returns true if RVV is available on this system.
   static inline bool IsRVVAvailable() {
@@ -124,6 +143,7 @@ private:
   static TESS_API bool avx2_available_;
   static TESS_API bool avx512F_available_;
   static TESS_API bool avx512BW_available_;
+  static TESS_API bool avx512VL_available_;
   static TESS_API bool avx512VNNI_available_;
   // If true, then FMA has been detected.
   static TESS_API bool fma_available_;
@@ -133,6 +153,8 @@ private:
   static TESS_API bool neon_available_;
   // If true, then the NEON dot product instructions have been detected.
   static TESS_API bool neon_dotprod_available_;
+  // If true, then i8mm has been detected (aarch64 only).
+  static TESS_API bool i8mm_available_;
   // If true, then RVV has been detected.
   static TESS_API bool rvv_available_;
 };

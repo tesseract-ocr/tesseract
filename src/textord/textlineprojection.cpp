@@ -25,6 +25,8 @@
 #include "textlineprojection.h"
 
 #include <algorithm>
+#include <utility> // for std::pair
+#include <vector>
 
 // Padding factor to use on definitely oriented blobs
 const int kOrientedPadFactor = 8;
@@ -42,6 +44,10 @@ const int kParaPerpDistRatio = 4;
 const int kMinLineSpacingFactor = 4;
 // Maximum tab-stop overrun for horizontal padding, in projection pixels.
 const int kMaxTabStopOverrun = 6;
+// Margin of the projection map around the image, in projection pixels.
+// The gradients are measured up to 3 pixels from the edge of a box, and the
+// map is smoothed over 3 pixels.
+const int kProjectionMargin = 4;
 
 namespace tesseract {
 
@@ -67,18 +73,29 @@ void TextlineProjection::ConstructProjection(TO_BLOCK *input_block, const FCOORD
                                              Image nontext_map) {
   pix_.destroy();
   TBOX image_box(0, 0, pixGetWidth(nontext_map), pixGetHeight(nontext_map));
-  x_origin_ = 0;
-  y_origin_ = image_box.height();
-  int width = (image_box.width() + scale_factor_ - 1) / scale_factor_;
-  int height = (image_box.height() + scale_factor_ - 1) / scale_factor_;
+  // The map has a margin around the image. Without it there is nothing to
+  // compare a text line with which touches the edge of the image, or is so
+  // close to it that the padding of its blobs reaches the edge. Such a line
+  // had no gradient across that edge and did not look like a text line.
+  x_origin_ = -kProjectionMargin * scale_factor_;
+  y_origin_ = image_box.height() + kProjectionMargin * scale_factor_;
+  int width = (image_box.width() + scale_factor_ - 1) / scale_factor_ +
+              2 * kProjectionMargin;
+  int height = (image_box.height() + scale_factor_ - 1) / scale_factor_ +
+               2 * kProjectionMargin;
 
   pix_ = pixCreate(width, height, 8);
   ProjectBlobs(&input_block->blobs, rotation, image_box, nontext_map);
   ProjectBlobs(&input_block->large_blobs, rotation, image_box, nontext_map);
   Image final_pix = pixBlockconv(pix_, 1, 1);
   //  Pix* final_pix = pixBlockconv(pix_, 2, 2);
-  pix_.destroy();
-  pix_ = final_pix;
+  // The smoothing can fail on a very large map, as it needs a 32 bit
+  // accumulator of the same size. Keep the unsmoothed map in that case:
+  // all users of the projection assume that pix_ is not null.
+  if (final_pix != nullptr) {
+    pix_.destroy();
+    pix_ = final_pix;
+  }
 }
 
 #ifndef GRAPHICS_DISABLED
@@ -89,11 +106,10 @@ void TextlineProjection::PlotGradedBlobs(BLOBNBOX_LIST *blobs, ScrollView *win) 
   for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
     BLOBNBOX *blob = it.data();
     const TBOX &box = blob->bounding_box();
-    bool bad_box = BoxOutOfHTextline(box, nullptr, false);
     if (blob->UniquelyVertical()) {
       win->Pen(ScrollView::YELLOW);
     } else {
-      win->Pen(bad_box ? ScrollView::RED : ScrollView::BLUE);
+      win->Pen(BoxOutOfHTextline(box, nullptr, false) ? ScrollView::RED : ScrollView::BLUE);
     }
     win->Rectangle(box.left(), box.bottom(), box.right(), box.top());
   }
@@ -565,58 +581,171 @@ int TextlineProjection::MeanPixelsInLineSegment(const DENORM *denorm, int offset
   return DivRounded(total, count);
 }
 
-// Given an input pix, and a box, the sides of the box are shrunk inwards until
-// they bound any black pixels found within the original box.
-// The function converts between tesseract coords and the pix coords assuming
-// that this pix is full resolution equal in size to the original image.
-// Returns an empty box if there are no black pixels in the source box.
-static TBOX BoundsWithinBox(Image pix, const TBOX &box) {
-  int im_height = pixGetHeight(pix);
-  Box *input_box = boxCreate(box.left(), im_height - box.top(), box.width(), box.height());
-  Box *output_box = nullptr;
-  pixClipBoxToForeground(pix, input_box, nullptr, &output_box);
-  TBOX result_box;
-  if (output_box != nullptr) {
-    l_int32 x, y, width, height;
-    boxGetGeometry(output_box, &x, &y, &width, &height);
-    result_box.set_left(x);
-    result_box.set_right(x + width);
-    result_box.set_top(im_height - y);
-    result_box.set_bottom(result_box.top() - height);
-    boxDestroy(&output_box);
+// Index of the black pixels in a binary pix, to find the bounds of the black
+// pixels within a box without looking at every pixel in the box. The time to
+// do so depends on the width and height of the box instead of its area, which
+// matters as the padded box of a single blob can cover most of the page.
+class BlackPixelIndex {
+public:
+  explicit BlackPixelIndex(Image pix)
+      : width_(pixGetWidth(pix))
+      , height_(pixGetHeight(pix))
+      , wpl_(pixGetWpl(pix))
+      , data_(pixGetData(pix)) {
+    if (pix.isZero()) {
+      return; // Most pages have nothing in the nontext_map.
+    }
+    int num_words = (width_ + 31) / 32;
+    counts_.resize(static_cast<size_t>(num_words) * (height_ + 1));
+    for (int w = 0; w < num_words; ++w) {
+      int *counts = &counts_[static_cast<size_t>(w) * (height_ + 1)];
+      uint32_t mask = WordMask(w, 0, width_);
+      const uint32_t *words = data_ + w;
+      for (int y = 0; y < height_; ++y, words += wpl_) {
+        counts[y + 1] = counts[y] + ((*words & mask) != 0);
+      }
+    }
   }
-  boxDestroy(&input_box);
-  return result_box;
-}
+
+  // Given a box, the sides of the box are shrunk inwards until they bound any
+  // black pixels found within the original box.
+  // The function converts between tesseract coords and the pix coords assuming
+  // that the pix is full resolution equal in size to the original image.
+  // Returns an empty box if there are no black pixels in the source box.
+  TBOX BoundsWithinBox(const TBOX &box) const {
+    TBOX result_box;
+    // The part of the box that is inside the pix, in pix coords.
+    int x_start = std::max<int>(box.left(), 0);
+    int x_end = std::min<int>(box.right(), width_);
+    int y_start = std::max<int>(height_ - box.top(), 0);
+    int y_end = std::min<int>(height_ - box.bottom(), height_);
+    if (counts_.empty() || box.null_box() || x_start >= x_end || y_start >= y_end) {
+      return result_box;
+    }
+    int first_word = x_start / 32;
+    int last_word = (x_end - 1) / 32;
+    // Find the left-most and right-most black pixels. The left-most pixel of
+    // a word is its most significant bit.
+    int left = -1;
+    for (int w = first_word; w <= last_word && left < 0; ++w) {
+      uint32_t pixels = BlackPixelsInWord(w, y_start, y_end) & WordMask(w, x_start, x_end);
+      if (pixels != 0) {
+        for (left = w * 32; (pixels & 0x80000000u) == 0; pixels <<= 1) {
+          ++left;
+        }
+      }
+    }
+    if (left < 0) {
+      return result_box;
+    }
+    int right = -1;
+    for (int w = last_word; right < 0; --w) {
+      uint32_t pixels = BlackPixelsInWord(w, y_start, y_end) & WordMask(w, x_start, x_end);
+      if (pixels != 0) {
+        for (right = w * 32 + 31; (pixels & 1) == 0; pixels >>= 1) {
+          --right;
+        }
+      }
+    }
+    // Find the first and last rows with black pixels.
+    int top = y_end;
+    int bottom = y_start - 1;
+    for (int w = left / 32; w <= right / 32; ++w) {
+      const int *counts = &counts_[static_cast<size_t>(w) * (height_ + 1)];
+      if (counts[y_start] == counts[y_end]) {
+        continue;
+      }
+      uint32_t mask = WordMask(w, x_start, x_end);
+      const uint32_t *words = data_ + w;
+      // Find the first row before top in which the word has black pixels.
+      // They can be outside the box only if it covers the word in part.
+      const int *first = std::upper_bound(counts + y_start + 1, counts + top + 1, counts[y_start]);
+      int y = static_cast<int>(first - counts) - 1;
+      while (y < top && (words[y * wpl_] & mask) == 0) {
+        ++y;
+      }
+      top = y;
+      // Find the last row after bottom in the same way.
+      const int *last = std::lower_bound(counts + bottom + 1, counts + y_end + 1, counts[y_end]);
+      y = static_cast<int>(last - counts) - 1;
+      while (y > bottom && (words[y * wpl_] & mask) == 0) {
+        --y;
+      }
+      bottom = y;
+    }
+    result_box.set_left(left);
+    result_box.set_right(right + 1);
+    result_box.set_top(height_ - top);
+    result_box.set_bottom(height_ - bottom - 1);
+    return result_box;
+  }
+
+private:
+  // Returns the mask of the pixels from x_start up to, but not including,
+  // x_end in word w of a row. The word must hold at least one of them.
+  static uint32_t WordMask(int w, int x_start, int x_end) {
+    uint32_t mask = ~0u;
+    if (x_start > w * 32) {
+      mask &= ~0u >> (x_start - w * 32);
+    }
+    if (x_end < (w + 1) * 32) {
+      mask &= ~0u << ((w + 1) * 32 - x_end);
+    }
+    return mask;
+  }
+
+  // Returns the pixels of word w that are black in any of the rows from
+  // y_start up to, but not including, y_end.
+  uint32_t BlackPixelsInWord(int w, int y_start, int y_end) const {
+    const int *counts = &counts_[static_cast<size_t>(w) * (height_ + 1)];
+    uint32_t pixels = 0;
+    if (counts[y_start] != counts[y_end]) {
+      const uint32_t *words = data_ + y_start * wpl_ + w;
+      for (int y = y_start; y < y_end; ++y, words += wpl_) {
+        pixels |= *words;
+      }
+    }
+    return pixels;
+  }
+
+  // Size of the pix and its data, which the pix still owns.
+  int width_;
+  int height_;
+  int wpl_;
+  const uint32_t *data_;
+  // counts_[w * (height_ + 1) + y] is the number of rows before row y in which
+  // word w (32 pixels) has black pixels. Empty if the pix has no black pixels.
+  std::vector<int> counts_;
+};
 
 // Splits the given box in half at x_middle or y_middle according to split_on_x
 // and checks for nontext_map pixels in each half. Reduces the bbox so that it
 // still includes the middle point, but does not touch any fg pixels in
 // nontext_map. An empty box may be returned if there is no such box.
-static void TruncateBoxToMissNonText(int x_middle, int y_middle, bool split_on_x, Image nontext_map,
-                                     TBOX *bbox) {
+static void TruncateBoxToMissNonText(int x_middle, int y_middle, bool split_on_x,
+                                     const BlackPixelIndex &nontext_map, TBOX *bbox) {
   TBOX box1(*bbox);
   TBOX box2(*bbox);
   TBOX im_box;
   if (split_on_x) {
     box1.set_right(x_middle);
-    im_box = BoundsWithinBox(nontext_map, box1);
+    im_box = nontext_map.BoundsWithinBox(box1);
     if (!im_box.null_box()) {
       box1.set_left(im_box.right());
     }
     box2.set_left(x_middle);
-    im_box = BoundsWithinBox(nontext_map, box2);
+    im_box = nontext_map.BoundsWithinBox(box2);
     if (!im_box.null_box()) {
       box2.set_right(im_box.left());
     }
   } else {
     box1.set_bottom(y_middle);
-    im_box = BoundsWithinBox(nontext_map, box1);
+    im_box = nontext_map.BoundsWithinBox(box1);
     if (!im_box.null_box()) {
       box1.set_top(im_box.bottom());
     }
     box2.set_top(y_middle);
-    im_box = BoundsWithinBox(nontext_map, box2);
+    im_box = nontext_map.BoundsWithinBox(box2);
     if (!im_box.null_box()) {
       box2.set_bottom(im_box.top());
     }
@@ -625,23 +754,55 @@ static void TruncateBoxToMissNonText(int x_middle, int y_middle, bool split_on_x
   *bbox = box1;
 }
 
-// Helper function to add 1 to a rectangle in source image coords to the
-// internal projection pix_.
-void TextlineProjection::IncrementRectangle8Bit(const TBOX &box) {
-  int scaled_left = ImageXToProjectionX(box.left());
-  int scaled_top = ImageYToProjectionY(box.top());
-  int scaled_right = ImageXToProjectionX(box.right());
-  int scaled_bottom = ImageYToProjectionY(box.bottom());
+// Helper function to add 1 to the internal projection pix_ for each of the
+// given rectangles (in source image coords) that covers a pixel, saturating
+// at 255. The result is the same as adding the rectangles one at a time, but
+// the rectangles can be very large and overlap each other, so they are added
+// in a single pass over pix_ to make the time independent of their areas.
+void TextlineProjection::IncrementRectangles8Bit(const std::vector<TBOX> &boxes) {
+  int width = pixGetWidth(pix_);
+  int height = pixGetHeight(pix_);
+  // The x-ranges of the rectangles that start and end at each row of pix_.
+  std::vector<std::vector<std::pair<int, int>>> starts(height);
+  std::vector<std::vector<std::pair<int, int>>> ends(height);
+  for (const TBOX &box : boxes) {
+    int scaled_left = ImageXToProjectionX(box.left());
+    int scaled_top = ImageYToProjectionY(box.top());
+    int scaled_right = ImageXToProjectionX(box.right());
+    int scaled_bottom = ImageYToProjectionY(box.bottom());
+    if (scaled_left > scaled_right || scaled_top > scaled_bottom) {
+      continue;
+    }
+    starts[scaled_top].emplace_back(scaled_left, scaled_right);
+    ends[scaled_bottom].emplace_back(scaled_left, scaled_right);
+  }
+  // The running sum of x_deltas up to x is the number of rectangles that
+  // cover pixel x of the current row.
+  std::vector<int> x_deltas(width + 1);
+  int num_rectangles = 0;
   int wpl = pixGetWpl(pix_);
-  uint32_t *data = pixGetData(pix_) + scaled_top * wpl;
-  for (int y = scaled_top; y <= scaled_bottom; ++y) {
-    for (int x = scaled_left; x <= scaled_right; ++x) {
-      int pixel = Image::getDataByte(data, x);
-      if (pixel < 255) {
-        Image::setDataByte(data, x, pixel + 1);
+  uint32_t *data = pixGetData(pix_);
+  for (int y = 0; y < height; ++y, data += wpl) {
+    for (const auto &x_range : starts[y]) {
+      ++x_deltas[x_range.first];
+      --x_deltas[x_range.second + 1];
+      ++num_rectangles;
+    }
+    if (num_rectangles > 0) {
+      int count = 0;
+      for (int x = 0; x < width; ++x) {
+        count += x_deltas[x];
+        if (count > 0) {
+          int pixel = Image::getDataByte(data, x);
+          Image::setDataByte(data, x, std::min(pixel + count, 255));
+        }
       }
     }
-    data += wpl;
+    for (const auto &x_range : ends[y]) {
+      --x_deltas[x_range.first];
+      ++x_deltas[x_range.second + 1];
+      --num_rectangles;
+    }
   }
 }
 
@@ -653,6 +814,9 @@ void TextlineProjection::IncrementRectangle8Bit(const TBOX &box) {
 // and also by the horizontal rule line limits on the blobs.
 void TextlineProjection::ProjectBlobs(BLOBNBOX_LIST *blobs, const FCOORD &rotation,
                                       const TBOX &nontext_map_box, Image nontext_map) {
+  BlackPixelIndex nontext_index(nontext_map);
+  // The padded boxes are all added to the projection together at the end.
+  std::vector<TBOX> padded_boxes;
   BLOBNBOX_IT blob_it(blobs);
   for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
     BLOBNBOX *blob = blob_it.data();
@@ -666,13 +830,29 @@ void TextlineProjection::ProjectBlobs(BLOBNBOX_LIST *blobs, const FCOORD &rotati
       spreading_horizontally = !spreading_horizontally;
     }
     // Clip to the image before applying the increments.
+    const TBOX padded_box(bbox);
     bbox &= nontext_map_box; // This is in-place box intersection.
     // Check for image pixels before spreading.
-    TruncateBoxToMissNonText(middle.x(), middle.y(), spreading_horizontally, nontext_map, &bbox);
+    TruncateBoxToMissNonText(middle.x(), middle.y(), spreading_horizontally, nontext_index, &bbox);
     if (bbox.area() > 0) {
-      IncrementRectangle8Bit(bbox);
+      // Where the box was only stopped by the edge of the image, it goes on
+      // into the margin of the map, as it would in a larger image.
+      if (bbox.left() == nontext_map_box.left()) {
+        bbox.set_left(padded_box.left());
+      }
+      if (bbox.right() == nontext_map_box.right()) {
+        bbox.set_right(padded_box.right());
+      }
+      if (bbox.bottom() == nontext_map_box.bottom()) {
+        bbox.set_bottom(padded_box.bottom());
+      }
+      if (bbox.top() == nontext_map_box.top()) {
+        bbox.set_top(padded_box.top());
+      }
+      padded_boxes.push_back(bbox);
     }
   }
+  IncrementRectangles8Bit(padded_boxes);
 }
 
 // Pads the bounding box of the given blob according to whether it is on

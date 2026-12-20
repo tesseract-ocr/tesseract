@@ -66,7 +66,7 @@
 #include <algorithm> // for max, min
 #include <cassert>   // for assert
 #include <cmath>     // for fabs
-#include <cstdint>   // for INT32_MAX, UINT8_MAX
+#include <cstdint>   // for INT16_MAX, INT32_MAX, UINT8_MAX
 #include <cstdio>    // for fflush, fclose, fopen, stdout, FILE
 #include <cstring>   // for strstr, memset, strcmp
 #include <unordered_map> // for unordered_map
@@ -328,6 +328,11 @@ void Classify::LearnWord(const char *fontname, WERD_RES *word) {
           if (pieces_all_natural || !prioritize_division) {
             for (frag = 0; frag < word->best_state[ch]; ++frag) {
               std::vector<std::string> tokens = split(word->correct_text[ch], ' ');
+              if (tokens.empty()) {
+                // split() returns no tokens for a text which only consists of
+                // spaces (e.g. a unichar " "), so there is nothing to fragment.
+                break;
+              }
 
               tokens[0] = CHAR_FRAGMENT::to_string(tokens[0].c_str(), frag, word->best_state[ch],
                                                    pieces_all_natural);
@@ -542,7 +547,7 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
   if (language_data_path_prefix.length() > 0 && mgr != nullptr) {
     TFile fp;
     ASSERT_HOST(mgr->GetComponent(TESSDATA_INTTEMP, &fp));
-    PreTrainedTemplates = ReadIntTemplates(&fp);
+    PreTrainedTemplates = ReadIntTemplates(&fp, true);
     if (PreTrainedTemplates == nullptr) {
       tprintf("Error: invalid inttemp component in traineddata, "
               "cannot initialize the legacy engine.\n");
@@ -555,6 +560,8 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
         tprintf("Error loading shape table!\n");
         delete shape_table_;
         shape_table_ = nullptr;
+      } else {
+        shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
       }
     }
 
@@ -912,7 +919,12 @@ void Classify::AdaptToChar(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, float 
   FEATURE_SET FloatFeatures;
   int NewTempConfigId;
 
-  if (!LegalClassId(ClassId)) {
+  // A legal class id need not have a class in adaptive_templates: they have a
+  // class for each unichar that was in the unicharset when they were created
+  // (or written to the file they were read from), and the unicharset can grow
+  // after that, e.g. when the user patterns are loaded.
+  if (!LegalClassId(ClassId) ||
+      static_cast<unsigned>(ClassId) >= adaptive_templates->Templates->NumClasses) {
     return;
   }
 
@@ -1003,7 +1015,9 @@ void Classify::DisplayAdaptedChar(TBLOB *blob, INT_CLASS_STRUCT *int_class) {
   std::vector<INT_FEATURE_STRUCT> bl_features;
   TrainingSample *sample =
       BlobToTrainingSample(*blob, classify_nonlinear_norm, &fx_info, &bl_features);
-  if (sample == nullptr) {
+  // The integer matcher counts features in an int16_t.
+  if (sample == nullptr || bl_features.size() > INT16_MAX) {
+    delete sample;
     return;
   }
 
@@ -1100,7 +1114,8 @@ void Classify::AmbigClassifier(const std::vector<INT_FEATURE_STRUCT> &int_featur
                                const INT_FX_RESULT_STRUCT &fx_info, const TBLOB *blob,
                                INT_TEMPLATES_STRUCT *templates,
                                UNICHAR_ID *ambiguities, ADAPT_RESULTS *results) {
-  if (int_features.empty()) {
+  // The integer matcher counts features in an int16_t.
+  if (int_features.empty() || int_features.size() > INT16_MAX) {
     return;
   }
   auto *CharNormArray = new uint8_t[unicharset.size()];
@@ -1114,8 +1129,14 @@ void Classify::AmbigClassifier(const std::vector<INT_FEATURE_STRUCT> &int_featur
 
   int top = blob->bounding_box().top();
   int bottom = blob->bounding_box().bottom();
-  while (*ambiguities >= 0) {
+  for (; *ambiguities >= 0; ambiguities++) {
     CLASS_ID class_id = *ambiguities;
+    // The ids can come from a file with pre-adapted templates, and the built-in
+    // templates need not have a class for each unichar.
+    if (static_cast<unsigned>(class_id) >= templates->NumClasses ||
+        static_cast<size_t>(class_id) >= unicharset.size()) {
+      continue;
+    }
 
     int_result.unichar_id = class_id;
     im_.Match(ClassForClassId(templates, class_id), AllProtosOn, AllConfigsOn, int_features.size(),
@@ -1125,7 +1146,6 @@ void Classify::AmbigClassifier(const std::vector<INT_FEATURE_STRUCT> &int_featur
     ExpandShapesAndApplyCorrections(nullptr, debug, class_id, bottom, top, 0, results->BlobLength,
                                     classify_integer_matcher_multiplier, CharNormArray, &int_result,
                                     results);
-    ambiguities++;
   }
   delete[] CharNormArray;
 } /* AmbigClassifier */
@@ -1290,7 +1310,8 @@ UNICHAR_ID *Classify::BaselineClassifier(TBLOB *Blob,
                                          const std::vector<INT_FEATURE_STRUCT> &int_features,
                                          const INT_FX_RESULT_STRUCT &fx_info,
                                          ADAPT_TEMPLATES_STRUCT *Templates, ADAPT_RESULTS *Results) {
-  if (int_features.empty()) {
+  // The integer matcher counts features in an int16_t.
+  if (int_features.empty() || int_features.size() > INT16_MAX) {
     return nullptr;
   }
   auto *CharNormArray = new uint8_t[unicharset.size()];
@@ -1314,9 +1335,13 @@ UNICHAR_ID *Classify::BaselineClassifier(TBLOB *Blob,
     return nullptr;
   }
 
-  return Templates->Class[ClassId]
-      ->Config[Results->match[Results->best_match_index].config]
-      .Perm->Ambigs;
+  // Only permanent configs have ambiguities.
+  const ADAPT_CLASS_STRUCT *Class = Templates->Class[ClassId];
+  const int ConfigId = Results->match[Results->best_match_index].config;
+  if (!ConfigIsPermanent(Class, ConfigId)) {
+    return nullptr;
+  }
+  return PermConfigFor(Class, ConfigId)->Ambigs;
 } /* BaselineClassifier */
 
 /*---------------------------------------------------------------------------*/
@@ -1357,6 +1382,10 @@ int Classify::CharNormTrainingSample(bool pruner_only, int keep_this, const Trai
   adapt_results->Initialize();
   // Compute the bounding box of the features.
   uint32_t num_features = sample.num_features();
+  // The integer matcher counts features in an int16_t.
+  if (num_features > INT16_MAX) {
+    return num_features;
+  }
   // Only the top and bottom of the blob_box are used by MasterMatcher, so
   // fabricate right and left using top and bottom.
   TBOX blob_box(sample.geo_feature(GeoBottom), sample.geo_feature(GeoBottom),
@@ -1378,9 +1407,32 @@ int Classify::CharNormTrainingSample(bool pruner_only, int keep_this, const Trai
   }
   if (pruner_only) {
     // Convert pruner results to output format.
+    // With a shape_table_ the pruner classes are not unichar_ids, so expand
+    // each class to the unichar_ids of its shapes, as MasterMatcher does in
+    // ExpandShapesAndApplyCorrections. The pruner results are sorted, so the
+    // first rating of a unichar_id is its best.
+    std::vector<bool> seen(unicharset.size());
     for (auto &it : adapt_results->CPResults) {
       int class_id = it.Class;
-      results->push_back(UnicharRating(class_id, 1.0f - it.Rating));
+      float rating = 1.0f - it.Rating;
+      if (shape_table_ == nullptr) {
+        results->push_back(UnicharRating(class_id, rating));
+        continue;
+      }
+      int font_set_id = PreTrainedTemplates->Class[class_id]->font_set_id;
+      const FontSet &fs = fontset_table_.at(font_set_id);
+      for (auto f : fs) {
+        const Shape &shape = shape_table_->GetShape(f);
+        for (int c = 0; c < shape.size(); ++c) {
+          int unichar_id = shape[c].unichar_id;
+          if (!unicharset.contains_unichar_id(unichar_id) || !unicharset.get_enabled(unichar_id) ||
+              seen[unichar_id]) {
+            continue;
+          }
+          seen[unichar_id] = true;
+          results->push_back(UnicharRating(unichar_id, rating));
+        }
+      }
     }
   } else {
     MasterMatcher(PreTrainedTemplates, num_features, sample.features(), &char_norm_array[0], nullptr,
@@ -1439,7 +1491,7 @@ void Classify::ConvertMatchesToChoices(const DENORM &denorm, const TBOX &box,
   // if that is more than the default.
   int max_matches = MAX_MATCHES;
   if (shape_table_ != nullptr) {
-    max_matches = shape_table_->MaxNumUnichars() * 2;
+    max_matches = shape_table_max_unichars_ * 2;
     if (max_matches < MAX_MATCHES) {
       max_matches = MAX_MATCHES;
     }
@@ -1637,7 +1689,6 @@ bool Classify::LooksLikeGarbage(TBLOB *blob) {
   auto *ratings = new BLOB_CHOICE_LIST();
   AdaptiveClassifier(blob, ratings);
   BLOB_CHOICE_IT ratings_it(ratings);
-  const UNICHARSET &unicharset = getDict().getUnicharset();
   if (classify_debug_character_fragments) {
     print_ratings_list("======================\nLooksLikeGarbage() got ", ratings, unicharset);
   }
@@ -1694,7 +1745,7 @@ int Classify::GetCharNormFeature(const INT_FX_RESULT_STRUCT &fx_info, INT_TEMPLA
 void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES_STRUCT *templates,
                                      uint8_t *char_norm_array, uint8_t *pruner_array) {
   ComputeIntCharNormArray(*norm_feature, char_norm_array);
-  //if (pruner_array != nullptr) {
+  if (pruner_array != nullptr) {
     if (shape_table_ == nullptr) {
       ComputeIntCharNormArray(*norm_feature, pruner_array);
     } else {
@@ -1714,7 +1765,7 @@ void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES
         }
       }
     }
-  //}
+  }
   delete norm_feature;
 }
 
@@ -1951,7 +2002,7 @@ void Classify::MakePermanent(ADAPT_TEMPLATES_STRUCT *Templates, CLASS_ID ClassId
     tprintf(
         "Making config %d for %s (ClassId %d) permanent:"
         " fontinfo id %d, ambiguities '",
-        ConfigId, getDict().getUnicharset().debug_str(ClassId).c_str(), ClassId,
+        ConfigId, unicharset.debug_str(ClassId).c_str(), ClassId,
         PermConfigFor(Class, ConfigId)->FontinfoId);
     for (UNICHAR_ID *AmbigsPointer = Ambigs; *AmbigsPointer >= 0; ++AmbigsPointer) {
       tprintf("%s", unicharset.id_to_unichar(*AmbigsPointer));
@@ -2218,7 +2269,7 @@ int Classify::ShapeIDToClassID(int shape_id) const {
 bool Classify::TempConfigReliable(CLASS_ID class_id, const TEMP_CONFIG_STRUCT *config) {
   if (classify_learning_debug_level >= 1) {
     tprintf("NumTimesSeen for config of %s is %d\n",
-            getDict().getUnicharset().debug_str(class_id).c_str(), config->NumTimesSeen);
+            unicharset.debug_str(class_id).c_str(), config->NumTimesSeen);
   }
   if (config->NumTimesSeen >= matcher_sufficient_examples_for_prototyping) {
     return true;
@@ -2238,8 +2289,8 @@ bool Classify::TempConfigReliable(CLASS_ID class_id, const TEMP_CONFIG_STRUCT *c
           tprintf(
               "Ambig %s has not been seen enough times,"
               " not making config for %s permanent\n",
-              getDict().getUnicharset().debug_str((*ambigs)[ambig]).c_str(),
-              getDict().getUnicharset().debug_str(class_id).c_str());
+              unicharset.debug_str((*ambigs)[ambig]).c_str(),
+              unicharset.debug_str(class_id).c_str());
         }
         return false;
       }
@@ -2253,7 +2304,7 @@ void Classify::UpdateAmbigsGroup(CLASS_ID class_id, TBLOB *Blob) {
   int ambigs_size = (ambigs == nullptr) ? 0 : ambigs->size();
   if (classify_learning_debug_level >= 1) {
     tprintf("Running UpdateAmbigsGroup for %s class_id=%d\n",
-            getDict().getUnicharset().debug_str(class_id).c_str(), class_id);
+            unicharset.debug_str(class_id).c_str(), class_id);
   }
   for (int ambig = 0; ambig < ambigs_size; ++ambig) {
     CLASS_ID ambig_class_id = (*ambigs)[ambig];
@@ -2266,7 +2317,7 @@ void Classify::UpdateAmbigsGroup(CLASS_ID class_id, TBLOB *Blob) {
       if (config != nullptr && TempConfigReliable(ambig_class_id, config)) {
         if (classify_learning_debug_level >= 1) {
           tprintf("Making config %d of %s permanent\n", cfg,
-                  getDict().getUnicharset().debug_str(ambig_class_id).c_str());
+                  unicharset.debug_str(ambig_class_id).c_str());
         }
         MakePermanent(AdaptedTemplates, ambig_class_id, cfg, Blob);
       }

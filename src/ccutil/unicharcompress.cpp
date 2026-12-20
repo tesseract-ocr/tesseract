@@ -63,7 +63,9 @@ static bool DecodeRadicalLine(std::string &radical_data_line, RSMap *radical_map
   std::unique_ptr<std::vector<int>> radicals(new std::vector<int>);
   for (size_t i = 1; i < entries.size(); ++i) {
     int radical = strtol(&entries[i][0], &end, 10);
-    if (*end != '\0') {
+    // Radicals are added to code values, which are used as array indices, so
+    // keep them within the range that RecodedCharID::DeSerialize accepts.
+    if (*end != '\0' || radical <= -UINT16_MAX || radical >= UINT16_MAX) {
       return false;
     }
     radicals->push_back(radical);
@@ -200,12 +202,21 @@ bool UnicharCompress::ComputeEncoding(const UNICHARSET &unicharset, int null_id,
         }
       }
     }
+    // Code values are used as array indices by DefragmentCodeValues, so none
+    // of them may be negative (eg from a negative value in the radical table,
+    // or INVALID_UNICHAR_ID for a unicode that has no UTF-8 representation).
+    for (uint32_t i = 0; i < code.length(); ++i) {
+      if (code(i) < 0) {
+        tprintf("Unichar %u cannot be encoded!!\n", u);
+        return false;
+      }
+    }
     encoder_.push_back(code);
   }
   // Now renumber Han to make all codes unique. We already added han_offset to
   // all Han. Now separate out the radical, stroke, and count codes for Han.
   int code_offset = 0;
-  for (int i = 0; i < RecodedCharID::kMaxCodeLen; ++i) {
+  for (uint32_t i = 0; i < RecodedCharID::kMaxCodeLen; ++i) {
     int max_offset = 0;
     for (unsigned u = 0; u < unicharset.size(); ++u) {
       RecodedCharID *code = &encoder_[u];
@@ -282,7 +293,7 @@ void UnicharCompress::DefragmentCodeValues(int encoded_null) {
   // Now apply the offsets.
   for (auto &c : encoder_) {
     RecodedCharID *code = &c;
-    for (int i = 0; i < code->length(); ++i) {
+    for (uint32_t i = 0; i < code->length(); ++i) {
       int value = (*code)(i);
       code->Set(i, value + offsets[value]);
     }

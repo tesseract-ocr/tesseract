@@ -30,6 +30,7 @@
 
 #include "helpers.h"
 
+#include <algorithm> // for std::max
 #include <cassert>
 #include <cmath>
 
@@ -79,8 +80,8 @@ static const uint8_t next_table[] = {
  * @param rb     Index array [1..n]
  */
 static void HeapSort(int n, int ra[], int rb[]) {
-  int i, rra, rrb;
-  int l, j, ir;
+  int rra, rrb;
+  int l, ir;
 
   l = (n >> 1) + 1;
   ir = n;
@@ -99,8 +100,8 @@ static void HeapSort(int n, int ra[], int rb[]) {
         return;
       }
     }
-    i = l;
-    j = l << 1;
+    int i = l;
+    int j = l << 1;
     while (j <= ir) {
       if (j < ir && ra[j] < ra[j + 1]) {
         ++j;
@@ -228,11 +229,17 @@ for (int bit = 0; bit < BITS_PER_WERD/NUM_BITS_PER_CLASS; bit++) {
   /// than e, even though almost all the features match e as well as c, because
   /// e expects more features to be present.
   void AdjustForExpectedNumFeatures(const uint16_t *expected_num_features, int cutoff_strength) {
+    // cutoff_strength is a parameter which can be set to any value by a config
+    // file. A negative value is handled like 0 and the product is calculated
+    // with 64 bits, so the divisor below is never less than the (positive)
+    // deficit. This avoids an integer division by zero.
+    const int64_t weighted_features =
+        static_cast<int64_t>(num_features_) * std::max(cutoff_strength, 0);
     for (int class_id = 0; class_id < max_classes_; ++class_id) {
       if (num_features_ < expected_num_features[class_id]) {
         int deficit = expected_num_features[class_id] - num_features_;
-        class_count_[class_id] -=
-            class_count_[class_id] * deficit / (num_features_ * cutoff_strength + deficit);
+        class_count_[class_id] -= static_cast<int>(class_count_[class_id] * deficit /
+                                                   (weighted_features + deficit));
       }
     }
   }
@@ -745,16 +752,8 @@ int IntegerMatcher::UpdateTablesForFeature(INT_CLASS_STRUCT *ClassTemplate, BIT_
                                            BIT_VECTOR ConfigMask, int FeatureNum,
                                            const INT_FEATURE_STRUCT *Feature,
                                            ScratchEvidence *tables, int Debug) {
-  uint32_t ConfigWord;
-  uint32_t ProtoWord;
   uint32_t ProtoNum;
   uint32_t ActualProtoNum;
-  uint8_t proto_byte;
-  int32_t proto_word_offset;
-  int32_t proto_offset;
-  PROTO_SET_STRUCT *ProtoSet;
-  uint32_t *ProtoPrunerPtr;
-  INT_PROTO_STRUCT *Proto;
   int ProtoSetIndex;
   uint8_t Evidence;
   uint32_t XFeatureAddress;
@@ -770,30 +769,30 @@ int IntegerMatcher::UpdateTablesForFeature(INT_CLASS_STRUCT *ClassTemplate, BIT_
 
   for (ProtoSetIndex = 0, ActualProtoNum = 0; ProtoSetIndex < ClassTemplate->NumProtoSets;
        ProtoSetIndex++) {
-    ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
-    ProtoPrunerPtr = reinterpret_cast<uint32_t *>((*ProtoSet).ProtoPruner);
+    PROTO_SET_STRUCT *ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
+    uint32_t *ProtoPrunerPtr = reinterpret_cast<uint32_t *>((*ProtoSet).ProtoPruner);
     for (ProtoNum = 0; ProtoNum < PROTOS_PER_PROTO_SET; ProtoNum += (PROTOS_PER_PROTO_SET >> 1),
         ActualProtoNum += (PROTOS_PER_PROTO_SET >> 1), ProtoMask++, ProtoPrunerPtr++) {
       /* Prune Protos of current Proto Set */
-      ProtoWord = *(ProtoPrunerPtr + XFeatureAddress);
+      uint32_t ProtoWord = *(ProtoPrunerPtr + XFeatureAddress);
       ProtoWord &= *(ProtoPrunerPtr + YFeatureAddress);
       ProtoWord &= *(ProtoPrunerPtr + ThetaFeatureAddress);
       ProtoWord &= *ProtoMask;
 
       if (ProtoWord != 0) {
-        proto_byte = ProtoWord & 0xff;
+        uint8_t proto_byte = ProtoWord & 0xff;
         ProtoWord >>= 8;
-        proto_word_offset = 0;
+        int32_t proto_word_offset = 0;
         while (ProtoWord != 0 || proto_byte != 0) {
           while (proto_byte == 0) {
             proto_byte = ProtoWord & 0xff;
             ProtoWord >>= 8;
             proto_word_offset += 8;
           }
-          proto_offset = offset_table[proto_byte] + proto_word_offset;
+          int32_t proto_offset = offset_table[proto_byte] + proto_word_offset;
           proto_byte = next_table[proto_byte];
-          Proto = &(ProtoSet->Protos[ProtoNum + proto_offset]);
-          ConfigWord = Proto->Configs[0];
+          INT_PROTO_STRUCT *Proto = &(ProtoSet->Protos[ProtoNum + proto_offset]);
+          uint32_t ConfigWord = Proto->Configs[0];
           int32_t A3 = (((Proto->A * (Feature->X - 128)) * 2) - (Proto->B * (Feature->Y - 128)) +
                         (Proto->C * 512));
           int32_t M3 = ((static_cast<int8_t>(Feature->Theta - Proto->Angle)) * kIntThetaFudge) * 2;
@@ -885,11 +884,8 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
                                             int16_t NumFeatures, int Debug) {
   float ProtoConfigs[MAX_NUM_CONFIGS];
   int ConfigNum;
-  uint32_t ConfigWord;
   int ProtoSetIndex;
   uint16_t ProtoNum;
-  uint8_t ProtoWordNum;
-  PROTO_SET_STRUCT *ProtoSet;
 
   if (PrintMatchSummaryOn(Debug)) {
     tprintf("Configuration Mask:\n");
@@ -909,7 +905,7 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
   if (PrintMatchSummaryOn(Debug)) {
     tprintf("Proto Mask:\n");
     for (ProtoSetIndex = 0; ProtoSetIndex < ClassTemplate->NumProtoSets; ProtoSetIndex++) {
-      for (ProtoWordNum = 0; ProtoWordNum < 2; ProtoWordNum++, ProtoMask++) {
+      for (uint8_t ProtoWordNum = 0; ProtoWordNum < 2; ProtoWordNum++, ProtoMask++) {
         uint16_t ActualProtoNum = (ProtoSetIndex * PROTOS_PER_PROTO_SET);
         for (ProtoNum = 0; ((ProtoNum < (PROTOS_PER_PROTO_SET >> 1)) &&
                             (ActualProtoNum < ClassTemplate->NumProtos));
@@ -929,7 +925,7 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
   if (PrintProtoMatchesOn(Debug)) {
     tprintf("Proto Evidence:\n");
     for (ProtoSetIndex = 0; ProtoSetIndex < ClassTemplate->NumProtoSets; ProtoSetIndex++) {
-      ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
+      PROTO_SET_STRUCT *ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
       uint16_t ActualProtoNum = (ProtoSetIndex * PROTOS_PER_PROTO_SET);
       for (ProtoNum = 0;
            ((ProtoNum < PROTOS_PER_PROTO_SET) && (ActualProtoNum < ClassTemplate->NumProtos));
@@ -942,9 +938,11 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
           temp += data;
         }
 
-        tprintf(" = %6.4f%%\n", temp / 256.0 / ClassTemplate->ProtoLengths[ActualProtoNum]);
+        // ConvertProto never stores a length below 1, but a templates file can.
+        const int proto_length = ClassTemplate->ProtoLengths[ActualProtoNum];
+        tprintf(" = %6.4f%%\n", proto_length > 0 ? temp / 256.0 / proto_length : 0.0);
 
-        ConfigWord = ProtoSet->Protos[ProtoNum].Configs[0];
+        uint32_t ConfigWord = ProtoSet->Protos[ProtoNum].Configs[0];
         ConfigNum = 0;
         while (ConfigWord) {
           tprintf("%5d", ConfigWord & 1 ? temp : 0);
@@ -962,8 +960,11 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
   if (PrintMatchSummaryOn(Debug)) {
     tprintf("Proto Error for Configurations:\n");
     for (ConfigNum = 0; ConfigNum < ClassTemplate->NumConfigs; ConfigNum++) {
-      tprintf(" %5.1f", 100.0 * (1.0 - ProtoConfigs[ConfigNum] /
-                                           ClassTemplate->ConfigLengths[ConfigNum] / 256.0));
+      // ConvertConfig stores 0 for a config without protos, and so can a templates file.
+      const int config_length = ClassTemplate->ConfigLengths[ConfigNum];
+      const double match =
+          config_length > 0 ? ProtoConfigs[ConfigNum] / config_length / 256.0 : 0.0;
+      tprintf(" %5.1f", 100.0 * (1.0 - match));
     }
     tprintf("\n\n");
   }
@@ -1067,17 +1068,14 @@ void IntegerMatcher::DisplayFeatureDebugInfo(INT_CLASS_STRUCT *ClassTemplate, BI
  * Add sum of Proto Evidences into Sum Of Feature Evidence Array
  */
 void ScratchEvidence::UpdateSumOfProtoEvidences(INT_CLASS_STRUCT *ClassTemplate, BIT_VECTOR ConfigMask) {
-  int *IntPointer;
-  uint32_t ConfigWord;
   int ProtoSetIndex;
   uint16_t ProtoNum;
-  PROTO_SET_STRUCT *ProtoSet;
   int NumProtos;
 
   NumProtos = ClassTemplate->NumProtos;
 
   for (ProtoSetIndex = 0; ProtoSetIndex < ClassTemplate->NumProtoSets; ProtoSetIndex++) {
-    ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
+    PROTO_SET_STRUCT *ProtoSet = ClassTemplate->ProtoSets[ProtoSetIndex];
     uint16_t ActualProtoNum = (ProtoSetIndex * PROTOS_PER_PROTO_SET);
     for (ProtoNum = 0; ((ProtoNum < PROTOS_PER_PROTO_SET) && (ActualProtoNum < NumProtos));
          ProtoNum++, ActualProtoNum++) {
@@ -1087,9 +1085,9 @@ void ScratchEvidence::UpdateSumOfProtoEvidences(INT_CLASS_STRUCT *ClassTemplate,
         temp += proto_evidence_[ActualProtoNum][i];
       }
 
-      ConfigWord = ProtoSet->Protos[ProtoNum].Configs[0];
+      uint32_t ConfigWord = ProtoSet->Protos[ProtoNum].Configs[0];
       ConfigWord &= *ConfigMask;
-      IntPointer = sum_feature_evidence_;
+      int *IntPointer = sum_feature_evidence_;
       while (ConfigWord) {
         if (ConfigWord & 1) {
           *IntPointer += temp;

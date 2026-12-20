@@ -52,12 +52,14 @@ set(TRAINING_TESTS
     lstm_recode_test.cc
     lstm_squashed_test.cc
     lstm_test.cc
+    networkbuilder_test.cc
     normstrngs_test.cc
     unichar_test.cc
     unicharcompress_test.cc
     unicharset_test.cc
     validate_grapheme_test.cc
     validate_indic_test.cc
+    validate_javanese_test.cc
     validate_khmer_test.cc
     validate_myanmar_test.cc
     validator_test.cc)
@@ -117,7 +119,10 @@ foreach(test_source IN LISTS TEST_SOURCES)
     target_link_libraries(${test_name} PRIVATE GTest::gmock)
   endif()
   target_compile_definitions(${test_name} PRIVATE ${COMMON_COMPILE_DEFINITIONS})
-  target_include_directories(${test_name} PRIVATE ${COMMON_INCLUDE_DIRS})
+  # BEFORE: the in-tree include/ must take precedence over any system-installed
+  # Tesseract headers (e.g. a Homebrew tesseract in the same prefix as TIFF),
+  # matching how libtesseract itself is compiled.
+  target_include_directories(${test_name} BEFORE PRIVATE ${COMMON_INCLUDE_DIRS})
   target_link_libraries(${test_name} PRIVATE ${COMMON_LINK_LIBS})
   add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()

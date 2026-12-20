@@ -632,13 +632,13 @@ void FPRow::EstimatePitch(bool pass1) {
     return;
   }
 
-  int32_t cx0, cx1;
+  int32_t cx0;
   bool prev_was_good = is_good(0);
   cx0 = center_x(0);
 
   heights_.Add(box(0).height());
   for (size_t i = 1; i < num_chars(); i++) {
-    cx1 = center_x(i);
+    int32_t cx1 = center_x(i);
     int32_t pitch = cx1 - cx0;
     int32_t gap = std::max(0, real_body(i - 1).x_gap(real_body(i)));
 
@@ -735,7 +735,10 @@ void FPRow::Pass1Analyze() {
 
 bool FPRow::Pass2Analyze() {
   bool changed = false;
-  if (num_chars() <= 1 || estimated_pitch_ == 0.0f) {
+  // The loops below skip whitespace in steps of estimated_pitch_.
+  // They only terminate if each step changes the float coordinate,
+  // so a pitch below one pixel is as unusable as no pitch at all.
+  if (num_chars() <= 1 || estimated_pitch_ < 1.0f) {
     return false;
   }
   for (size_t i = 0; i < num_chars(); i++) {

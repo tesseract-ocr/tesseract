@@ -955,11 +955,18 @@ void ColPartition::ComputeLimits() {
     STATS left_stats(bounding_box_.left(), bounding_box_.right());
     STATS right_stats(bounding_box_.left(), bounding_box_.right());
     STATS width_stats(0, bounding_box_.width());
+    // STATS keeps int32_t counts, but the areas of the (possibly overlapping)
+    // blob boxes can sum to more than that, so scale the weights down to fit.
+    int64_t total_area = 0;
+    for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
+      total_area += it.data()->bounding_box().area();
+    }
+    int area_divisor = static_cast<int>(total_area / INT32_MAX) + 1;
     for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
       bbox = it.data();
       if (non_leader_count == 0 || bbox->flow() != BTFT_LEADER) {
         const TBOX &box = bbox->bounding_box();
-        int area = box.area();
+        int area = box.area() / area_divisor;
         top_stats.add(box.top(), area);
         bottom_stats.add(box.bottom(), area);
         height_stats.add(box.height(), area);
@@ -1179,7 +1186,7 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
       int right = blob->bounding_box().right();
       int height = blob->bounding_box().height();
       for (int x = left; x < right; ++x) {
-        projection[left - part_left].AddLocalCost(height);
+        projection[x - part_left].AddLocalCost(height);
       }
     }
     DPPoint *best_end =
@@ -1188,7 +1195,6 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
     if (best_end != nullptr && best_end->total_cost() < blob_count) {
       // Good enough. Call it a leader.
       result = true;
-      bool modified_blob_list = false;
       for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
         BLOBNBOX *blob = it.data();
         // If the first or last blob is spaced too much, don't mark it.
@@ -1197,7 +1203,6 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
                     blob->bounding_box().right();
           if (blob->bounding_box().width() + gap > max_step) {
             it.extract();
-            modified_blob_list = true;
             continue;
           }
         }
@@ -1206,16 +1211,15 @@ bool ColPartition::MarkAsLeaderIfMonospaced() {
                     it.data_relative(-1)->bounding_box().right();
           if (blob->bounding_box().width() + gap > max_step) {
             it.extract();
-            modified_blob_list = true;
             break;
           }
         }
         blob->set_region_type(BRT_TEXT);
         blob->set_flow(BTFT_LEADER);
       }
-      if (modified_blob_list) {
-        ComputeLimits();
-      }
+      // The caller made the partition with AddBox, which does not set the
+      // medians, so the limits are needed even if no blob was removed.
+      ComputeLimits();
       blob_type_ = BRT_TEXT;
       flow_ = BTFT_LEADER;
     } else if (textord_debug_tabfind) {

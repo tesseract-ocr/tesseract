@@ -50,7 +50,7 @@ bool test_underline(  // look for underlines
     int16_t baseline, ///< coords of baseline
     int16_t xheight   ///< height of line
 ) {
-  TDimension occ;
+  int32_t occ; // must be able to go past the range of TDimension
   STATS projection;
 
   auto blob_box = blob->bounding_box();
@@ -136,7 +136,7 @@ static void horizontal_coutline_projection( // project outlines
   ICOORD pos;        // current point
   ICOORD step;       // edge step
   int32_t length;    // of outline
-  int16_t stepindex; // current step
+  int32_t stepindex; // current step
   C_OUTLINE_IT out_it = outline->child();
 
   pos = outline->start_pos();

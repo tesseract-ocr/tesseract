@@ -50,6 +50,7 @@
 
 #include <cstdint> // for int16_t, int32_t, uint16_t
 #include <cstdio>  // for FILE
+#include <memory>  // for std::unique_ptr
 
 namespace tesseract {
 
@@ -146,6 +147,44 @@ struct TesseractStats {
   bool write_results_empty_block;
 };
 
+// The orientations of the columns of a page which is recognised column by
+// column (see TessBaseAPI::RecognizeMultiColumn). The orientation of each
+// column is detected on its own, as a page can have parts with different
+// orientations, but the detection is only sure of its result for a column
+// with enough clear text (see Tesseract::SetupPageSegAndDetectOrientation).
+// A column which is not sure takes the orientation of the columns before it
+// which are, if there are such columns and if its script is written in
+// horizontal lines only. Else its orientation is decided like that of a page.
+struct ColumnOrientations {
+  // Returns the orientation id (see OSResults) which most of the text of the
+  // sure columns so far has, or -1 if there is no such column. Only the
+  // orientations which match the direction of the text lines of a column are
+  // possible for it: ids 1 and 3 if they are vertical in the image, else ids
+  // 0 and 2. This holds for a script which is written in horizontal lines
+  // only, not for one like Japanese, which has vertical lines of upright text.
+  int Orientation(bool vertical_text_lines) const {
+    const int first = vertical_text_lines ? 1 : 0;
+    const int second = first + 2;
+    if (sure_blobs[first] == 0 && sure_blobs[second] == 0) {
+      return -1;
+    }
+    return sure_blobs[second] > sure_blobs[first] ? second : first;
+  }
+
+  // Number of blobs of the sure columns so far, for each orientation id.
+  int sure_blobs[4] = {0, 0, 0, 0};
+  // Set by the caller: the orientation id which the detection has to use for
+  // the column, or -1 if the detection decides.
+  int forced_orientation = -1;
+  // The results of the orientation detection for the last column. Set false
+  // by the caller, set by the detection.
+  bool detected = false;
+  // The column is sure of its orientation.
+  bool sure = false;
+  // The orientation id which is used for the column.
+  int orientation = 0;
+};
+
 // Struct to hold all the pointers to relevant data for processing a word.
 struct WordData {
   WordData() : word(nullptr), row(nullptr), block(nullptr), prev_word(nullptr) {}
@@ -205,6 +244,7 @@ public:
   // Destroy any existing pix and return a pointer to the pointer.
   Image *mutable_pix_binary() {
     pix_binary_.destroy();
+    pix_removed_lines_.destroy();
     return &pix_binary_;
   }
   Image pix_binary() const {
@@ -255,6 +295,20 @@ public:
   }
   void set_source_resolution(int ppi) {
     source_resolution_ = ppi;
+  }
+  // Number of columns which the automatic multi-column recognition
+  // (textord_auto_columns) used for the last page, 0 if it did not split it.
+  int auto_columns_used() const {
+    return auto_columns_used_;
+  }
+  void set_auto_columns_used(int columns) {
+    auto_columns_used_ = columns;
+  }
+  // Sets the orientations of the columns of the page if the image is a
+  // column of a page which is recognised column by column, else nullptr.
+  // They are not owned.
+  void set_column_orientations(ColumnOrientations *orientations) {
+    column_orientations_ = orientations;
   }
   int ImageWidth() const {
     return pixGetWidth(pix_binary_);
@@ -572,9 +626,9 @@ public:
   // make rej map for word
   void make_reject_map(WERD_RES *word, int16_t pass);
   bool one_ell_conflict(WERD_RES *word_res, bool update_map);
-  int16_t first_alphanum_index(const char *word, const char *word_lengths);
-  int16_t first_alphanum_offset(const char *word, const char *word_lengths);
-  int16_t alpha_count(const char *word, const char *word_lengths);
+  int first_alphanum_index(const char *word, const char *word_lengths);
+  int first_alphanum_offset(const char *word, const char *word_lengths);
+  int alpha_count(const char *word, const char *word_lengths);
   bool word_contains_non_1_digit(const char *word, const char *word_lengths);
   void dont_allow_1Il(WERD_RES *word);
   int16_t count_alphanums( // how many alphanums
@@ -956,6 +1010,7 @@ public:
   double_VAR_H(min_orientation_margin);
   BOOL_VAR_H(textord_tabfind_show_vlines);
   BOOL_VAR_H(textord_use_cjk_fp_model);
+  BOOL_VAR_H(textord_auto_columns);
   BOOL_VAR_H(poly_allow_detailed_fx);
   BOOL_VAR_H(tessedit_init_config_only);
 #ifndef DISABLED_LEGACY_ENGINE
@@ -981,15 +1036,23 @@ public:
   void ambigs_classify_and_output(const char *label, PAGE_RES_IT *pr_it, FILE *output_file);
 
 private:
-  // The filename of a backup config file. If not null, then we currently
-  // have a temporary debug config file loaded, and backup_config_file_
-  // will be loaded, and set to null when debug is complete.
-  const char *backup_config_file_;
+  // The backup of the debug params. If not null, then we currently
+  // have a temporary debug config file loaded, and backup_config_
+  // will be restored, and set to null when debug is complete.
+  std::unique_ptr<ParamsBackup> backup_config_;
   // The filename of a config file to read when processing a debug word.
   std::string word_config_;
   // Image used for input to layout analysis and tesseract recognition.
   // May be modified by the ShiroRekhaSplitter to eliminate the top-line.
   Image pix_binary_;
+  // Columns used by the last automatic multi-column recognition (0 = none).
+  int auto_columns_used_ = 0;
+  // See set_column_orientations().
+  ColumnOrientations *column_orientations_ = nullptr;
+  // The pixels of the lines which the layout analysis removed from the binary
+  // image, or nullptr. Kept for the font style pass, which needs them to find
+  // underlined words.
+  Image pix_removed_lines_;
   // Grey-level input image if the input was not binary, otherwise nullptr.
   Image pix_grey_;
   // Original input image. Color if the input was color.

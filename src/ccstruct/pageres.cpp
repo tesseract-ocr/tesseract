@@ -117,6 +117,17 @@ BLOCK_RES::BLOCK_RES(bool merge_similar_words, BLOCK *the_block) {
  * Constructor for ROW results
  *************************************************************************/
 
+// Returns the box of a word for the decision whether it is recognized as a
+// part of a line with its neighbours: the box of its good blobs. The rejected
+// blobs (noise and diacritics, which can lie between the text lines or belong
+// to the next line) are part of bounding_box() and can make a normal word look
+// too tall or close a gap. A word which has only rejected blobs keeps its
+// whole box.
+static TBOX WordBoxForMerge(const WERD *word) {
+  TBOX box = word->true_bounding_box();
+  return box.null_box() ? word->bounding_box() : box;
+}
+
 ROW_RES::ROW_RES(bool merge_similar_words, ROW *the_row) {
   WERD_IT word_it(the_row->word_list());
   WERD_RES_IT word_res_it(&word_res_list);
@@ -141,7 +152,7 @@ ROW_RES::ROW_RES(bool merge_similar_words, ROW *the_row) {
       word_res->part_of_combo = true;
       combo->copy_on(word_res);
     } else if (merge_similar_words) {
-      union_box = word_res->word->bounding_box();
+      union_box = WordBoxForMerge(word_res->word);
       add_next_word = !word_res->word->flag(W_REP_CHAR) &&
                       union_box.height() <= line_height * kMaxWordSizeRatio;
       word_res->odd_size = !add_next_word;
@@ -154,7 +165,7 @@ ROW_RES::ROW_RES(bool merge_similar_words, ROW *the_row) {
         // Box height small enough.
         // Union box height small enough.
         // Horizontal gap small enough.
-        TBOX next_box = next_word->bounding_box();
+        TBOX next_box = WordBoxForMerge(next_word);
         int prev_right = union_box.right();
         union_box += next_box;
         if (next_box.height() > line_height * kMaxWordSizeRatio ||
@@ -258,6 +269,7 @@ void WERD_RES::CopySimpleFields(const WERD_RES &source) {
   done = source.done;
   unlv_crunch_mode = source.unlv_crunch_mode;
   small_caps = source.small_caps;
+  underlined = source.underlined;
   odd_size = source.odd_size;
   budget_skipped = source.budget_skipped;
   fontinfo = source.fontinfo;
@@ -985,10 +997,6 @@ bool WERD_RES::ConditionalBlobMerge(
       best_choice->set_unichar_id(new_id, i);
       modified = true;
       MergeAdjacentBlobs(i);
-      const MATRIX_COORD &coord = best_choice->MatrixCoord(i);
-      if (!coord.Valid(*ratings)) {
-        ratings->IncreaseBandSize(coord.row + 1 - coord.col);
-      }
       BLOB_CHOICE_LIST *blob_choices = GetBlobChoices(i);
       if (FindMatchingChoice(new_id, blob_choices) == nullptr) {
         // Insert a fake result.
@@ -1009,11 +1017,21 @@ void WERD_RES::MergeAdjacentBlobs(unsigned index) {
     reject_map.remove_pos(index);
   }
   best_choice->remove_unichar_id(index + 1);
-  rebuild_word->MergeBlobs(index, index + 2);
+  if (rebuild_word != nullptr) {
+    // Words from the LSTM recognizer have no rebuild_word.
+    rebuild_word->MergeBlobs(index, index + 2);
+  }
   box_word->MergeBoxes(index, index + 2);
   if (index + 1 < best_state.size()) {
     best_state[index] += best_state[index + 1];
     best_state.erase(best_state.begin() + index + 1);
+  }
+  if (ratings != nullptr) {
+    // The merged blob may need a wider band in the ratings matrix.
+    const MATRIX_COORD &coord = best_choice->MatrixCoord(index);
+    if (!coord.Valid(*ratings)) {
+      ratings->IncreaseBandSize(coord.row + 1 - coord.col);
+    }
   }
 }
 
@@ -1394,6 +1412,11 @@ void PAGE_RES_IT::ReplaceCurrentWord(
   // WERD_RES::InitForRetryRecognition), which shares the input WERD. That
   // WERD is deleted below, so give such a word a WERD of its own, with a
   // fake blob at each blob of the input word, like the words from LSTM.
+  // Unlike the words from LSTM, it can be a result of the legacy engine, with
+  // a best_state which counts chopped pieces instead of fake blobs and with a
+  // box for each character already, so it gets its blobs back as a whole and
+  // keeps its boxes.
+  std::vector<bool> is_input_copy(words->size());
   for (size_t w = 0; w < words->size(); ++w) {
     WERD_RES *word_w = (*words)[w];
     if (word_w->word == input_word->word) {
@@ -1408,6 +1431,10 @@ void PAGE_RES_IT::ReplaceCurrentWord(
       }
       word_w->word = new_word;
       word_w->combination = true; // It owns its word.
+      // The word can get fake blobs below. They have no outlines, so the
+      // legacy engine must not chop and recognize the word again in pass 2.
+      word_w->done = true;
+      is_input_copy[w] = true;
     }
   }
   // Set the BOL/EOL flags on the words from the input word.
@@ -1458,7 +1485,12 @@ void PAGE_RES_IT::ReplaceCurrentWord(
     std::vector<int> blob_ends;
     C_BLOB_LIST *next_word_blobs =
         w + 1 < words->size() ? (*words)[w + 1]->word->cblob_list() : nullptr;
-    ComputeBlobEnds(*word_w, clip_box, next_word_blobs, &blob_ends);
+    if (is_input_copy[w]) {
+      // All the blobs up to the end of the word belong to it.
+      blob_ends.push_back(clip_box.right());
+    } else {
+      ComputeBlobEnds(*word_w, clip_box, next_word_blobs, &blob_ends);
+    }
     // Remove the fake blobs on the current word, but keep safe for back-up if
     // no blob can be found.
     C_BLOB_LIST fake_blobs;
@@ -1483,14 +1515,19 @@ void PAGE_RES_IT::ReplaceCurrentWord(
         blob_box += MoveAndClipBlob(&rej_b_it, &dest_it, clip_box);
         rej_b_it.forward();
       }
-      if (blob_box.null_box()) {
+      if (blob_box.null_box() && !fake_b_it.empty()) {
         // Use the original box as a back-up.
         blob_box = MoveAndClipBlob(&fake_b_it, &dest_it, clip_box);
       }
       box_word->InsertBox(i, blob_box);
     }
-    delete word_w->box_word;
-    word_w->box_word = box_word;
+    if (is_input_copy[w]) {
+      // It has a box for each character already.
+      delete box_word;
+    } else {
+      delete word_w->box_word;
+      word_w->box_word = box_word;
+    }
     if (!input_word->combination) {
       // Insert word_w->word into the ROW. It doesn't own its word, so the
       // ROW needs to own it.
@@ -1768,8 +1805,8 @@ WERD_RES *PAGE_RES_IT::forward_block() {
 }
 
 void PAGE_RES_IT::rej_stat_word() {
-  int16_t chars_in_word;
-  int16_t rejects_in_word = 0;
+  int chars_in_word;
+  int rejects_in_word = 0;
 
   chars_in_word = word_res->reject_map.length();
   page_res->char_count += chars_in_word;

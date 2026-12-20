@@ -213,6 +213,9 @@ public:
   }
   // In-memory version reads the traineddata file directly from the given
   // data[data_size] array, and/or reads data via a FileReader.
+  // Note that data_size == 0 flags that data is not traineddata but a
+  // datapath as above (a NUL-terminated string or nullptr), so an empty
+  // buffer must not be passed as traineddata.
   int Init(const char *data, int data_size, const char *language,
            OcrEngineMode mode, char **configs, int configs_size,
            const std::vector<std::string> *vars_vec,
@@ -654,7 +657,9 @@ public:
    * to the given word. The mode arg should be PSM_SINGLE_WORD or
    * PSM_CIRCLE_WORD, as that will be used to control layout analysis.
    * The currently set PageSegMode is preserved.
-   * Returns false if adaption was not possible for some reason.
+   * Returns false if adaption was not possible for some reason. Adaption
+   * needs the segmentation of the legacy engine (OEM_TESSERACT_ONLY): it is
+   * not possible if LSTM recognized the word as the given text.
    */
   bool AdaptToWordStr(PageSegMode mode, const char *wordstr);
 #endif //  ndef DISABLED_LEGACY_ENGINE
@@ -820,6 +825,15 @@ private:
                                  int timeout_millisec,
                                  TessResultRenderer *renderer,
                                  int tessedit_page_number);
+  // Multi-column (newspaper) recognition: automatically detect the gutters
+  // that separate columns, recognise each column independently so that
+  // words from adjacent columns are never interleaved, and merge the results
+  // back into a single page result in column-major reading order. Used as an
+  // alternative to the normal FindLines()/recog_all_words() flow when
+  // textord_auto_columns is enabled and more than one column is detected.
+  // Returns 1 if the page was recognised by columns, 0 if it was not split
+  // and -1 if the recognition failed or was stopped by the monitor.
+  int RecognizeMultiColumn(ETEXT_DESC *monitor);
 }; // class TessBaseAPI.
 
 /** Escape a char string - replace &<>"' with HTML codes. */

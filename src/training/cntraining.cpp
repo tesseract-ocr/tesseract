@@ -196,8 +196,6 @@ int main(int argc, char *argv[]) {
 static void WriteNormProtos(const char *Directory, LIST LabeledProtoList,
                             const FEATURE_DESC_STRUCT *feature_desc) {
   FILE *File;
-  LABELEDLIST LabeledProto;
-  int N;
 
   std::string Filename = "";
   if (Directory != nullptr && Directory[0] != '\0') {
@@ -211,8 +209,8 @@ static void WriteNormProtos(const char *Directory, LIST LabeledProtoList,
   fprintf(File, "%0d\n", feature_desc->NumParams);
   WriteParamDesc(File, feature_desc->NumParams, feature_desc->ParamDesc);
   iterate(LabeledProtoList) {
-    LabeledProto = reinterpret_cast<LABELEDLIST>(LabeledProtoList->first_node());
-    N = NumberOfProtos(LabeledProto->List, true, false);
+    LABELEDLIST LabeledProto = reinterpret_cast<LABELEDLIST>(LabeledProtoList->first_node());
+    int N = NumberOfProtos(LabeledProto->List, true, false);
     if (N < 1) {
       printf(
           "\nError! Not enough protos for %s: %d protos"
@@ -233,11 +231,9 @@ static void WriteNormProtos(const char *Directory, LIST LabeledProtoList,
 
 static void WriteProtos(FILE *File, uint16_t N, LIST ProtoList, bool WriteSigProtos,
                         bool WriteInsigProtos) {
-  PROTOTYPE *Proto;
-
   // write prototypes
   iterate(ProtoList) {
-    Proto = reinterpret_cast<PROTOTYPE *>(ProtoList->first_node());
+    PROTOTYPE *Proto = reinterpret_cast<PROTOTYPE *>(ProtoList->first_node());
     if ((Proto->Significant && WriteSigProtos) || (!Proto->Significant && WriteInsigProtos)) {
       WritePrototype(File, N, Proto);
     }

@@ -441,6 +441,51 @@ TEST_F(ResultIteratorTest, GreyTest) {
   delete it;
 }
 
+// Tests GetImage with a rectangle that does not start at the image origin.
+TEST_F(ResultIteratorTest, GetImageWithRectangleTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("phototest.tif");
+  api_.SetRectangle(200, 100, 400, 300);
+  ASSERT_EQ(api_.Recognize(nullptr), 0);
+  std::unique_ptr<ResultIterator> it(api_.GetIterator());
+  ASSERT_TRUE(it != nullptr);
+  int words = 0;
+  do {
+    int left, top, right, bottom;
+    ASSERT_TRUE(
+        it->BoundingBox(tesseract::RIL_WORD, &left, &top, &right, &bottom));
+    int img_left, img_top;
+    Image pix =
+        it->GetImage(tesseract::RIL_WORD, 0, src_pix_, &img_left, &img_top);
+    ASSERT_TRUE(pix != nullptr) << "word at " << left << "," << top;
+    EXPECT_EQ(left, img_left);
+    EXPECT_EQ(top, img_top);
+    EXPECT_EQ(right - left, pixGetWidth(pix));
+    EXPECT_EQ(bottom - top, pixGetHeight(pix));
+    pix.destroy();
+    ++words;
+  } while (it->Next(tesseract::RIL_WORD));
+  EXPECT_GT(words, 0);
+
+  // The block mask must keep the text of each block.
+  it->Begin();
+  do {
+    int left, top;
+    Image pix = it->GetImage(tesseract::RIL_BLOCK, 0, src_pix_, &left, &top);
+    ASSERT_TRUE(pix != nullptr);
+    Box *box = boxCreate(left, top, pixGetWidth(pix), pixGetHeight(pix));
+    Image crop = pixClipRectangle(src_pix_, box, nullptr);
+    boxDestroy(&box);
+    l_int32 masked_pixels = 0;
+    l_int32 crop_pixels = 0;
+    pixCountPixels(pix, &masked_pixels, nullptr);
+    pixCountPixels(crop, &crop_pixels, nullptr);
+    EXPECT_EQ(crop_pixels, masked_pixels);
+    crop.destroy();
+    pix.destroy();
+  } while (it->Next(tesseract::RIL_BLOCK));
+}
+
 // Tests that higher-level iteration lands at both the logical and physical
 // start of each LTR object, including when constructed from an interior word.
 TEST_F(ResultIteratorTest, IteratorLevelStartsTest) {
