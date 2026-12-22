@@ -233,6 +233,120 @@ TEST(PageResTest, ReplaceCurrentWordCopiesSharedCombinationWord) {
   EXPECT_EQ(nullptr, it.forward());
 }
 
+// Makes a row whose input word is a combination of two fuzzy-spaced words,
+// as ROW_RES makes for a line of Arabic script with uncertain spaces, and
+// replaces that word with LSTM words of the given boxes, one box per
+// character. Returns the LSTM words, which the page owns afterwards.
+std::vector<WERD_RES *> ReplaceCombination(
+    BLOCK_LIST *blocks, const std::vector<TBOX> &first,
+    const std::vector<TBOX> &second, const std::vector<std::vector<TBOX>> &lstm,
+    PAGE_RES **page_res) {
+  static const UNICHARSET unicharset;
+  WERD *second_werd = MakeWord(second);
+  second_werd->set_flag(W_FUZZY_NON, true);
+  AddRow(blocks, {MakeWord(first), second_werd});
+  *page_res = new PAGE_RES(false, blocks, nullptr);
+  PAGE_RES_IT it(*page_res);
+  EXPECT_TRUE(it.word()->combination);
+  PointerVector<WERD_RES> words;
+  std::vector<WERD_RES *> result;
+  for (const auto &boxes : lstm) {
+    WERD_RES *word = MakeLSTMWord(boxes, unicharset);
+    words.push_back(word);
+    result.push_back(word);
+  }
+  it.ReplaceCurrentWord(&words);
+  return result;
+}
+
+// Returns whether the word holds a blob with exactly this box, which is true
+// for an input blob that was not clipped.
+bool HasBlob(const WERD_RES *word, const TBOX &box) {
+  C_BLOB_IT b_it(word->word->cblob_list());
+  for (b_it.mark_cycle_pt(); !b_it.cycled_list(); b_it.forward()) {
+    if (b_it.data()->bounding_box() == box) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const std::vector<TBOX> kLongWord = {TBOX(10, 10, 20, 30), TBOX(25, 10, 35, 30),
+                                     TBOX(40, 10, 50, 30), TBOX(55, 10, 65, 30),
+                                     TBOX(70, 10, 80, 30)};
+// The second part of each combination, far right of the first.
+const std::vector<TBOX> kFarWord = {TBOX(250, 10, 260, 30)};
+
+// One part of the input word covers a long and a short LSTM word. The short
+// word is too small for a significant overlap with that part, so the long
+// word must not take its blobs. A dot right of the middle of the gap between
+// the two words goes to the short word and stays a real blob.
+TEST(PageResTest, ReplaceCurrentWordKeepsShortNextWordBlobs) {
+  BLOCK_LIST blocks;
+  PAGE_RES *page_res;
+  const TBOX dot(91, 10, 97, 30);
+  const TBOX short_blob(100, 10, 118, 30);
+  std::vector<TBOX> first = kLongWord;
+  first.push_back(dot);
+  first.push_back(short_blob);
+  auto words = ReplaceCombination(
+      &blocks, first, kFarWord, {kLongWord, {short_blob}, kFarWord}, &page_res);
+  EXPECT_EQ(TBOX(10, 10, 80, 30), words[0]->word->bounding_box());
+  EXPECT_EQ(5, words[0]->word->cblob_list()->length());
+  EXPECT_EQ(TBOX(91, 10, 118, 30), words[1]->word->bounding_box());
+  EXPECT_TRUE(HasBlob(words[1], dot));
+  EXPECT_TRUE(HasBlob(words[1], short_blob));
+  EXPECT_EQ(TBOX(250, 10, 260, 30), words[2]->word->bounding_box());
+  delete page_res;
+}
+
+// The same with LSTM word boxes which overlap. The long word keeps the blobs
+// inside its own LSTM box.
+TEST(PageResTest, ReplaceCurrentWordKeepsBlobsInsideOwnLSTMBox) {
+  BLOCK_LIST blocks;
+  PAGE_RES *page_res;
+  const TBOX last_blob(72, 10, 80, 30);
+  const TBOX short_blob(84, 10, 95, 30);
+  std::vector<TBOX> long_word(kLongWord.begin(), kLongWord.end() - 1);
+  long_word.push_back(last_blob);
+  std::vector<TBOX> first = long_word;
+  first.push_back(short_blob);
+  auto words = ReplaceCombination(&blocks, first, kFarWord,
+                                  {long_word, {TBOX(76, 10, 95, 30)}, kFarWord},
+                                  &page_res);
+  EXPECT_EQ(TBOX(10, 10, 80, 30), words[0]->word->bounding_box());
+  EXPECT_TRUE(HasBlob(words[0], last_blob));
+  EXPECT_EQ(TBOX(84, 10, 95, 30), words[1]->word->bounding_box());
+  EXPECT_TRUE(HasBlob(words[1], short_blob));
+  delete page_res;
+}
+
+// A long, a short and a long LSTM word in one part of the input word. A blob
+// which the short word leaves over goes to the next word, whose box must not
+// reach back over the short word.
+TEST(PageResTest, ReplaceCurrentWordKeepsNextWordOffShortWord) {
+  BLOCK_LIST blocks;
+  PAGE_RES *page_res;
+  const TBOX short_blob(100, 10, 116, 30);
+  const TBOX left_over(112, 10, 124, 30);
+  const std::vector<TBOX> third = {
+      TBOX(140, 10, 160, 30), TBOX(165, 10, 185, 30), TBOX(190, 10, 210, 30)};
+  std::vector<TBOX> first = kLongWord;
+  first.push_back(short_blob);
+  first.push_back(left_over);
+  first.insert(first.end(), third.begin(), third.end());
+  auto words = ReplaceCombination(
+      &blocks, first, kFarWord,
+      {kLongWord, {TBOX(100, 10, 118, 30)}, third, kFarWord}, &page_res);
+  EXPECT_EQ(TBOX(10, 10, 80, 30), words[0]->word->bounding_box());
+  EXPECT_EQ(TBOX(100, 10, 116, 30), words[1]->word->bounding_box());
+  EXPECT_LE(words[1]->word->bounding_box().right(),
+            words[2]->word->bounding_box().left());
+  EXPECT_EQ(210, words[2]->word->bounding_box().right());
+  EXPECT_TRUE(HasBlob(words[2], third[0]));
+  delete page_res;
+}
+
 // restart_row() starts from the current block, so use a block after the first.
 TEST(PageResTest, RestartRowInLaterBlock) {
   BLOCK_LIST blocks;

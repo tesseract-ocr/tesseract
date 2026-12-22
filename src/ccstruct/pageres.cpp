@@ -1335,6 +1335,9 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
   constexpr int kSignificantOverlapFraction = 4;
   TBOX clipped_box;
   TBOX current_box = words[w_index]->word->bounding_box();
+  // Whether an input word covers the gap after the clip box of the previous
+  // word, see below.
+  bool gap_covered = false;
   TBOX next_box;
   if (static_cast<size_t>(w_index + 1) < words.size() &&
       words[w_index + 1] != nullptr && words[w_index + 1]->word != nullptr) {
@@ -1346,6 +1349,10 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
       continue;
     }
     TBOX w_box = w_it.data()->word->bounding_box();
+    if (!prev_box.null_box() && w_box.left() <= prev_box.right() &&
+        w_box.right() >= current_box.left()) {
+      gap_covered = true;
+    }
     int height_limit = std::min<int>(w_box.height(), w_box.width() / 2);
     int width_limit = w_box.width() / kSignificantOverlapFraction;
     int min_significant_overlap = std::max(height_limit, width_limit);
@@ -1360,7 +1367,28 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
         // We have no choice but to use the LSTM word edge.
         clipped_box.set_right(current_box.right());
       } else {
-        clipped_box += w_box;
+        // The input word may also cover the previous or the next LSTM word
+        // when that word is too small for a significant overlap, for example
+        // when a whole line of Arabic script is a single input word. Keep
+        // those words out, or their blobs end up in a box of this word, but
+        // never clip inside the LSTM box of this word.
+        TBOX own_box = w_box;
+        if (!prev_box.null_box()) {
+          // A blob which the previous word left over may reach back over it.
+          int boundary = std::min<int>(prev_box.right(), current_box.left());
+          own_box.set_left(std::max<int>(own_box.left(), boundary));
+        }
+        if (!next_box.null_box() && own_box.right() >= next_box.x_middle()) {
+          // Split in the middle of the gap between the two LSTM words, so
+          // that small blobs at the start of the next word, such as dots, stay
+          // with that word.
+          int boundary = current_box.right();
+          if (boundary < next_box.left()) {
+            boundary = (boundary + next_box.left()) / 2;
+          }
+          own_box.set_right(std::min<int>(own_box.right(), boundary));
+        }
+        clipped_box += own_box;
       }
     }
   }
@@ -1370,6 +1398,12 @@ static TBOX ComputeWordBounds(const tesseract::PointerVector<WERD_RES> &words,
   }
   if (clipped_box.width() <= 0) {
     clipped_box = current_box;
+    // The blobs between the clip box of the previous word and this word go
+    // to this word. When an input word covers that gap, start the clip box
+    // at the previous one, so that those blobs stay real.
+    if (gap_covered && prev_box.right() < clipped_box.left()) {
+      clipped_box.set_left(prev_box.right());
+    }
   }
   return clipped_box;
 }
