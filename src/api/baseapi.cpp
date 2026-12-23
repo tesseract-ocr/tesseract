@@ -1303,7 +1303,7 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
     // Switch to alternate mode for retry.
     ReadConfigFile(retry_config);
     SetImage(pix);
-    Recognize(nullptr);
+    failed = Recognize(nullptr) < 0;
     // Restore saved config variables.
     ParamUtils::RestoreParams(old_vars);
   }
