@@ -583,6 +583,40 @@ Boxa *TessBaseAPI::GetRegions(Pixa **pixa) {
   return GetComponentImages(RIL_BLOCK, false, pixa, nullptr);
 }
 
+int TessBaseAPI::GetTableCount() const {
+  return page_res_ == nullptr ? 0 : static_cast<int>(tesseract_->tables().size());
+}
+
+bool TessBaseAPI::GetTableSize(int table, int *rows, int *columns) const {
+  if (table < 0 || table >= GetTableCount()) {
+    return false;
+  }
+  const auto &grid = tesseract_->tables()[table];
+  *rows = static_cast<int>(grid.y.size()) - 1;
+  *columns = static_cast<int>(grid.x.size()) - 1;
+  return true;
+}
+
+bool TessBaseAPI::GetTableCellBoundingBox(int table, int row, int column, int *left, int *top,
+                                         int *right, int *bottom) const {
+  int rows, columns;
+  if (!GetTableSize(table, &rows, &columns) || row < 0 || row >= rows ||
+      column < 0 || column >= columns) {
+    return false;
+  }
+  const auto &grid = tesseract_->tables()[table];
+  // Layout uses a bottom-left origin, so the last interval is the top row.
+  TBOX box(grid.x[column], grid.y[rows - row - 1], grid.x[column + 1], grid.y[rows - row]);
+  box.rotate_large(grid.rotation);
+  const int scale = GetThresholdedImageScaleFactor();
+  const int height = rect_height_ * scale;
+  *left = rect_left_ + ClipToRange(box.left() / scale, 0, rect_width_);
+  *top = rect_top_ + ClipToRange((height - box.top()) / scale, 0, rect_height_);
+  *right = rect_left_ + ClipToRange((box.right() + scale - 1) / scale, 0, rect_width_);
+  *bottom = rect_top_ + ClipToRange((height - box.bottom() + scale - 1) / scale, 0, rect_height_);
+  return true;
+}
+
 /**
  * Get the textlines as a leptonica-style Boxa, Pixa pair, in reading order.
  * Can be called before or after Recognize.

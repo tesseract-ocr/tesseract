@@ -218,6 +218,7 @@ int Tesseract::AutoPageSeg(PageSegMode pageseg_mode, BLOCK_LIST *blocks, TO_BLOC
                            BLOBNBOX_LIST *diacritic_blobs, Tesseract *osd_tess, OSResults *osr) {
   Image photomask_pix = nullptr;
   Image musicmask_pix = nullptr;
+  std::vector<TableGrid> tables;
   // The blocks made by the ColumnFinder. Moved to blocks before return.
   BLOCK_LIST found_blocks;
   TO_BLOCK_LIST temp_blocks;
@@ -241,9 +242,11 @@ int Tesseract::AutoPageSeg(PageSegMode pageseg_mode, BLOCK_LIST *blocks, TO_BLOC
 #endif // ndef DISABLED_LEGACY_ENGINE
     result = finder->FindBlocks(pageseg_mode, to_block,
                                 photomask_pix, pix_thresholds_, pix_grey_, &pixa_debug_,
-                                &found_blocks, diacritic_blobs, to_blocks);
+                                &found_blocks, diacritic_blobs, to_blocks,
+                                textord_tablefind_recognize_tables ? &tables : nullptr);
     if (result >= 0) {
       finder->GetDeskewVectors(&deskew_, &reskew_);
+      tables_ = std::move(tables);
     }
     delete finder;
   }

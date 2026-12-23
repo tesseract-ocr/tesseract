@@ -359,6 +359,28 @@ public:
   Boxa *GetRegions(Pixa **pixa);
 
   /**
+   * Number of tables with a recognized grid on the current page.
+   * Set textord_tablefind_recognize_tables to 1 and use PSM_AUTO before
+   * calling AnalyseLayout() or Recognize(). These queries do not run OCR.
+   * Completed layout remains available if OCR is cancelled. SetImage(),
+   * SetRectangle() and Clear() discard the previous grids. Pages recognized
+   * as separate columns (textord_auto_columns) have no page-wide grid.
+   */
+  int GetTableCount() const;
+
+  /** Get the dimensions of a zero-based table. Returns false for an invalid index. */
+  bool GetTableSize(int table, int *rows, int *columns) const;
+
+  /**
+   * Get a cell's bounding box in original image coordinates, as in
+   * PageIterator::BoundingBox(). Rows run from top to bottom and columns
+   * from left to right in the upright table. All indices are zero-based.
+   * Returns false for an invalid table, row or column.
+   */
+  bool GetTableCellBoundingBox(int table, int row, int column, int *left, int *top,
+                               int *right, int *bottom) const;
+
+  /**
    * Get the textlines as a leptonica-style
    * Boxa, Pixa pair, in reading order.
    * Can be called before or after Recognize.

@@ -402,6 +402,8 @@ Tesseract::Tesseract()
                     this->params())
     , BOOL_MEMBER(textord_tabfind_show_vlines, false, "Debug line finding", this->params())
     , BOOL_MEMBER(textord_use_cjk_fp_model, false, "Use CJK fixed pitch model", this->params())
+    , BOOL_MEMBER(textord_tablefind_recognize_tables, false,
+                  "Enables the table recognizer for table layout and filtering.", this->params())
     , BOOL_MEMBER(textord_auto_columns, false,
                  "Automatically detect and split multi-column (newspaper) "
                  "layouts, recognising each column independently and merging "
@@ -506,6 +508,7 @@ void Tesseract::Clear() {
   pix_thresholds_.destroy();
   deskew_ = FCOORD(1.0f, 0.0f);
   reskew_ = FCOORD(1.0f, 0.0f);
+  tables_.clear();
   gradient_ = 0.0f;
   splitter_.Clear();
   for (auto &sub_lang : sub_langs_) {
