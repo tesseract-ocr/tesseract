@@ -1314,6 +1314,7 @@ endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += stats_test
 check_PROGRAMS += stridemap_test
 check_PROGRAMS += stringrenderer_test
+check_PROGRAMS += strokewidth_test
 check_PROGRAMS += tablefind_test
 check_PROGRAMS += tablerecog_test
 check_PROGRAMS += tabvector_test
@@ -1694,6 +1695,10 @@ stringrenderer_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 stringrenderer_test_LDADD += $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
 stringrenderer_test_LDADD += $(pangocairo_LIBS) $(pangoft2_LIBS)
 stringrenderer_test_LDADD += $(cairo_LIBS) $(pango_LIBS)
+
+strokewidth_test_SOURCES = unittest/strokewidth_test.cc
+strokewidth_test_CPPFLAGS = $(unittest_CPPFLAGS)
+strokewidth_test_LDADD = $(TESS_LIBS)
 
 tablefind_test_SOURCES = unittest/tablefind_test.cc
 tablefind_test_CPPFLAGS = $(unittest_CPPFLAGS)
