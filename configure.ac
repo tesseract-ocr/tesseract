@@ -513,6 +513,8 @@ AC_ARG_WITH([system-gtest],
             AS_HELP_STRING([--with-system-gtest],
                            [Use installed GoogleTest and GoogleMock for make check instead of the submodule]),
             [], [with_system_gtest=no])
+AS_CASE([$with_system_gtest], [yes|no], [],
+        [AC_MSG_ERROR([--with-system-gtest accepts only yes or no])])
 AM_CONDITIONAL([USE_SYSTEM_GTEST], [test "$with_system_gtest" = yes])
 AS_IF([test "$with_system_gtest" = yes], [
   PKG_CHECK_MODULES([SYSTEM_GTEST], [gtest_main])

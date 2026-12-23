@@ -1164,6 +1164,9 @@ unittest_CPPFLAGS += -I$(top_srcdir)/src/dict
 unittest_CPPFLAGS += -I$(top_srcdir)/src/lstm
 unittest_CPPFLAGS += -I$(top_srcdir)/src/textord
 unittest_CPPFLAGS += -I$(top_srcdir)/unittest/util
+if USE_SYSTEM_GTEST
+unittest_CPPFLAGS += $(SYSTEM_GTEST_CFLAGS) $(SYSTEM_GMOCK_CFLAGS)
+endif
 unittest_CPPFLAGS += $(LEPTONICA_CFLAGS)
 if ENABLE_TRAINING
 unittest_CPPFLAGS += -I$(top_srcdir)/src/training
@@ -1177,7 +1180,6 @@ unittest_CPPFLAGS += -I$(top_srcdir)/src/wordrec
 unittest_CPPFLAGS += -I$(top_srcdir)/unittest
 
 if USE_SYSTEM_GTEST
-unittest_CPPFLAGS += $(SYSTEM_GTEST_CFLAGS) $(SYSTEM_GMOCK_CFLAGS)
 GTEST_LIBS = $(SYSTEM_GTEST_LIBS)
 GMOCK_LIBS = $(SYSTEM_GMOCK_LIBS)
 else
