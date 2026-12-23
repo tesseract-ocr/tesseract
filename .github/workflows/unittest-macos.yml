@@ -40,7 +40,7 @@ jobs:
 
     - name: Configure (macOS Homebrew)
       run: |
-           ./configure '--disable-shared' '--with-pic' \
+           ./configure '--disable-shared' '--enable-openmp' '--with-pic' \
                 'CXX=${{ matrix.config.cxx }}' \
                 'CXXFLAGS=-g -O2 -fsanitize=address,undefined'
 

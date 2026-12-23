@@ -293,7 +293,10 @@ if test "$enable_legacy" = "no"; then
   AC_DEFINE([DISABLED_LEGACY_ENGINE], [1], [Disable legacy OCR engine])
 fi
 
-# check whether to build OpenMP support
+# check whether to build OpenMP support (off by default, like in the CMake build)
+AC_ARG_ENABLE([openmp],
+  AS_HELP_STRING([--enable-openmp], [build with OpenMP support @<:@default=no@:>@]),
+  [], [enable_openmp=no])
 AC_OPENMP
 
 have_tiff=false

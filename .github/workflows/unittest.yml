@@ -54,7 +54,7 @@ jobs:
 
     - name: Configure (Linux)
       run: |
-           ./configure '--disable-shared' 'CXX=${{ matrix.config.cxx }}' \
+           ./configure '--disable-shared' '--enable-openmp' 'CXX=${{ matrix.config.cxx }}' \
                'CXXFLAGS=${{ matrix.config.cxxflags }}'
 
     - name: Make and Install Tesseract
