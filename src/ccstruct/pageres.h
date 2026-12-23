@@ -488,6 +488,11 @@ public:
   // bln_boxes, chopped_word, seam_array, denorm, best_choice, raw_choice.
   void SetupFake(const UNICHARSET &uch);
 
+  // Sets up a result in which each blob of the word is the given character,
+  // for a word of repeated characters (a leader) which is not recognized.
+  // The word must have blobs.
+  void SetupRepeatedChar(const UNICHARSET &uch, UNICHAR_ID unichar_id, float certainty);
+
   // Set the word as having the script of the input unicharset.
   void SetupWordScript(const UNICHARSET &unicharset_in);
 
