@@ -295,9 +295,13 @@ fi
 
 # check whether to build OpenMP support (off by default, like in the CMake build)
 AC_ARG_ENABLE([openmp],
-  AS_HELP_STRING([--enable-openmp], [build with OpenMP support @<:@default=no@:>@]),
+  AS_HELP_STRING([--enable-openmp], [build with OpenMP (--disable-openmp is the default)]),
   [], [enable_openmp=no])
 AC_OPENMP
+# AC_OPENMP itself continues without OpenMP if the compiler does not support it.
+if test "$enable_openmp" != "no" && test "$ac_cv_prog_cxx_openmp" = "unsupported"; then
+  AC_MSG_FAILURE([--enable-openmp was given, but test for OpenMP failed])
+fi
 
 have_tiff=false
 # Note that the first usage of AC_CHECK_HEADERS must be unconditional.

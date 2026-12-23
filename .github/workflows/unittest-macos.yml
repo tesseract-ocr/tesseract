@@ -1,5 +1,5 @@
 name: unittest-macos
-# autotools build on homebrew. unittests with address sanitizers. with openmp.
+# autotools build on homebrew. unittests with address sanitizers. without openmp.
 on:
   #push:
   schedule:
@@ -40,7 +40,7 @@ jobs:
 
     - name: Configure (macOS Homebrew)
       run: |
-           ./configure '--disable-shared' '--enable-openmp' '--with-pic' \
+           ./configure '--disable-shared' '--with-pic' \
                 'CXX=${{ matrix.config.cxx }}' \
                 'CXXFLAGS=-g -O2 -fsanitize=address,undefined'
 

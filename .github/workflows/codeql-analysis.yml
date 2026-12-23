@@ -78,7 +78,7 @@ jobs:
     - name: Build
       run: |
        ./autogen.sh
-       ./configure
+       ./configure --enable-openmp
        make all training
 
     - name: Perform CodeQL Analysis
