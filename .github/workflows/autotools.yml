@@ -3,8 +3,8 @@ name: autotools
 # run command line tests, basicapitest and unittests. '--disable-openmp'
 on:
   #push:
-  schedule:
-    - cron: 0 20 * * *
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
 jobs:
 
@@ -17,7 +17,6 @@ jobs:
           - { name: ubuntu-22.04-clang-15-autotools, os: ubuntu-22.04, cxx: clang++-15 } #installed
 
           - { name: ubuntu-24.04-gcc-14-autotools, os: ubuntu-24.04, cxx: g++-14, docs: true } #installed
-          - { name: ubuntu-22.04-gcc-12-autotools, os: ubuntu-22.04, cxx: g++-12 } #installed
           - { name: ubuntu-22.04-gcc-11-autotools, os: ubuntu-22.04, cxx: g++-11 } #installed
 
     steps:
@@ -27,7 +26,7 @@ jobs:
 
     - name: Download fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            # Add the fonts with the names which "make check" expects. They are the
            # same files which it would download from SourceForge otherwise.
@@ -63,7 +62,7 @@ jobs:
 
     - name: Make and Install Tesseract
       run: |
-           make -j 8
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install install
 
     - name: Build documentation
@@ -84,10 +83,14 @@ jobs:
 
     - name: Make and Install Training Tools
       run: |
-           make training -j 8
+           make training -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install training-install
 
-    - name: Make and run Unit Tests
+    - name: Build Unit Tests
+      run: |
+           make -j "$(getconf _NPROCESSORS_ONLN)" check TESTS=
+
+    - name: Run Unit Tests
       run: |
            make check
 

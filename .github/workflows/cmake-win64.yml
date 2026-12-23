@@ -2,17 +2,26 @@
 name: cmake-win64
 on:
   push:
+    branches: [main]
     paths:
       - cmake/**
       - '**/CMakeLists.txt'
   pull_request:
     types: [opened, reopened, synchronize]
     paths:
+      - '**.cpp'
+      - '**.h'
       - cmake/**
       - '**/CMakeLists.txt'
-  schedule:
-    - cron: 0 5 * * *
+      - '.github/workflows/cmake-win64.yml'
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
+
+# A new push to a pull request cancels the run for the previous push.
+concurrency:
+  group: cmake-win64-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   ILOC: d:/a/local
