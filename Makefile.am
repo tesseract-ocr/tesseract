@@ -1176,6 +1176,11 @@ unittest_CPPFLAGS += -I$(top_srcdir)/src/viewer
 unittest_CPPFLAGS += -I$(top_srcdir)/src/wordrec
 unittest_CPPFLAGS += -I$(top_srcdir)/unittest
 
+if USE_SYSTEM_GTEST
+unittest_CPPFLAGS += $(SYSTEM_GTEST_CFLAGS) $(SYSTEM_GMOCK_CFLAGS)
+GTEST_LIBS = $(SYSTEM_GTEST_LIBS)
+GMOCK_LIBS = $(SYSTEM_GMOCK_LIBS)
+else
 # Build googletest:
 check_LTLIBRARIES = libgtest.la libgtest_main.la libgmock.la libgmock_main.la
 libgtest_la_SOURCES = unittest/third_party/googletest/googletest/src/gtest-all.cc
@@ -1197,15 +1202,17 @@ libgmock_main_la_SOURCES = unittest/third_party/googletest/googlemock/src/gmock_
 libgmock_main_la_CPPFLAGS = $(GMOCK_INCLUDES) \
                             -pthread
 
-# Build unittests
+unittest_CPPFLAGS += -isystem $(top_srcdir)/unittest/third_party/googletest/googletest/include
+unittest_CPPFLAGS += -isystem $(top_srcdir)/unittest/third_party/googletest/googlemock/include
 GTEST_LIBS =  libgtest.la libgtest_main.la -lpthread
 GMOCK_LIBS =  libgmock.la libgmock_main.la
+endif
+
+# Build unittests
 TESS_LIBS = $(GTEST_LIBS)
 TESS_LIBS += libtesseract.la $(libarchive_LIBS)
 TRAINING_LIBS = libtesseract_training.la
 TRAINING_LIBS += $(TESS_LIBS)
-unittest_CPPFLAGS += -isystem $(top_srcdir)/unittest/third_party/googletest/googletest/include
-unittest_CPPFLAGS += -isystem $(top_srcdir)/unittest/third_party/googletest/googlemock/include
 
 check_PROGRAMS = apiexample_test
 if !DISABLED_LEGACY_ENGINE

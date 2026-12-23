@@ -110,6 +110,12 @@ fails rather than silently omitting the tests.
 
 ### Autotools
 
+By default, `make check` builds GoogleTest and GoogleMock from the submodule.
+To use installed libraries instead, run `./configure --with-system-gtest`.
+Both `gtest_main` and `gmock` must be available through `pkg-config`. Set
+`PKG_CONFIG_PATH` if their `.pc` files are outside the default search path.
+You still need the `test` submodule and the data and fonts used by the tests.
+
 To run the tests, do the following in tesseract folder
 
 ```

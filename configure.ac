@@ -509,6 +509,16 @@ else
   AC_MSG_ERROR([Leptonica 1.80 or higher is required. Try to install libleptonica-dev package.])
 fi
 
+AC_ARG_WITH([system-gtest],
+            AS_HELP_STRING([--with-system-gtest],
+                           [Use installed GoogleTest and GoogleMock for make check instead of the submodule]),
+            [], [with_system_gtest=no])
+AM_CONDITIONAL([USE_SYSTEM_GTEST], [test "$with_system_gtest" = yes])
+AS_IF([test "$with_system_gtest" = yes], [
+  PKG_CHECK_MODULES([SYSTEM_GTEST], [gtest_main])
+  PKG_CHECK_MODULES([SYSTEM_GMOCK], [gmock])
+])
+
 AM_CONDITIONAL([HAVE_LIBARCHIVE], false)
 AS_IF([test "x$with_archive" != xno], [
   PKG_CHECK_MODULES([libarchive], [libarchive], [have_libarchive=true], [have_libarchive=false])
