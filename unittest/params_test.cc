@@ -8,8 +8,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cmath>   // for std::signbit
 #include <cstdint> // for int32_t
 #include <string>  // for std::string
+#include <thread>  // for std::thread
 
 #include "include_gunit.h"
 #include "params.h"
@@ -52,6 +54,33 @@ TEST_F(ParamsTest, RestoresSavedValues) {
   EXPECT_EQ(0.123456789012345, static_cast<double>(double_param_));
   EXPECT_EQ(1, static_cast<int32_t>(init_param_));
   EXPECT_EQ(2, static_cast<int32_t>(debug_param_));
+}
+
+// Separate instances share the global parameters. ThreadSanitizer detects
+// writes to them when both instances restore only their own changes.
+TEST_F(ParamsTest, RestoreInParallel) {
+  ParamsVectors other;
+  IntParam other_param(3, "other_int", "An integer", false, &other);
+  ParamsBackup first, second;
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, &vectors_, &first);
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, &other, &second);
+  int_param_.set_value(8);
+  other_param.set_value(4);
+
+  std::thread worker([&] { ParamUtils::RestoreParams(second); });
+  ParamUtils::RestoreParams(first);
+  worker.join();
+  EXPECT_EQ(7, static_cast<int32_t>(int_param_));
+  EXPECT_EQ(3, static_cast<int32_t>(other_param));
+}
+
+TEST_F(ParamsTest, RestoresSignOfZero) {
+  ParamsBackup backup;
+  double_param_.set_value(-0.0);
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NONE, &vectors_, &backup);
+  double_param_.set_value(0.0);
+  ParamUtils::RestoreParams(backup);
+  EXPECT_TRUE(std::signbit(static_cast<double>(double_param_)));
 }
 
 // Only the parameters which satisfy the constraint are saved and restored.
