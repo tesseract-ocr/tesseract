@@ -121,6 +121,11 @@ public:
                                 TextlineProjection *projection, BLOBNBOX_LIST *diacritic_blobs,
                                 ColPartitionGrid *part_grid, ColPartition_LIST *big_parts);
 
+  // Compute a search box based on the orientation of the partition.
+  // Returns true if a suitable box can be calculated.
+  // Callback for EasyMerges. Public for the unit test.
+  bool OrientationSearchBox(ColPartition *part, TBOX *box);
+
   // Handles a click event in a display window.
   void HandleClick(int x, int y) override;
 
@@ -292,11 +297,6 @@ private:
 
   // Merge partitions where the merge appears harmless.
   void EasyMerges(ColPartitionGrid *part_grid);
-
-  // Compute a search box based on the orientation of the partition.
-  // Returns true if a suitable box can be calculated.
-  // Callback for EasyMerges.
-  bool OrientationSearchBox(ColPartition *part, TBOX *box);
 
   // Merge confirmation callback for EasyMerges.
   bool ConfirmEasyMerge(const ColPartition *p1, const ColPartition *p2);
