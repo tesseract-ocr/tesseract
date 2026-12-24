@@ -56,9 +56,14 @@ TEST_F(ParamsTest, RestoresSavedValues) {
   EXPECT_EQ(2, static_cast<int32_t>(debug_param_));
 }
 
-// Separate instances share the global parameters. ThreadSanitizer detects
-// writes to them when both instances restore only their own changes.
+// Each instance changes only its own parameter. Run with ThreadSanitizer
+// to catch writes to unchanged globals, even when the final values are correct.
 TEST_F(ParamsTest, RestoreInParallel) {
+  INT_VAR(shared_int, 42, "A shared integer");
+  BOOL_VAR(shared_bool, true, "A shared boolean");
+  STRING_VAR(shared_string, "abc", "A shared string");
+  double_VAR(shared_nan, std::nan(""), "A shared NaN");
+
   ParamsVectors other;
   IntParam other_param(3, "other_int", "An integer", false, &other);
   ParamsBackup first, second;
@@ -72,6 +77,10 @@ TEST_F(ParamsTest, RestoreInParallel) {
   worker.join();
   EXPECT_EQ(7, static_cast<int32_t>(int_param_));
   EXPECT_EQ(3, static_cast<int32_t>(other_param));
+  EXPECT_EQ(42, static_cast<int32_t>(shared_int));
+  EXPECT_TRUE(static_cast<bool>(shared_bool));
+  EXPECT_STREQ("abc", shared_string.c_str());
+  EXPECT_TRUE(std::isnan(static_cast<double>(shared_nan)));
 }
 
 TEST_F(ParamsTest, RestoresSignOfZero) {
