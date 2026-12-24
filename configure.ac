@@ -202,7 +202,14 @@ case "${host_cpu}" in
 
   riscv*)
 
-    AX_CHECK_COMPILE_FLAG([-march=rv64gcv], [rvv=true], [rvv=false], [$WERROR])
+    # Some compilers accept -march=rv64gcv but reject the clobbers in DotProduct.
+    AX_CHECK_COMPILE_FLAG([-march=rv64gcv], [rvv=true], [rvv=false], [$WERROR],
+      [AC_LANG_PROGRAM([], [[
+        asm volatile("" ::: "cc", "memory", "t0",
+                     "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+                     "v8", "v9", "v10", "v11", "v16", "v17", "v24", "v25",
+                     "vl", "vtype");
+      ]])])
     AM_CONDITIONAL([HAVE_RVV], [$rvv])
     if $rvv; then
       AC_DEFINE([HAVE_RVV], [1], [Enable RVV instructions])

@@ -52,7 +52,10 @@ static int DotProduct(const int8_t *u, const int8_t *v, int num) {
        [num] "+r" (num),
        [total] "+r" (total)
     :
-    :  "cc", "memory"
+    :  "cc", "memory", "t0",
+       "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+       "v8", "v9", "v10", "v11", "v16", "v17", "v24", "v25",
+       "vl", "vtype"
   );
 
   return total;
