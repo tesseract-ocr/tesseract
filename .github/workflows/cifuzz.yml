@@ -8,6 +8,12 @@ on:
     paths:
     - '**.cpp'
     - '**.h'
+
+# A new push to a pull request cancels the run for the previous push.
+concurrency:
+  group: cifuzz-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   Fuzzing:
     runs-on: ubuntu-latest

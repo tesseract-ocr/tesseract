@@ -23,7 +23,7 @@ jobs:
 
     - name: Download fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            mv tessdata_unittest/* ../
 
@@ -46,7 +46,7 @@ jobs:
 
     - name: Make and Install Tesseract
       run: |
-           make
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install
 
     - name: Setup for Tesseract benchmark using image from issue 263 fifteen times in a list file
