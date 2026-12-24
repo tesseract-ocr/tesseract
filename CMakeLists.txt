@@ -878,6 +878,8 @@ if(HAVE_TIFFIO_H AND WIN32)
 endif()
 
 if(OPENMP_BUILD AND UNIX)
+  # Also reached on Cygwin, which skips the Threads lookup above.
+  find_package(Threads REQUIRED)
   target_link_libraries(tesseract Threads::Threads)
 endif()
 
