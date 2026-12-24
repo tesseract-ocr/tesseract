@@ -3,8 +3,8 @@ name: unittest-disablelegacy
 
 on:
   #push:
-  schedule:
-    - cron: 0 10 * * *
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -39,12 +39,12 @@ jobs:
 
     - name: Make and Install Tesseract
       run: |
-           make
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install install
 
     - name: Make and Install Training Tools
       run: |
-           make training
+           make training -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install training-install
 
     - name: Display Version
@@ -57,7 +57,7 @@ jobs:
 
     - name: Download fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            # Add the fonts with the names which "make check" expects. They are the
            # same files which it would download from SourceForge otherwise.
@@ -71,7 +71,11 @@ jobs:
            tesseract test/testing/phototest.tif -  --tessdata-dir ../tessdata
            tesseract test/testing/devatest.png - -l hin+eng  --tessdata-dir ../tessdata
 
-    - name: Make and run Unit Tests
+    - name: Build Unit Tests
+      run: |
+           make -j "$(getconf _NPROCESSORS_ONLN)" check TESTS=
+
+    - name: Run Unit Tests
       run: |
            make check
 

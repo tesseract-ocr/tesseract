@@ -8,12 +8,18 @@ on:
       - '**.cpp'
       - '**.h'
       - '**Makefile.am'
-      - '/configure.ac'
+      - 'configure.ac'
       - 'unittest/**.c'
       - 'unittest/**.cc'
-  schedule:
-    - cron: 0 0 * * *
+      - '.github/workflows/unittest.yml'
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
+
+# A new push to a pull request cancels the run for the previous push.
+concurrency:
+  group: unittest-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   sanitizers:
@@ -60,12 +66,12 @@ jobs:
     - name: Make and Install Tesseract
       run: |
            ${{ matrix.config.cxx }} --version
-           make
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install
 
     - name: Make and Install Training Tools
       run: |
-           make training
+           make training -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make training-install
 
     - name: Display Tesseract and Training Tools Version
@@ -77,7 +83,7 @@ jobs:
 
     - name: Download fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            # Add the fonts with the names which "make check" expects. They are the
            # same files which it would download from SourceForge otherwise.
@@ -91,7 +97,13 @@ jobs:
            tesseract test/testing/phototest.tif -  --tessdata-dir ../tessdata
            tesseract test/testing/devatest.png - -l hin+eng  --tessdata-dir ../tessdata
 
-    - name: Make and run Unit Tests
+    - name: Build Unit Tests
+      env:
+        ASAN_OPTIONS: ${{ matrix.config.asan_options }}
+      run: |
+           make -j "$(getconf _NPROCESSORS_ONLN)" check TESTS=
+
+    - name: Run Unit Tests
       env:
         ASAN_OPTIONS: ${{ matrix.config.asan_options }}
       run: |
