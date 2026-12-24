@@ -3,16 +3,25 @@ name: cmake
 # test command line version of tesseract. run basicapitest.
 on:
   push:
+    branches: [main]
     paths:
       - cmake/**
       - '**/CMakeLists.txt'
   pull_request:
     paths:
+      - '**.cpp'
+      - '**.h'
       - cmake/**
       - '**/CMakeLists.txt'
-  schedule:
-    - cron: 0 21 * * *
+      - '.github/workflows/cmake.yml'
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
+
+# A new push to a pull request cancels the run for the previous push.
+concurrency:
+  group: cmake-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   basictests:
@@ -27,7 +36,7 @@ jobs:
           - { name: macos-latest-clang-cmake, os: macos-latest, cxx: clang++ } # default
 
           - { name: ubuntu-22.04-clang-15-cmake, os: ubuntu-22.04, cxx: clang++-15 } #installed
-          - { name: ubuntu-24.04-gcc-12-cmake, os: ubuntu-24.04, cxx: g++-14 } #installed
+          - { name: ubuntu-24.04-gcc-14-cmake, os: ubuntu-24.04, cxx: g++-14 } #installed
           - { name: ubuntu-22.04-gcc-12-cmake, os: ubuntu-22.04, cxx: g++-12 } #installed
 
     steps:
@@ -123,7 +132,7 @@ jobs:
 
       - name: Download fonts, tessdata and langdata required for tests
         run: |
-             git clone https://github.com/egorpugin/tessdata tessdata_unittest
+             git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
              cp tessdata_unittest/fonts/* test/testing/
              mv tessdata_unittest/* ../
 
