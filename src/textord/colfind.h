@@ -49,6 +49,10 @@ class EquationDetectBase;
 // The ColumnFinder class finds columns in the grid.
 class TESS_API ColumnFinder : public TabFind {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  ColumnFinder(const ColumnFinder &) = delete;
+  ColumnFinder &operator=(const ColumnFinder &) = delete;
+
   // Gridsize is an estimate of the text size in the image. A suitable value
   // is in TO_BLOCK::line_size after find_components has been used to make
   // the blobs.
