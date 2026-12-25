@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 #include <vector>
 #include "tablefind.h"
@@ -146,8 +147,6 @@ static BOOL_VAR(textord_tablefind_show_mark, false,
 static BOOL_VAR(textord_tablefind_show_stats, false,
                 "Show page stats used in table finding (ScrollView)");
 #endif
-static BOOL_VAR(textord_tablefind_recognize_tables, false,
-                "Enables the table recognizer for table layout and filtering.");
 
 // Templated helper function used to create destructor callbacks for the
 // BBGrid::ClearGridData() method.
@@ -258,7 +257,7 @@ void TableFinder::InsertCleanPartitions(ColPartitionGrid *grid) {
 // High level function to perform table detection
 void TableFinder::LocateTables(ColPartitionGrid *grid,
                                ColPartitionSet **all_columns,
-                               WidthCallback width_cb) {
+                               WidthCallback width_cb, std::vector<TableGrid> *tables) {
   // initialize spacing, neighbors, and columns
   InitializePartitions(all_columns);
 
@@ -322,7 +321,7 @@ void TableFinder::LocateTables(ColPartitionGrid *grid,
   AdjustTableBoundaries();
   GridMergeTableRegions();
 
-  if (textord_tablefind_recognize_tables) {
+  if (tables != nullptr) {
     // Remove false alarms consisting of a single column
     DeleteSingleColumnTables();
 
@@ -336,9 +335,9 @@ void TableFinder::LocateTables(ColPartitionGrid *grid,
 #endif // !GRAPHICS_DISABLED
 
     // Find table grid structure and reject tables that are malformed.
-    RecognizeTables();
+    RecognizeTables(nullptr);
     GridMergeTableRegions();
-    RecognizeTables();
+    RecognizeTables(tables);
 
 #ifndef GRAPHICS_DISABLED
     if (textord_show_tables) {
@@ -1876,7 +1875,7 @@ bool TableFinder::GapInXProjection(int *xprojection, int length) {
 //   -small left-aligned text areas with overlapping positioned whitespace
 //       (rejected before)
 // Overall, this just needs some more work.
-void TableFinder::RecognizeTables() {
+void TableFinder::RecognizeTables(std::vector<TableGrid> *tables) {
 #ifndef GRAPHICS_DISABLED
   ScrollView *table_win = nullptr;
   if (textord_show_tables) {
@@ -1904,10 +1903,8 @@ void TableFinder::RecognizeTables() {
   while ((found_table = gsearch.NextFullSearch()) != nullptr) {
     gsearch.RemoveBBox();
 
-    // The goal is to make the tables persistent in a list.
-    // When that happens, this will move into the search loop.
     const TBOX &found_box = found_table->bounding_box();
-    StructuredTable *table_structure = recognizer.RecognizeTable(found_box);
+    std::unique_ptr<StructuredTable> table_structure(recognizer.RecognizeTable(found_box));
 
     // Process a table. Good tables are inserted into the grid again later on
     // We can't change boxes in the grid while it is running a search.
@@ -1918,7 +1915,9 @@ void TableFinder::RecognizeTables() {
       }
 #endif
       found_table->set_bounding_box(table_structure->bounding_box());
-      delete table_structure;
+      if (tables != nullptr) {
+        tables->push_back(table_structure->TakeGrid());
+      }
       good_it.add_after_then_move(found_table);
     } else {
       delete found_table;

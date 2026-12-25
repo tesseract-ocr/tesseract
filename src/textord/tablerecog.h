@@ -21,7 +21,18 @@
 
 #include "colpartitiongrid.h"
 
+#include <utility>
+#include <vector>
+
 namespace tesseract {
+
+// Only the grid boundaries outlive the layout pass. The text and line
+// partitions used to find them belong to TableFinder.
+struct TableGrid {
+  std::vector<int> x;
+  std::vector<int> y;
+  FCOORD rotation; // From deskewed layout back to the image.
+};
 
 // There are 2 classes in this file. They have 2 different purposes.
 //  - StructuredTable contains the methods to find the structure given
@@ -82,6 +93,10 @@ public:
   // Filters text partitions that are ridiculously tall to prevent
   // merging rows.
   void set_max_text_height(int height);
+
+  TableGrid TakeGrid() {
+    return {std::move(cell_x_), std::move(cell_y_), FCOORD(1.0f, 0.0f)};
+  }
 
   // Basic accessors. Some are treated as attributes despite having indirect
   // representation.

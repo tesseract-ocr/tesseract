@@ -41,6 +41,7 @@
 #include "params.h"          // for BOOL_VAR_H, BoolParam, DoubleParam
 #include "points.h"          // for FCOORD
 #include "ratngs.h"          // for ScriptPos, WERD_CHOICE (ptr only)
+#include "tablerecog.h"      // for TableGrid
 #include "tessdatamanager.h" // for TessdataManager
 #include "textord.h"         // for Textord
 #include "wordrec.h"         // for Wordrec
@@ -235,6 +236,9 @@ public:
 #endif // ndef DISABLED_LEGACY_ENGINE
 
   // Simple accessors.
+  const std::vector<TableGrid> &tables() const {
+    return tables_;
+  }
   const FCOORD &reskew() const {
     return reskew_;
   }
@@ -1010,6 +1014,7 @@ public:
   double_VAR_H(min_orientation_margin);
   BOOL_VAR_H(textord_tabfind_show_vlines);
   BOOL_VAR_H(textord_use_cjk_fp_model);
+  BOOL_VAR_H(textord_tablefind_recognize_tables);
   BOOL_VAR_H(textord_auto_columns);
   BOOL_VAR_H(poly_allow_detailed_fx);
   BOOL_VAR_H(tessedit_init_config_only);
@@ -1073,6 +1078,7 @@ private:
   bool right_to_left_;
   FCOORD deskew_;
   FCOORD reskew_;
+  std::vector<TableGrid> tables_;
   float gradient_;
   TesseractStats stats_;
   // Sub-languages to be tried in addition to this.

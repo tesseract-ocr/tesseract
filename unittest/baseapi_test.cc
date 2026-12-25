@@ -90,6 +90,94 @@ TEST_F(TesseractTest, StaticTessBaseAPI) {
   api.End();
 }
 
+// A ruled table with five hollow glyphs in each cell. Lines alone don't
+// exercise the text partitioning which precedes table recognition.
+static Pix *MakeTableImage() {
+  Pix *pix = pixCreate(1200, 900, 1);
+  pixSetResolution(pix, 300, 300);
+  for (int y = 100; y <= 740; y += 64) {
+    pixRasterop(pix, 100, y, 1003, 3, PIX_SET, nullptr, 0, 0);
+  }
+  for (int x = 100; x <= 1100; x += 200) {
+    pixRasterop(pix, x, 100, 3, 643, PIX_SET, nullptr, 0, 0);
+  }
+  for (int y = 116; y < 740; y += 64) {
+    for (int x = 125; x < 1100; x += 200) {
+      for (int i = 0; i < 5; ++i) {
+        pixRasterop(pix, x + 18 * i, y, 12, 26, PIX_SET, nullptr, 0, 0);
+        pixRasterop(pix, x + 18 * i + 2, y + 3, 8, 20, PIX_CLR, nullptr, 0, 0);
+      }
+    }
+  }
+  return pix;
+}
+
+TEST_F(TesseractTest, TableCells) {
+  TessBaseAPI api;
+  EXPECT_EQ(0, api.GetTableCount());
+  api.InitForAnalysePage();
+  api.SetPageSegMode(PSM_AUTO);
+  ASSERT_TRUE(api.SetVariable("textord_tablefind_recognize_tables", "1"));
+  Pix *pix = MakeTableImage();
+  api.SetImage(pix);
+  pixDestroy(&pix);
+  api.SetRectangle(40, 40, 1120, 820);
+  std::unique_ptr<PageIterator> layout(api.AnalyseLayout());
+  ASSERT_NE(nullptr, layout);
+  ASSERT_EQ(1, api.GetTableCount());
+  int rows, columns;
+  ASSERT_TRUE(api.GetTableSize(0, &rows, &columns));
+  ASSERT_EQ(10, rows);
+  ASSERT_EQ(5, columns);
+  int left, top, right, bottom;
+  for (int row = 0; row < rows; ++row) {
+    for (int col = 0; col < columns; ++col) {
+      ASSERT_TRUE(api.GetTableCellBoundingBox(0, row, col, &left, &top, &right, &bottom));
+      // Each ruling is three pixels wide.
+      EXPECT_NEAR(100 + 200 * col, left, 3);
+      EXPECT_NEAR(100 + 64 * row, top, 3);
+      EXPECT_NEAR(100 + 200 * (col + 1), right, 3);
+      EXPECT_NEAR(100 + 64 * (row + 1), bottom, 3);
+    }
+  }
+  EXPECT_FALSE(api.GetTableSize(-1, &rows, &columns));
+  EXPECT_FALSE(api.GetTableSize(1, &rows, &columns));
+  EXPECT_FALSE(api.GetTableCellBoundingBox(0, -1, 0, &left, &top, &right, &bottom));
+  EXPECT_FALSE(api.GetTableCellBoundingBox(0, 0, columns, &left, &top, &right, &bottom));
+
+  TessBaseAPI other;
+  other.InitForAnalysePage();
+  bool enabled;
+  ASSERT_TRUE(other.GetBoolVariable("textord_tablefind_recognize_tables", &enabled));
+  EXPECT_FALSE(enabled);
+  EXPECT_EQ(0, other.GetTableCount());
+  layout.reset();
+  api.SetRectangle(0, 0, 80, 80);
+  EXPECT_EQ(0, api.GetTableCount());
+  EXPECT_FALSE(api.GetTableCellBoundingBox(0, 0, 0, &left, &top, &right, &bottom));
+}
+
+TEST_F(TesseractTest, TableLayoutSurvivesCancelledOCR) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.SetPageSegMode(PSM_AUTO);
+  ASSERT_TRUE(api.SetVariable("textord_tablefind_recognize_tables", "1"));
+  Pix *pix = MakeTableImage();
+  api.SetImage(pix);
+  pixDestroy(&pix);
+  ETEXT_DESC monitor;
+  monitor.cancel = [](void *, int) { return true; };
+  EXPECT_EQ(-1, api.Recognize(&monitor));
+  ASSERT_EQ(1, api.GetTableCount());
+  int rows, columns;
+  ASSERT_TRUE(api.GetTableSize(0, &rows, &columns));
+  EXPECT_EQ(10, rows);
+  EXPECT_EQ(5, columns);
+  api.Clear();
+  EXPECT_EQ(0, api.GetTableCount());
+}
+
 // Tests that Tesseract gets exactly the right answer on phototest.
 TEST_F(TesseractTest, BasicTesseractTest) {
   tesseract::TessBaseAPI api;

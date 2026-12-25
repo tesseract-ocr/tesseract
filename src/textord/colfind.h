@@ -45,6 +45,7 @@ class LineSpacing;
 class StrokeWidth;
 class TempColumn_LIST;
 class EquationDetectBase;
+struct TableGrid;
 
 // The ColumnFinder class finds columns in the grid.
 class TESS_API ColumnFinder : public TabFind {
@@ -156,7 +157,8 @@ public:
   // in debug mode, which requests a retry with more debug info.
   int FindBlocks(PageSegMode pageseg_mode, TO_BLOCK *block,
                  Image photo_mask_pix, Image thresholds_pix, Image grey_pix, DebugPixa *pixa_debug,
-                 BLOCK_LIST *blocks, BLOBNBOX_LIST *diacritic_blobs, TO_BLOCK_LIST *to_blocks);
+                 BLOCK_LIST *blocks, BLOBNBOX_LIST *diacritic_blobs, TO_BLOCK_LIST *to_blocks,
+                 std::vector<TableGrid> *tables = nullptr);
 
   // Get the rotation required to deskew, and its inverse rotation.
   void GetDeskewVectors(FCOORD *deskew, FCOORD *reskew);

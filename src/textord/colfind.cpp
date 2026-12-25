@@ -37,6 +37,7 @@
 #include "scrollview.h"
 #include "strokewidth.h"
 #include "tablefind.h"
+#include "tablerecog.h"
 #include "workingpartset.h"
 
 #include <algorithm>
@@ -285,7 +286,8 @@ void ColumnFinder::CorrectOrientation(TO_BLOCK *block, bool vertical_text_lines,
 int ColumnFinder::FindBlocks(PageSegMode pageseg_mode,
                              TO_BLOCK *input_block, Image photo_mask_pix, Image thresholds_pix,
                              Image grey_pix, DebugPixa *pixa_debug, BLOCK_LIST *blocks,
-                             BLOBNBOX_LIST *diacritic_blobs, TO_BLOCK_LIST *to_blocks) {
+                             BLOBNBOX_LIST *diacritic_blobs, TO_BLOCK_LIST *to_blocks,
+                             std::vector<TableGrid> *tables) {
   photo_mask_pix |= nontext_map_;
   stroke_width_->FindLeaderPartitions(input_block, &part_grid_);
   stroke_width_->RemoveLineResidue(&big_parts_);
@@ -418,7 +420,7 @@ int ColumnFinder::FindBlocks(PageSegMode pageseg_mode,
       // insert dot-like noise into period_grid_
       table_finder.InsertCleanPartitions(&part_grid_);
       // Get Table Regions
-      table_finder.LocateTables(&part_grid_, best_columns_, WidthCB());
+      table_finder.LocateTables(&part_grid_, best_columns_, WidthCB(), tables);
     }
     GridRemoveUnderlinePartitions();
     part_grid_.DeleteUnknownParts(input_block);
@@ -470,6 +472,20 @@ int ColumnFinder::FindBlocks(PageSegMode pageseg_mode,
   }
 #endif
   RotateAndReskewBlocks(input_is_rtl, to_blocks);
+  if (tables != nullptr) {
+    for (auto &table : *tables) {
+      // Undo the same reflection as for the blocks, keeping columns in
+      // left-to-right order. Rotate individual cells only when requested.
+      if (input_is_rtl) {
+        std::reverse(table.x.begin(), table.x.end());
+        for (int &x : table.x) {
+          x = -x;
+        }
+      }
+      table.rotation = reskew_;
+      table.rotation.rotate(rerotate_);
+    }
+  }
   int result = 0;
 #ifndef GRAPHICS_DISABLED
   if (blocks_win_ != nullptr) {

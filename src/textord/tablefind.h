@@ -29,6 +29,7 @@ namespace tesseract {
 enum ColSegType { COL_UNKNOWN, COL_TEXT, COL_TABLE, COL_MIXED, COL_COUNT };
 
 class ColPartitionSet;
+struct TableGrid;
 
 // ColSegment holds rectangular blocks that represent segmentation of a page
 // into regions containing single column text/table.
@@ -142,10 +143,9 @@ public:
   // High level function to perform table detection
   // Finds tables and updates the grid object with new partitions for the
   // tables. The columns and width callbacks are used to merge tables.
-  // The reskew argument is only used to write the tables to the out.png
-  // if that feature is enabled.
+  // If requested, return the grids from the final recognition pass.
   void LocateTables(ColPartitionGrid *grid, ColPartitionSet **columns,
-                    WidthCallback width_cb);
+                    WidthCallback width_cb, std::vector<TableGrid> *tables);
 
 protected:
   // Access for the grid dimensions.
@@ -344,13 +344,9 @@ protected:
   // exists in the horizontal projection
   bool GapInXProjection(int *xprojection, int length);
 
-  //////// Recognize the tables.
-  ////////
-  // This function will run the table recognizer and try to find better
-  // bounding boxes. The structures of the tables never leave this function
-  // right now. It just tries to prune and merge tables based on info it
-  // has available.
-  void RecognizeTables();
+  // Refine table bounds and reject malformed grids. Only the pass after
+  // merging regions keeps the grids for the caller.
+  void RecognizeTables(std::vector<TableGrid> *tables);
 
   //////// Debugging functions. Render different structures to GUI
   //////// for visual debugging / intuition.
