@@ -127,7 +127,7 @@ static void HeapSort(int n, int ra[], int rb[]) {
 // number of features present.
 class ClassPruner {
 public:
-  ClassPruner(int max_classes) {
+  explicit ClassPruner(int max_classes) {
     // The unrolled loop in ComputeScores means that the array sizes need to
     // be rounded up so that the array is big enough to accommodate the extra
     // entries accessed by the unrolling. Each pruner word is of sized

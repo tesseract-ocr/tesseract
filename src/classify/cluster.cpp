@@ -1263,7 +1263,7 @@ using ClusterPair = tesseract::KDPairInc<float, TEMPCLUSTER *>;
 using ClusterHeap = tesseract::GenericHeap<ClusterPair>;
 
 struct STATISTICS {
-  STATISTICS(size_t n) : CoVariance(n * n), Min(n), Max(n) {
+  explicit STATISTICS(size_t n) : CoVariance(n * n), Min(n), Max(n) {
   }
   float AvgVariance = 1.0f;
   std::vector<float> CoVariance;
@@ -1272,7 +1272,7 @@ struct STATISTICS {
 };
 
 struct BUCKETS {
-  BUCKETS(size_t n) : NumberOfBuckets(n), Count(n), ExpectedCount(n) {
+  explicit BUCKETS(size_t n) : NumberOfBuckets(n), Count(n), ExpectedCount(n) {
   }
   ~BUCKETS() {
   }
