@@ -161,8 +161,7 @@ void ColPartitionSet::ImproveColumnCandidate(const WidthCallback &cb,
           // it was before, so use the tab.
           part->CopyRightTab(*col_part, false);
           part->SetColumnGoodness(cb);
-        } else if (col_box_right > part_right &&
-                   (box_width_ok || !part_width_ok)) {
+        } else if (col_box_right > part_right && box_width_ok) {
           // The box is leaving the good column metric at least as good as
           // it was before, so use the box.
           part->CopyRightTab(*col_part, true);

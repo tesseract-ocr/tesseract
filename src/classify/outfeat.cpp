@@ -137,7 +137,7 @@ void NormalizeOutlineX(FEATURE_SET FeatureSet) {
   float TotalWeight = 0.0;
   float Origin;
 
-  if (FeatureSet->NumFeatures <= 0) {
+  if (FeatureSet->NumFeatures == 0) {
     return;
   }
 
