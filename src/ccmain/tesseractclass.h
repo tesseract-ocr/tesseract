@@ -37,6 +37,7 @@
 #endif
 #include "genericvector.h"   // for PointerVector
 #include "image.h"           // for Image
+#include "neurallines.h"     // for NeuralLine, NeuralLineFinder
 #include "pageres.h"         // for WERD_RES (ptr only), PAGE_RES (pt...
 #include "params.h"          // for BOOL_VAR_H, BoolParam, DoubleParam
 #include "points.h"          // for FCOORD
@@ -51,6 +52,7 @@
 #include <cstdint> // for int16_t, int32_t, uint16_t
 #include <cstdio>  // for FILE
 #include <memory>  // for std::unique_ptr
+#include <unordered_map>
 
 namespace tesseract {
 
@@ -410,6 +412,17 @@ public:
   // is also returned to enable calculation of output bounding boxes.
   ImageData *GetRectImage(const TBOX &box, const BLOCK &block, int padding,
                           TBOX *revised_box) const;
+  // Makes the blocks and rows of the page from the lines which the line
+  // detection network finds. Returns false if that is not possible.
+  bool NeuralSegmentPage(PageSegMode pageseg_mode, BLOCK_LIST *blocks);
+  // Returns true if the lines, which were found in pix, are read better
+  // after a half turn.
+  bool NeuralLinesUpsideDown(Pix *pix, const std::vector<NeuralLine> &lines);
+  // Returns the image of a line which the line detection network found in
+  // pix, levelled if the line is not level, and its box in pixels in
+  // pixel_box.
+  ImageData *GetNeuralLineImage(Pix *pix, const NeuralLine &line,
+                                TBOX *pixel_box) const;
   // Recognizes a word or group of words, converting to WERD_RES in *words.
   // Analogous to classify_word_pass1, but can handle a group of words as well.
   void LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
@@ -1010,6 +1023,9 @@ public:
   double_VAR_H(min_orientation_margin);
   BOOL_VAR_H(textord_tabfind_show_vlines);
   BOOL_VAR_H(textord_use_cjk_fp_model);
+  BOOL_VAR_H(textord_neural_lines);
+  STRING_VAR_H(textord_neural_lines_model);
+  INT_VAR_H(textord_neural_lines_debug);
   BOOL_VAR_H(textord_auto_columns);
   BOOL_VAR_H(poly_allow_detailed_fx);
   BOOL_VAR_H(tessedit_init_config_only);
@@ -1040,6 +1056,17 @@ private:
   // have a temporary debug config file loaded, and backup_config_
   // will be restored, and set to null when debug is complete.
   std::unique_ptr<ParamsBackup> backup_config_;
+  // The line detection network, loaded when it is first used.
+  std::unique_ptr<NeuralLineFinder> neural_line_finder_;
+  // Shape of the rows which the line detection network found on this page,
+  // in the pixels of the upright page.
+  std::unordered_map<const ROW *, NeuralLine> neural_row_lines_;
+  // The page turned upright, if the line detection network found that it is
+  // not, else nullptr.
+  Image neural_pix_;
+  // Pixel (x, y) of the upright page is at (x - neural_origin_.x(),
+  // neural_origin_.y() - y) in the coordinates of the blocks.
+  ICOORD neural_origin_;
   // The filename of a config file to read when processing a debug word.
   std::string word_config_;
   // Image used for input to layout analysis and tesseract recognition.

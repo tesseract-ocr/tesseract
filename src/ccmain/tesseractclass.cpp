@@ -402,6 +402,15 @@ Tesseract::Tesseract()
                     this->params())
     , BOOL_MEMBER(textord_tabfind_show_vlines, false, "Debug line finding", this->params())
     , BOOL_MEMBER(textord_use_cjk_fp_model, false, "Use CJK fixed pitch model", this->params())
+    , BOOL_MEMBER(textord_neural_lines, false,
+                  "Find the text lines with the line detection network",
+                  this->params())
+    , STRING_MEMBER(textord_neural_lines_model, "neural_lines.bin",
+                    "File with the line detection network, in the tessdata "
+                    "directory",
+                    this->params())
+    , INT_MEMBER(textord_neural_lines_debug, 0,
+                 "Debug level of the line detection network", this->params())
     , BOOL_MEMBER(textord_auto_columns, false,
                  "Automatically detect and split multi-column (newspaper) "
                  "layouts, recognising each column independently and merging "
@@ -504,6 +513,8 @@ void Tesseract::Clear() {
   pix_removed_lines_.destroy();
   pix_grey_.destroy();
   pix_thresholds_.destroy();
+  neural_row_lines_.clear();
+  neural_pix_.destroy();
   deskew_ = FCOORD(1.0f, 0.0f);
   reskew_ = FCOORD(1.0f, 0.0f);
   gradient_ = 0.0f;

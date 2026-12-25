@@ -19,6 +19,7 @@ EXTRA_DIST += java
 endif
 EXTRA_DIST += CMakeLists.txt tesseract.pc.cmake cmake VERSION
 EXTRA_DIST += src/tesseract.rc
+EXTRA_DIST += src/training/neurallines
 # Header shared by the unit tests, not listed in any _SOURCES.
 EXTRA_DIST += unittest/util/tempdir.h
 EXTRA_DIST += unittest/weightmatrix_test_helper.h
@@ -587,6 +588,7 @@ noinst_HEADERS += src/textord/gap_map.h
 noinst_HEADERS += src/textord/imagefind.h
 noinst_HEADERS += src/textord/linefind.h
 noinst_HEADERS += src/textord/makerow.h
+noinst_HEADERS += src/textord/neurallines.h
 noinst_HEADERS += src/textord/oldbasel.h
 noinst_HEADERS += src/textord/pithsync.h
 noinst_HEADERS += src/textord/pitsync1.h
@@ -629,6 +631,7 @@ libtesseract_la_SOURCES += src/textord/gap_map.cpp
 libtesseract_la_SOURCES += src/textord/imagefind.cpp
 libtesseract_la_SOURCES += src/textord/linefind.cpp
 libtesseract_la_SOURCES += src/textord/makerow.cpp
+libtesseract_la_SOURCES += src/textord/neurallines.cpp
 libtesseract_la_SOURCES += src/textord/oldbasel.cpp
 libtesseract_la_SOURCES += src/textord/pithsync.cpp
 libtesseract_la_SOURCES += src/textord/pitsync1.cpp
@@ -1275,6 +1278,7 @@ if ENABLE_TRAINING
 check_PROGRAMS += networkbuilder_test
 endif # ENABLE_TRAINING
 check_PROGRAMS += networkio_test
+check_PROGRAMS += neurallines_test
 if !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += normproto_test
 endif # !DISABLED_LEGACY_ENGINE
@@ -1568,6 +1572,10 @@ multicolumn_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 networkbuilder_test_SOURCES = unittest/networkbuilder_test.cc
 networkbuilder_test_CPPFLAGS = $(unittest_CPPFLAGS)
 networkbuilder_test_LDADD = $(TRAINING_LIBS)
+
+neurallines_test_SOURCES = unittest/neurallines_test.cc
+neurallines_test_CPPFLAGS = $(unittest_CPPFLAGS)
+neurallines_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
 networkio_test_SOURCES = unittest/networkio_test.cc
 networkio_test_CPPFLAGS = $(unittest_CPPFLAGS)
