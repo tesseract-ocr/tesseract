@@ -1,5 +1,5 @@
 name: unittest-disablelegacy
-# autotools build on ubuntu, unittests with disabled legacy engine.
+# autotools build on ubuntu, unittests with disabled legacy engine. with openmp (only g++).
 
 on:
   #push:
@@ -35,7 +35,7 @@ jobs:
 
     - name: Configure
       run: |
-           ./configure '--disable-shared' '--disable-legacy' 'CXX=${{ matrix.compiler }}'
+           ./configure '--disable-shared' '--disable-legacy' ${{ matrix.compiler == 'g++' && '--enable-openmp' || '--disable-openmp' }} 'CXX=${{ matrix.compiler }}'
 
     - name: Make and Install Tesseract
       run: |

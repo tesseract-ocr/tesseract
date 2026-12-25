@@ -27,6 +27,10 @@ So, the steps for making Tesseract are:
     make training
     sudo make training-install
 
+OpenMP is disabled by default. `./configure --enable-openmp` enables it. This can
+be faster for a single image, most of all with the `tessdata_best` models, but much
+slower if several Tesseract processes run at the same time.
+
 You need to install at least English language and OSD traineddata files to
 `TESSDATA_PREFIX` directory.
 

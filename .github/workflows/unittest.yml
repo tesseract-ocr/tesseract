@@ -1,5 +1,5 @@
 name: unittest
-# autotools build on ubuntu. unittests with address sanitizers. with openmp.
+# autotools build on ubuntu. unittests with address sanitizers. with openmp (only gcc).
 # ubuntu-20.04-gcc-unittest - CI runs out of diskspace.
 on:
   #push:
@@ -60,7 +60,8 @@ jobs:
 
     - name: Configure (Linux)
       run: |
-           ./configure '--disable-shared' 'CXX=${{ matrix.config.cxx }}' \
+           ./configure '--disable-shared' ${{ matrix.config.cxx == 'g++' && '--enable-openmp' || '--disable-openmp' }} \
+               'CXX=${{ matrix.config.cxx }}' \
                'CXXFLAGS=${{ matrix.config.cxxflags }}'
 
     - name: Make and Install Tesseract
