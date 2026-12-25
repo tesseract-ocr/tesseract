@@ -344,6 +344,8 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     if (tesseract_->init_tesseract(datapath, output_file_, language, oem, configs,
                                    configs_size, vars_vec, vars_values, set_only_non_debug_params,
                                    &mgr) != 0) {
+      // Force the next Init to reload even if it repeats the last successful call.
+      datapath_.clear();
       return -1;
     }
   }

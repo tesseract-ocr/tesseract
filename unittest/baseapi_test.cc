@@ -781,6 +781,14 @@ TEST_F(TesseractTest, InitClearsResultsOfOldEngine) {
   EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_language"));
   EXPECT_FALSE(api.recognition_done());
   EXPECT_EQ(nullptr, api.GetUTF8Text());
+  // The last successful language is still "eng". Init must load it again.
+  EXPECT_STREQ("eng", api.GetInitLanguagesAsString());
+  EXPECT_EQ(0, api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY));
+  std::vector<std::string> langs;
+  api.GetLoadedLanguagesAsVector(&langs);
+  EXPECT_THAT(langs, ElementsAre("eng"));
+  api.SetImage(text_pix);
+  EXPECT_EQ(0, api.Recognize(nullptr));
   text_pix.destroy();
 }
 
