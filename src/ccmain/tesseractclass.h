@@ -414,7 +414,10 @@ public:
                           TBOX *revised_box) const;
   // Makes the blocks and rows of the page from the lines which the line
   // detection network finds. Returns false if that is not possible.
-  bool NeuralSegmentPage(BLOCK_LIST *blocks);
+  bool NeuralSegmentPage(PageSegMode pageseg_mode, BLOCK_LIST *blocks);
+  // Returns true if the lines, which were found in pix, are read better
+  // after a half turn.
+  bool NeuralLinesUpsideDown(Pix *pix, const std::vector<NeuralLine> &lines);
   // Returns the image of a line which the line detection network found in
   // pix, levelled if the line is not level, and its box in pixels in
   // pixel_box.
@@ -1056,8 +1059,14 @@ private:
   // The line detection network, loaded when it is first used.
   std::unique_ptr<NeuralLineFinder> neural_line_finder_;
   // Shape of the rows which the line detection network found on this page,
-  // in the pixels of the image.
+  // in the pixels of the upright page.
   std::unordered_map<const ROW *, NeuralLine> neural_row_lines_;
+  // The page turned upright, if the line detection network found that it is
+  // not, else nullptr.
+  Image neural_pix_;
+  // Pixel (x, y) of the upright page is at (x - neural_origin_.x(),
+  // neural_origin_.y() - y) in the coordinates of the blocks.
+  ICOORD neural_origin_;
   // The filename of a config file to read when processing a debug word.
   std::string word_config_;
   // Image used for input to layout analysis and tesseract recognition.

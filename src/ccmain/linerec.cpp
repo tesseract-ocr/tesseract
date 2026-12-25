@@ -377,9 +377,13 @@ void Tesseract::LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
   ImageData *im_data = nullptr;
   if (neural_line != neural_row_lines_.end()) {
     TBOX pixel_box;
-    im_data = GetNeuralLineImage(BestPix(), neural_line->second, &pixel_box);
-    word_box = TBOX(pixel_box.left(), ImageHeight() - pixel_box.top(),
-                    pixel_box.right(), ImageHeight() - pixel_box.bottom());
+    im_data =
+        GetNeuralLineImage(neural_pix_ != nullptr ? neural_pix_ : BestPix(),
+                           neural_line->second, &pixel_box);
+    word_box = TBOX(pixel_box.left() - neural_origin_.x(),
+                    neural_origin_.y() - pixel_box.top(),
+                    pixel_box.right() - neural_origin_.x(),
+                    neural_origin_.y() - pixel_box.bottom());
   } else {
     im_data = GetRectImage(word_box, block, kImagePadding, &word_box);
   }
