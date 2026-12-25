@@ -184,15 +184,20 @@ TEST(UnicharsetTest, SaveAndLoadKeepsProperties) {
   u.set_isdigit(u.unichar_to_id("7"), true);
   u.set_ispunctuation(u.unichar_to_id("."), true);
 
+  // Every round starts from the file of the round before.
   std::string str;
   EXPECT_TRUE(u.save_to_string(str));
-  TFile fp;
-  EXPECT_TRUE(fp.Open(&str[0], str.size()));
-  UNICHARSET loaded;
-  EXPECT_TRUE(loaded.load_from_file(&fp, false));
-  ASSERT_EQ(loaded.size(), u.size());
-  for (UNICHAR_ID id = 0; id < static_cast<int>(u.size()); ++id) {
-    EXPECT_EQ(loaded.get_properties(id), u.get_properties(id)) << u.id_to_unichar(id);
+  for (int round = 1; round <= 2; ++round) {
+    TFile fp;
+    EXPECT_TRUE(fp.Open(&str[0], str.size()));
+    UNICHARSET loaded;
+    EXPECT_TRUE(loaded.load_from_file(&fp, false));
+    ASSERT_EQ(loaded.size(), u.size());
+    for (UNICHAR_ID id = 0; id < static_cast<int>(u.size()); ++id) {
+      EXPECT_EQ(loaded.get_properties(id), u.get_properties(id))
+          << u.id_to_unichar(id) << " in round " << round;
+    }
+    EXPECT_TRUE(loaded.save_to_string(str));
   }
 }
 
