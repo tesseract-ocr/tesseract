@@ -63,7 +63,9 @@ ImageData *ImageData::Build(const char *name, int page_number, const char *lang,
   // Save the imagedata.
   // TODO: optimize resize (no init).
   image_data->image_data_.resize(imagedatasize);
-  memcpy(&image_data->image_data_[0], imagedata, imagedatasize);
+  if (imagedatasize > 0) {
+    memcpy(&image_data->image_data_[0], imagedata, imagedatasize);
+  }
   if (!image_data->AddBoxes(box_text)) {
     if (truth_text == nullptr || truth_text[0] == '\0') {
       tprintf("Error: No text corresponding to page %d from image %s!\n",
@@ -626,11 +628,14 @@ bool DocumentData::ReCachePages() {
         }
       }
       pages_.push_back(image_data);
-      if (image_data->imagefilename().empty()) {
-        image_data->set_imagefilename(document_name_);
-        image_data->set_page_number(page);
+      // The file can contain null pages.
+      if (image_data != nullptr) {
+        if (image_data->imagefilename().empty()) {
+          image_data->set_imagefilename(document_name_);
+          image_data->set_page_number(page);
+        }
+        set_memory_used(memory_used() + image_data->MemoryUsed());
       }
-      set_memory_used(memory_used() + image_data->MemoryUsed());
     }
   }
   if (page < loaded_pages) {
