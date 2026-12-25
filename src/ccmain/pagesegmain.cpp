@@ -39,9 +39,12 @@
 #include <tesseract/osdetect.h>
 #include <chrono>
 #include "image.h"     // for Image
+#include "imagedata.h" // for ImageData
 #include "imagefind.h"
 #include "linefind.h"
+#include "lstmrecognizer.h" // for LSTMRecognizer
 #include "makerow.h"
+#include "networkio.h" // for NetworkIO
 #include "neurallines.h"
 #include "tabvector.h"
 #include "tesseractclass.h"
@@ -124,17 +127,22 @@ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract
   // Get page segmentation mode.
   auto pageseg_mode = static_cast<PageSegMode>(static_cast<int>(tessedit_pageseg_mode));
   neural_row_lines_.clear();
+  neural_pix_.destroy();
   for (auto &lang : sub_langs_) {
     lang->neural_row_lines_.clear();
+    lang->neural_pix_.destroy();
   }
   // Only the LSTM recognizer can read the lines of the network.
   if (textord_neural_lines && lstm_recognizer_ != nullptr &&
       tessedit_ocr_engine_mode != OEM_TESSERACT_ONLY &&
       PSM_BLOCK_FIND_ENABLED(pageseg_mode) && blocks->empty() &&
-      NeuralSegmentPage(blocks)) {
+      NeuralSegmentPage(pageseg_mode, blocks)) {
     // The other languages recognize the same line images.
     for (auto &lang : sub_langs_) {
       lang->neural_row_lines_ = neural_row_lines_;
+      lang->neural_pix_ =
+          neural_pix_ != nullptr ? neural_pix_.clone() : Image();
+      lang->neural_origin_ = neural_origin_;
     }
     return 0;
   }
@@ -207,12 +215,102 @@ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract
   return auto_page_seg_ret_val;
 }
 
+// The cores of the lines cover a fifth of an upright page of text in the
+// first pass of the line detection network, but less than a hundredth of a
+// page which lies on its side. A page is looked at after a quarter turn if
+// they cover less than kNeuralMinMaskFraction of it, which is also so for an
+// upright page with little text, and it is taken to lie on its side if they
+// then cover kNeuralTurnedFactor times as much.
+const float kNeuralMinMaskFraction = 0.03f;
+const float kNeuralTurnedFactor = 3.0f;
+// The least part of a page which the cores of the lines must cover after a
+// quarter turn.
+const float kNeuralMinTurnedFraction = 0.0001f;
+// Number of lines which are read both ways to find out whether the page is
+// upside down, and the least number of them which gives an answer.
+const int kNeuralOrientationLines = 12;
+const int kNeuralMinOrientationLines = 3;
+// The page is upside down if the mean output of the recognizer for these
+// lines is larger by this much after a half turn. For 300 upright newspaper
+// pages which the recognizer could read it was smaller by 0.13 or more, and
+// for upside down pages larger by 0.24 or more. For a page in a typeface
+// which the recognizer could not read it was larger by 0.01.
+const float kNeuralOrientationMargin = 0.05f;
+// and if it is no less than this, which it is not if neither way is right.
+const float kNeuralMinOrientationOutput = 0.7f;
+// Lines which are this many times wider than high tell the skew of the page.
+const float kNeuralSkewLineAspect = 15.0f;
+
+/**
+ * Returns true if the lines, which were found in pix, are read better after
+ * a half turn. Some of the widest lines are read both ways.
+ */
+bool Tesseract::NeuralLinesUpsideDown(Pix *pix,
+                                      const std::vector<NeuralLine> &lines) {
+  if (lstm_recognizer_ == nullptr || lines.empty()) {
+    return false;
+  }
+  std::vector<size_t> widest(lines.size());
+  for (size_t i = 0; i < lines.size(); ++i) {
+    widest[i] = i;
+  }
+  std::stable_sort(widest.begin(), widest.end(), [&lines](size_t a, size_t b) {
+    return lines[a].right - lines[a].left > lines[b].right - lines[b].left;
+  });
+  // The widest lines of all are often rules or parts of pictures: use lines
+  // from the wider half.
+  const size_t half = (lines.size() + 1) / 2;
+  const size_t step = std::max<size_t>(1, half / kNeuralOrientationLines);
+  double upright = 0.0, turned = 0.0;
+  int num_lines = 0;
+  for (size_t i = step / 2; i < half && num_lines < kNeuralOrientationLines;
+       i += step) {
+    TBOX pixel_box;
+    std::unique_ptr<ImageData> im_data(
+        GetNeuralLineImage(pix, lines[widest[i]], &pixel_box));
+    if (im_data == nullptr) {
+      continue;
+    }
+    float means[2] = {0.0f, 0.0f};
+    bool ok = true;
+    for (int down = 0; down < 2 && ok; ++down) {
+      float scale_factor, min_output, sd;
+      NetworkIO inputs, outputs;
+      ok = lstm_recognizer_->RecognizeLine(*im_data, 0.0f, false, false,
+                                           down != 0, &scale_factor, &inputs,
+                                           &outputs);
+      if (ok) {
+        lstm_recognizer_->OutputStats(outputs, &min_output, &means[down], &sd);
+      }
+    }
+    if (ok) {
+      upright += means[0];
+      turned += means[1];
+      ++num_lines;
+    }
+  }
+  if (num_lines < kNeuralMinOrientationLines) {
+    return false;
+  }
+  if (textord_neural_lines_debug > 0) {
+    tprintf(
+        "Line detection network: mean output of %d lines %.3f, after a half "
+        "turn %.3f\n",
+        num_lines, upright / num_lines, turned / num_lines);
+  }
+  return turned > upright + kNeuralOrientationMargin * num_lines &&
+         turned >= kNeuralMinOrientationOutput * num_lines;
+}
+
 /**
  * Page segmentation with the line detection network: each line which the
  * network finds becomes a row with a single word, which the LSTM recognizer
  * reads as a whole line. Lines one below the other make a block.
+ * With orientation detection (pageseg_mode), a page which lies on its side
+ * or is upside down is turned before its lines are looked for.
  */
-bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
+bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
+                                  BLOCK_LIST *blocks) {
   if (neural_line_finder_ == nullptr) {
     std::string filename = textord_neural_lines_model.c_str();
     if (filename.find('/') == std::string::npos &&
@@ -231,24 +329,77 @@ bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
   }
   std::vector<NeuralLine> lines;
   const auto start_time = std::chrono::steady_clock::now();
-  if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
+  // Number of quarter turns clockwise which make the page upright.
+  int quarter_turns = 0;
+  Image turned_pix;
+  if (PSM_OSD_ENABLED(pageseg_mode)) {
+    if (!neural_line_finder_->FindLines(BestPix(), &lines,
+                                        kNeuralMinMaskFraction)) {
+      return false;
+    }
+    if (lines.empty()) {
+      // Little text or text which is not horizontal.
+      const float min_fraction = std::max(
+          kNeuralMinTurnedFraction,
+          kNeuralTurnedFactor * neural_line_finder_->last_mask_fraction());
+      turned_pix = pixRotateOrth(BestPix(), 1);
+      if (turned_pix != nullptr &&
+          neural_line_finder_->FindLines(turned_pix, &lines, min_fraction) &&
+          !lines.empty()) {
+        quarter_turns = 1;
+      } else {
+        turned_pix.destroy();
+        if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
+          return false;
+        }
+      }
+    }
+    if (NeuralLinesUpsideDown(turned_pix != nullptr ? turned_pix : BestPix(),
+                              lines)) {
+      quarter_turns += 2;
+      turned_pix.destroy();
+      turned_pix = pixRotateOrth(BestPix(), quarter_turns);
+      if (turned_pix == nullptr ||
+          !neural_line_finder_->FindLines(turned_pix, &lines)) {
+        turned_pix.destroy();
+        return false;
+      }
+    }
+  } else if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
     return false;
   }
-  const int width = ImageWidth();
-  const int height = ImageHeight();
+  neural_pix_ = turned_pix;
+  // Size of the upright page.
+  const int width = quarter_turns % 2 == 0 ? ImageWidth() : ImageHeight();
+  const int height = quarter_turns % 2 == 0 ? ImageHeight() : ImageWidth();
+  // The coordinates of the blocks are those of the image, turned about its
+  // lower left corner until the text is upright.
+  static const FCOORD kReRotations[4] = {FCOORD(1.0f, 0.0f), FCOORD(0.0f, 1.0f),
+                                         FCOORD(-1.0f, 0.0f),
+                                         FCOORD(0.0f, -1.0f)};
+  const FCOORD re_rotation = kReRotations[quarter_turns];
+  neural_origin_ =
+      ICOORD(quarter_turns >= 2 ? width : 0,
+             quarter_turns == 0 || quarter_turns == 3 ? height : 0);
+  const int origin_x = neural_origin_.x();
+  const int origin_y = neural_origin_.y();
   if (textord_neural_lines_debug > 0) {
     const std::chrono::duration<double> seconds =
         std::chrono::steady_clock::now() - start_time;
-    tprintf("Line detection network: %zu lines, scale %.3f, %.1f s\n",
-            lines.size(), neural_line_finder_->last_scale(), seconds.count());
+    tprintf(
+        "Line detection network: %zu lines, scale %.3f, %d quarter turns, %.1f "
+        "s\n",
+        lines.size(), neural_line_finder_->last_scale(), quarter_turns,
+        seconds.count());
   }
-  // The y axis of the image points down, that of the blocks up.
-  auto clip_x = [width](float x) {
-    return ClipToRange(IntCastRounded(x), 0, width);
+  auto clip_x = [width, origin_x](float x) {
+    return ClipToRange(IntCastRounded(x), 0, width) - origin_x;
   };
-  auto clip_y = [height](float y) {
-    return height - ClipToRange(IntCastRounded(y), 0, height);
+  auto clip_y = [height, origin_y](float y) {
+    return origin_y - ClipToRange(IntCastRounded(y), 0, height);
   };
+  // Slopes of the baselines of the wide lines, for the skew of the page.
+  std::vector<double> slopes;
   BLOCK_IT block_it(blocks);
   for (size_t first = 0; first < lines.size();) {
     size_t end = first + 1;
@@ -265,6 +416,7 @@ bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
         new BLOCK("", true, 0, 0, block_box.left(), block_box.bottom(),
                   block_box.right(), block_box.top());
     block->set_right_to_left(right_to_left());
+    block->set_re_rotation(re_rotation);
     ROW_IT row_it(block->row_list());
     for (size_t i = first; i < end; ++i) {
       const NeuralLine &line = lines[i];
@@ -290,9 +442,9 @@ bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
       const size_t n = num_points - 2 * skip;
       double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0, line_height = 0.0;
       for (size_t k = skip; k < num_points - skip; ++k) {
-        const double x = line.x[k];
+        const double x = line.x[k] - origin_x;
         const double y =
-            height - (line.lower[k] - 0.25 * (line.lower[k] - line.upper[k]));
+            origin_y - (line.lower[k] - 0.25 * (line.lower[k] - line.upper[k]));
         sx += x;
         sy += y;
         sxx += x * x;
@@ -303,6 +455,9 @@ bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
       const double denominator = n * sxx - sx * sx;
       const double slope =
           denominator > 0.0 ? (n * sxy - sx * sy) / denominator : 0.0;
+      if (line.right - line.left >= kNeuralSkewLineAspect * line_height) {
+        slopes.push_back(slope);
+      }
       int32_t xstarts[2] = {box.left(), box.right()};
       double coeffs[3] = {0.0, slope, (sy - slope * sx) / n};
       auto *row = new ROW(1, xstarts, coeffs, 0.5f * line_height,
@@ -327,6 +482,20 @@ bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
       block_it.add_after_then_move(block);
     }
     first = end;
+  }
+  // The skew of the page is that of the median of its wide lines.
+  gradient_ = 0.0f;
+  if (!slopes.empty()) {
+    const auto middle = slopes.begin() + slopes.size() / 2;
+    std::nth_element(slopes.begin(), middle, slopes.end());
+    gradient_ = static_cast<float>(*middle);
+  }
+  reskew_ = FCOORD(1.0f, gradient_);
+  reskew_.normalise();
+  deskew_ = FCOORD(reskew_.x(), -reskew_.y());
+  block_it.set_to_list(blocks);
+  for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
+    block_it.data()->set_skew(reskew_);
   }
   return true;
 }

@@ -514,6 +514,7 @@ void Tesseract::Clear() {
   pix_grey_.destroy();
   pix_thresholds_.destroy();
   neural_row_lines_.clear();
+  neural_pix_.destroy();
   deskew_ = FCOORD(1.0f, 0.0f);
   reskew_ = FCOORD(1.0f, 0.0f);
   gradient_ = 0.0f;
