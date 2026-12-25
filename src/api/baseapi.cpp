@@ -76,6 +76,7 @@
 #include <set>      // for std::set
 #include <sstream>  // for std::stringstream
 #include <string_view>
+#include <system_error> // for std::error_code
 #include <vector>   // for std::vector
 
 #ifdef HAVE_LIBCURL
@@ -146,16 +147,37 @@ static void ExtractFontName(std::string_view filename, std::string* fontname) {
 #endif
 
 /* Add all available languages recursively.
+ *
+ * Never throws: the directory is walked through the std::error_code overloads,
+ * so a missing or unreadable datadir simply yields no languages.
  */
 static void addAvailableLanguages(const std::string &datadir,
                                   std::vector<std::string> *langs) {
-  for (const auto& entry :
-       std::filesystem::recursive_directory_iterator(datadir,
-         std::filesystem::directory_options::follow_directory_symlink |
-         std::filesystem::directory_options::skip_permission_denied)) {
-    auto path = entry.path().lexically_relative(datadir);
+  std::filesystem::path datadir_path;
+  try {
+    datadir_path = datadir;
+  } catch (const std::system_error &) {
+    // Skip datadirs which cannot be represented as a filesystem path.
+    return;
+  }
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(
+      datadir_path,
+      std::filesystem::directory_options::follow_directory_symlink |
+          std::filesystem::directory_options::skip_permission_denied,
+      ec);
+  const std::filesystem::recursive_directory_iterator end;
+  for (; it != end; it.increment(ec)) {
+    if (ec) {
+      break;
+    }
+    auto path = it->path().lexically_relative(datadir_path);
     if (path.extension() == ".traineddata") {
-      langs->push_back(path.replace_extension("").string());
+      try {
+        langs->push_back(path.replace_extension("").string());
+      } catch (const std::system_error &) {
+        // Skip names which cannot be represented in the native narrow encoding.
+      }
     }
   }
 }
@@ -289,12 +311,11 @@ void TessBaseAPI::PrintVariables(FILE *fp) const {
 }
 
 /**
- * The datapath must be the name of the data directory or
- * some other file in which the data directory resides (for instance argv[0].)
+ * The datapath is the directory containing the tessdata files. If it is
+ * nullptr or empty, the directory is resolved from TESSDATA_PREFIX or the
+ * location of the executable.
  * The language is (usually) an ISO 639-3 string. If it is nullptr or empty,
  * no language data is loaded and Recognize fails.
- * If numeric_mode is true, then only digits and Roman numerals will
- * be returned.
  * @return: 0 on success and -1 on initialization failure.
  */
 int TessBaseAPI::Init(const char *datapath, const char *language, OcrEngineMode oem, char **configs,
@@ -348,11 +369,9 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     }
   }
 
-  // Update datapath and language requested for the last valid initialization.
+  // Remember the datapath and language requested for the last initialization.
+  // The resolved datadir is kept in tesseract_->datadir_string.
   datapath_ = std::move(datapath);
-  if (datapath_.empty() && !tesseract_->datadir.empty()) {
-    datapath_ = tesseract_->datadir;
-  }
 
   language_ = language;
   last_oem_requested_ = oem;
@@ -400,7 +419,7 @@ void TessBaseAPI::GetLoadedLanguagesAsVector(std::vector<std::string> *langs) co
 void TessBaseAPI::GetAvailableLanguagesAsVector(std::vector<std::string> *langs) const {
   langs->clear();
   if (tesseract_ != nullptr) {
-    addAvailableLanguages(tesseract_->datadir, langs);
+    addAvailableLanguages(tesseract_->datadir_string, langs);
     std::sort(langs->begin(), langs->end());
   }
 }
@@ -917,7 +936,10 @@ const char *TessBaseAPI::GetInputName() {
 }
 
 const char *TessBaseAPI::GetDatapath() {
-  return tesseract_->datadir.c_str();
+  if (tesseract_ == nullptr) {
+    return "";
+  }
+  return tesseract_->datadir_string.c_str();
 }
 
 int TessBaseAPI::GetSourceYResolution() {
@@ -2159,8 +2181,8 @@ int TessBaseAPI::FindLines() {
 
 #ifndef DISABLED_LEGACY_ENGINE
   if (tesseract_->textord_equation_detect) {
-    if (equ_detect_ == nullptr && !datapath_.empty()) {
-      equ_detect_ = new EquationDetect(datapath_.c_str(), nullptr);
+    if (equ_detect_ == nullptr && !tesseract_->datadir_string.empty()) {
+      equ_detect_ = new EquationDetect(tesseract_->datadir_string.c_str(), nullptr);
     }
     if (equ_detect_ == nullptr) {
       tprintf("Warning: Could not set equation detector\n");
@@ -2179,14 +2201,15 @@ int TessBaseAPI::FindLines() {
     } else {
       osd_tesseract_ = new Tesseract;
       TessdataManager mgr(reader_);
-      if (datapath_.empty()) {
+      if (tesseract_->datadir_string.empty()) {
         tprintf(
             "Warning: Auto orientation and script detection requested,"
             " but data path is undefined\n");
         delete osd_tesseract_;
         osd_tesseract_ = nullptr;
-      } else if (osd_tesseract_->init_tesseract(datapath_, "", "osd", OEM_TESSERACT_ONLY,
-                                                nullptr, 0, nullptr, nullptr, false, &mgr) == 0) {
+      } else if (osd_tesseract_->init_tesseract(tesseract_->datadir_string, "", "osd",
+                                                OEM_TESSERACT_ONLY, nullptr, 0, nullptr, nullptr,
+                                                false, &mgr) == 0) {
         osd_tess = osd_tesseract_;
         osd_tesseract_->set_source_resolution(thresholder_->GetSourceYResolution());
       } else {

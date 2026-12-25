@@ -1226,6 +1226,7 @@ check_PROGRAMS += blobs_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
 check_PROGRAMS += convolve_test
+check_PROGRAMS += datapath_test
 if ENABLE_TRAINING
 check_PROGRAMS += commandlineflags_test
 check_PROGRAMS += dawg_test
@@ -1400,6 +1401,10 @@ colpartition_test_LDADD = $(TESS_LIBS)
 convolve_test_SOURCES = unittest/convolve_test.cc
 convolve_test_CPPFLAGS = $(unittest_CPPFLAGS)
 convolve_test_LDADD = $(TESS_LIBS)
+
+datapath_test_SOURCES = unittest/datapath_test.cc
+datapath_test_CPPFLAGS = $(unittest_CPPFLAGS)
+datapath_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
 commandlineflags_test_SOURCES = unittest/commandlineflags_test.cc
 commandlineflags_test_CPPFLAGS = $(unittest_CPPFLAGS)

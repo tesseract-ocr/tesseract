@@ -39,11 +39,17 @@ tesseract::ParamsVectors *GlobalParams() {
 }
 
 bool ParamUtils::ReadParamsFile(const char *file, SetParamConstraint constraint,
-                                ParamsVectors *member_params) {
+                                ParamsVectors *member_params, bool *opened) {
   TFile fp;
+  if (opened != nullptr) {
+    *opened = false;
+  }
   if (!fp.Open(file, nullptr)) {
     tprintf("read_params_file: Can't open %s\n", file);
     return true;
+  }
+  if (opened != nullptr) {
+    *opened = true;
   }
   return ReadParamsFromFp(constraint, &fp, member_params);
 }
