@@ -631,6 +631,9 @@ void SIMDDetect::Update() {
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
         " accelerate"
 #endif
+#if defined(HAVE_NEON) || defined(__aarch64__)
+        " neon"
+#endif
         " std::inner_product.\n");
   }
 
