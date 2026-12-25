@@ -312,7 +312,7 @@ void ScrollView::Initialize(const char *name, int x_pos, int y_pos, int x_size, 
   char message[kMaxMsgSize];
   snprintf(message, sizeof(message),
            "w%d = luajava.newInstance('com.google.scrollview.ui"
-           ".SVWindow','%s',%u,%u,%u,%u,%u,%u,%u)\n",
+           ".SVWindow','%s',%d,%d,%d,%d,%d,%d,%d)\n",
            window_id_, window_name_, window_id_, x_pos, y_pos, x_size, y_size, x_canvas_size,
            y_canvas_size);
   SendRawMessage(message);
@@ -536,9 +536,7 @@ void ScrollView::AddMessage(const char *message) {
   char form[kMaxMsgSize];
   snprintf(form, sizeof(form), "w%d:%s", window_id_, message);
 
-  char *esc = AddEscapeChars(form);
-  SendMsg("addMessage(\"%s\")", esc);
-  delete[] esc;
+  SendMsg("addMessage(\"%s\")", AddEscapeChars(form).c_str());
 }
 
 void ScrollView::AddMessageF(const char *format, ...) {
@@ -686,11 +684,8 @@ void ScrollView::PopupItem(const char *parent, const char *name, int cmdEvent, c
   if (parent == nullptr) {
     parent = "";
   }
-  char *esc = AddEscapeChars(value);
-  char *esc2 = AddEscapeChars(desc);
-  SendMsg("addPopupMenuItem('%s','%s',%d,'%s','%s')", parent, name, cmdEvent, esc, esc2);
-  delete[] esc;
-  delete[] esc2;
+  SendMsg("addPopupMenuItem('%s','%s',%d,'%s','%s')", parent, name, cmdEvent,
+          AddEscapeChars(value).c_str(), AddEscapeChars(desc).c_str());
 }
 
 // Send an update message for a single window.
@@ -789,21 +784,14 @@ void ScrollView::Draw(Image image, int x_pos, int y_pos) {
 }
 
 // Escapes the ' character with a \, so it can be processed by LUA.
-// Note: The caller will have to make sure it deletes the newly allocated item.
-char *ScrollView::AddEscapeChars(const char *input) {
-  const char *nextptr = strchr(input, '\'');
-  const char *lastptr = input;
-  char *message = new char[kMaxMsgSize];
-  int pos = 0;
-  while (nextptr != nullptr) {
-    strncpy(message + pos, lastptr, nextptr - lastptr);
-    pos += nextptr - lastptr;
-    message[pos] = '\\';
-    pos += 1;
-    lastptr = nextptr;
-    nextptr = strchr(nextptr + 1, '\'');
+std::string ScrollView::AddEscapeChars(const char *input) {
+  std::string message;
+  for (const char *ptr = input; *ptr != '\0'; ++ptr) {
+    if (*ptr == '\'') {
+      message += '\\';
+    }
+    message += *ptr;
   }
-  strcpy(message + pos, lastptr);
   return message;
 }
 
