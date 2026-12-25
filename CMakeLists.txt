@@ -393,9 +393,11 @@ endif()
 if(CYGWIN)
   add_definitions(-D__CYGWIN__)
 elseif(UNIX)
-  if(NOT ANDROID)
-    set(LIB_pthread pthread)
-  endif()
+  # Use the platform's thread library the portable way. It is libpthread with
+  # older glibc, but part of libc on Android, QNX and others, where there is no
+  # libpthread to link and a hard-coded -lpthread fails.
+  find_package(Threads REQUIRED)
+  set(LIB_pthread Threads::Threads)
 elseif(WIN32)
   set(LIB_Ws2_32 Ws2_32)
 endif()
@@ -480,7 +482,7 @@ check_leptonica_tiff_support()
 if ((NOT LEPT_TIFF_RESULT EQUAL 0) AND LEPT_TIFF_COMPILE_SUCCESS)
   message(NOTICE "Leptonica was build without TIFF support! Disabling TIFF support...")
   set(DISABLE_TIFF ON)
-elseif(NOT ${CMAKE_VERSION} VERSION_LESS "3.25")
+elseif(LEPT_TIFF_COMPILE_SUCCESS)
   message(STATUS "Leptonica was build with TIFF support.")
 endif()
 
@@ -905,7 +907,9 @@ if(HAVE_TIFFIO_H AND WIN32)
 endif()
 
 if(OPENMP_BUILD AND UNIX)
-  target_link_libraries(tesseract pthread)
+  # Also reached on Cygwin, which skips the Threads lookup above.
+  find_package(Threads REQUIRED)
+  target_link_libraries(tesseract Threads::Threads)
 endif()
 
 # ##############################################################################
