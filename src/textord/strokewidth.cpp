@@ -111,6 +111,9 @@ const double kLineResidueSizeRatio = 1.75;
 const float kSizeRatioToReject = 2.0;
 // Expansion factor for search box for good neighbours.
 const double kNeighbourSearchFactor = 2.5;
+// Max gap, as a multiple of the grid size, between a leader and the blob
+// beside it for the blob to be marked as the neighbour of the leader.
+const int kMaxLeaderNeighbourGap = 2;
 // Factor of increase of overlap when adding diacritics to make an image noisy.
 const double kNoiseOverlapGrowthFactor = 4.0;
 // Fraction of the image size to add overlap when adding diacritics for an
@@ -584,7 +587,7 @@ void StrokeWidth::MarkLeaderNeighbours(const ColPartition *part, LeftOrRight sid
       continue;
     }
     int x_gap = blob_box.x_gap(part_box);
-    if (x_gap > 2 * gridsize()) {
+    if (x_gap > kMaxLeaderNeighbourGap * gridsize()) {
       break;
     } else if (best_blob == nullptr || x_gap < best_gap) {
       best_blob = blob;
@@ -2033,8 +2036,24 @@ bool StrokeWidth::OrientationSearchBox(ColPartition *part, TBOX *box) {
     box->set_top(box->top() + box->width());
     box->set_bottom(box->bottom() - box->width());
   } else {
-    box->set_left(box->left() - box->height());
-    box->set_right(box->right() + box->height());
+    // A leader beside the part can be further away than the height of the
+    // part, for example from the page number of a contents page, so search
+    // as far as MarkLeaderNeighbours did to find the part.
+    int left_reach = box->height();
+    int right_reach = box->height();
+    BLOBNBOX_C_IT it(part->boxes());
+    if (!it.empty()) {
+      if (it.data()->leader_on_left()) {
+        left_reach = std::max(left_reach, kMaxLeaderNeighbourGap * gridsize());
+      }
+      it.move_to_last();
+      if (it.data()->leader_on_right()) {
+        right_reach =
+            std::max(right_reach, kMaxLeaderNeighbourGap * gridsize());
+      }
+    }
+    box->set_left(box->left() - left_reach);
+    box->set_right(box->right() + right_reach);
   }
   return true;
 }

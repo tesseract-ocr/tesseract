@@ -12,6 +12,7 @@
 #include "strokewidth.h"
 
 #include "blobbox.h"          // for BLOBNBOX, TO_BLOCK
+#include "colpartition.h"     // for ColPartition
 #include "colpartitiongrid.h" // for ColPartitionGrid
 #include "ocrblock.h"         // for BLOCK
 #include "stepblob.h"         // for C_BLOB
@@ -100,6 +101,55 @@ TEST_F(StrokeWidthTest, ShortRowOfNoiseBlobsIsNoise) {
   AddNoiseRow({22, 14, 18, 9}, 28);
   EXPECT_EQ(NumTextBlobs(), 0);
   EXPECT_EQ(to_block_->noise_blobs.length(), 4);
+}
+
+// Box of a digit like the page number of a contents page.
+const TBOX kDigitBox(600, 100, 618, 130);
+
+class StrokeWidthSearchBoxTest : public testing::Test {
+protected:
+  void SetUp() override {
+    std::locale::global(std::locale(""));
+  }
+
+  // Returns the box in which a partition of one digit searches for
+  // partitions to merge with.
+  static TBOX SearchBox(bool leader_on_left, bool leader_on_right) {
+    StrokeWidth stroke_width(kGridSize, ICOORD(0, 0),
+                             ICOORD(kPageSize, kPageSize));
+    auto *blob = new BLOBNBOX(C_BLOB::FakeBlob(kDigitBox));
+    blob->set_leader_on_left(leader_on_left);
+    blob->set_leader_on_right(leader_on_right);
+    ColPartition part(BRT_UNKNOWN, ICOORD(0, 1));
+    part.AddBox(blob);
+    TBOX box = part.bounding_box();
+    EXPECT_TRUE(stroke_width.OrientationSearchBox(&part, &box));
+    part.DeleteBoxes();
+    return box;
+  }
+};
+
+// Without a leader the search reaches as far as the height of the partition.
+TEST_F(StrokeWidthSearchBoxTest, ReachIsHeightWithoutLeader) {
+  const TBOX box = SearchBox(false, false);
+  EXPECT_EQ(box.left(), kDigitBox.left() - kDigitBox.height());
+  EXPECT_EQ(box.right(), kDigitBox.right() + kDigitBox.height());
+  EXPECT_EQ(box.bottom(), kDigitBox.bottom());
+  EXPECT_EQ(box.top(), kDigitBox.top());
+}
+
+// The page number of a contents page can be further from the last dot of
+// its leader than its own height. It was marked as the neighbour of the
+// leader, so its search must reach as far as that mark does, which is two
+// grid cells, or leader and number are lost (third entry of issue #4826).
+TEST_F(StrokeWidthSearchBoxTest, ReachesLeaderBesideTheBlob) {
+  ASSERT_GT(2 * kGridSize, kDigitBox.height());
+  TBOX box = SearchBox(true, false);
+  EXPECT_EQ(box.left(), kDigitBox.left() - 2 * kGridSize);
+  EXPECT_EQ(box.right(), kDigitBox.right() + kDigitBox.height());
+  box = SearchBox(false, true);
+  EXPECT_EQ(box.left(), kDigitBox.left() - kDigitBox.height());
+  EXPECT_EQ(box.right(), kDigitBox.right() + 2 * kGridSize);
 }
 
 } // namespace tesseract
