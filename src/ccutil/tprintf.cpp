@@ -26,11 +26,13 @@
 
 #include "params.h"
 
+#include <atomic>
 #include <cerrno>  // for errno
 #include <climits> // for INT_MAX
 #include <cstdarg>
 #include <cstdio>
 #include <cstring> // for strerror
+#include <mutex>
 #include <string>  // for std::string
 
 namespace tesseract {
@@ -39,11 +41,84 @@ INT_VAR(log_level, INT_MAX, "Logging level");
 
 static STRING_VAR(debug_file, "", "File to send tprintf output to");
 
-// File for debug output.
-FILE *debugfp;
+// File for debug output which is used by get_debugfp() without a lock.
+// It is a null pointer until the first output and after each change of
+// debug_file. The file is opened by the next output then.
+static std::atomic<FILE *> debugfp{nullptr};
 
-// Value of debug_file for which debugfp was set.
-static std::string debugfp_name;
+// State of the debug output. All members are protected by the mutex.
+struct DebugOutput {
+  std::mutex mutex;
+  // Current value of debug_file. It is a copy which is updated by the
+  // change hook of the parameter, so the parameter itself is never read
+  // by a thread which writes a log message.
+  std::string name;
+  // File which was opened last, stderr, or nullptr before the first output.
+  FILE *file = nullptr;
+  // Value of debug_file for which the file was set.
+  std::string file_name;
+};
+
+// The object is never destroyed because log messages can be written by
+// destructors of static objects.
+static DebugOutput &debug_output() {
+  static DebugOutput *output = new DebugOutput;
+  return *output;
+}
+
+// Change hook of debug_file.
+static void DebugFileChanged(const std::string &value) {
+  DebugOutput &output = debug_output();
+  std::lock_guard<std::mutex> lock(output.mutex);
+  output.name = value;
+  debugfp.store(nullptr, std::memory_order_release);
+}
+
+// Set the hook, and get a value which was set before that.
+[[maybe_unused]] static const bool debug_file_hook_is_set = [] {
+  debug_file.set_change_hook(DebugFileChanged);
+  DebugFileChanged(debug_file.c_str());
+  return true;
+}();
+
+// Open the file for debug output if debug_file was changed since the last
+// call, and make it known to get_debugfp().
+static FILE *OpenDebugFile() {
+  DebugOutput &output = debug_output();
+  std::lock_guard<std::mutex> lock(output.mutex);
+  FILE *fp = debugfp.load(std::memory_order_relaxed);
+  if (fp != nullptr) {
+    // Another thread was faster.
+    return fp;
+  }
+  if (output.file == nullptr || output.name != output.file_name) {
+    if (output.file != stderr && output.file != nullptr) {
+      fclose(output.file);
+    }
+    output.file_name = output.name;
+    if (output.name.empty()) {
+      // Write to stderr.
+      output.file = stderr;
+    } else {
+      // Write to file.
+      const char *name = output.name.c_str();
+#ifdef _WIN32
+      if (output.name == "/dev/null") {
+        // Replace /dev/null by nul for Windows.
+        name = "nul";
+      }
+#endif
+      output.file = fopen(name, "wb");
+      if (output.file == nullptr) {
+        output.file = stderr;
+        fprintf(stderr, "Error: Cannot open debug file %s: %s\n", name,
+                strerror(errno));
+      }
+    }
+  }
+  debugfp.store(output.file, std::memory_order_release);
+  return output.file;
+}
 
 // Set output for log messages.
 // The output is written to stderr if debug_file is empty.
@@ -61,32 +136,15 @@ static std::string debugfp_name;
 // The output is also written to stderr if debug_file cannot be opened.
 // This is reported once, and the file is not opened again until
 // debug_file changes.
+// Several threads can write log messages at the same time, but debug_file
+// must only be changed while no other thread writes one: the file which
+// such a thread got here is closed by the next output after the change.
 FILE *get_debugfp() {
-#ifdef _WIN32
-  if (debug_file == "/dev/null") {
-    // Replace /dev/null by nul for Windows.
-    debug_file = "nul";
+  FILE *fp = debugfp.load(std::memory_order_acquire);
+  if (fp == nullptr) {
+    fp = OpenDebugFile();
   }
-#endif
-  if (debugfp == nullptr || !(debug_file == debugfp_name)) {
-    if (debugfp != stderr && debugfp != nullptr) {
-      fclose(debugfp);
-    }
-    debugfp_name = debug_file.c_str();
-    if (debug_file.empty()) {
-      // Write to stderr.
-      debugfp = stderr;
-    } else {
-      // Write to file.
-      debugfp = fopen(debug_file.c_str(), "wb");
-      if (debugfp == nullptr) {
-        debugfp = stderr;
-        fprintf(stderr, "Error: Cannot open debug file %s: %s\n", debug_file.c_str(),
-                strerror(errno));
-      }
-    }
-  }
-  return debugfp;
+  return fp;
 }
 
 TessErrStream tesserr;

@@ -279,12 +279,15 @@ public:
   }
   void operator=(const std::string &value) {
     value_ = value;
+    Changed();
   }
   void set_value(const std::string &value) {
     value_ = value;
+    Changed();
   }
   void ResetToDefault() {
     value_ = default_;
+    Changed();
   }
   void ResetFrom(const ParamsVectors *vec) {
     for (auto *param : vec->string_params) {
@@ -292,14 +295,30 @@ public:
         // printf("overriding param %s=%s by =%s\n", name_, value_,
         // param->c_str());
         value_ = *param;
+        Changed();
         break;
       }
     }
   }
+  // Function which is called with the new value each time the value is
+  // set, also when it is set to the value which it already has.
+  // A value which is changed by the reference from the conversion to
+  // std::string & is not reported.
+  using ChangeHook = void (*)(const std::string &value);
+  void set_change_hook(ChangeHook hook) {
+    change_hook_ = hook;
+  }
 
 private:
+  void Changed() {
+    if (change_hook_ != nullptr) {
+      change_hook_(value_);
+    }
+  }
+
   std::string value_;
   std::string default_;
+  ChangeHook change_hook_ = nullptr;
   // Pointer to the vector that contains this param (not owned by this class).
   std::vector<StringParam *> *params_vec_;
 };

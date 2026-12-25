@@ -30,6 +30,9 @@ namespace tesseract {
 extern TESS_API INT_VAR_H(log_level);
 
 // Get file for debug output.
+// Several threads can write log messages at the same time, but the
+// parameter debug_file must only be changed while no other thread writes
+// one, because the file which was used up to then is closed.
 TESS_API FILE *get_debugfp();
 
 // Main logging function. Trace printf.
