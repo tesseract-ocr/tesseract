@@ -54,6 +54,18 @@ TEST_F(ParamsTest, RestoresSavedValues) {
   EXPECT_EQ(2, static_cast<int32_t>(debug_param_));
 }
 
+// A bool parameter knows if its value was set, and not only given by default.
+TEST_F(ParamsTest, BoolParamIsSet) {
+  EXPECT_FALSE(bool_param_.is_set());
+  bool_param_.set_value(true);
+  EXPECT_TRUE(bool_param_.is_set());
+  bool_param_.ResetToDefault();
+  EXPECT_FALSE(bool_param_.is_set());
+  EXPECT_TRUE(ParamUtils::SetParam("test_bool", "0", SET_PARAM_CONSTRAINT_NONE, &vectors_));
+  EXPECT_TRUE(bool_param_.is_set());
+  EXPECT_FALSE(static_cast<bool>(bool_param_));
+}
+
 // Only the parameters which satisfy the constraint are saved and restored.
 TEST_F(ParamsTest, SavesOnlyParamsWhichSatisfyConstraint) {
   ParamsBackup backup;
