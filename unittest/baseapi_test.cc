@@ -1363,6 +1363,30 @@ TEST_F(TesseractTest, HOCREscapesDocumentTitle) {
   src_pix.destroy();
 }
 
+// HelloGoogle.tif has no box file. Training fails, but the retry can read
+// the same page with ordinary OCR.
+TEST_F(TesseractTest, ProcessPagesRendersSuccessfulRetry) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  file::MakeTmpdir();
+  const std::string image = TestDataNameToPath("HelloGoogle.tif");
+  const std::string output = file::JoinPath(FLAGS_test_tmpdir, "retry");
+  const std::string config = output + ".config";
+  ASSERT_TRUE(file::WriteStringToFile("tessedit_train_line_recognizer 0\n", config));
+  tesseract::TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  ASSERT_TRUE(api.SetVariable("tessedit_train_line_recognizer", "1"));
+  EXPECT_FALSE(api.ProcessPages(image.c_str(), nullptr, 0, nullptr));
+
+  {
+    tesseract::TessTextRenderer renderer(output.c_str());
+    EXPECT_TRUE(api.ProcessPages(image.c_str(), config.c_str(), 0, &renderer));
+    EXPECT_EQ(0, renderer.imagenum());
+  }
+  std::string text;
+  CHECK_OK(file::GetContents(output + ".txt", &text, file::Defaults()));
+  EXPECT_THAT(text, HasSubstr("Hello"));
+}
+
 // ProcessPage tries a page which failed again with the parameters from
 // retry_config, and restores the old values after that. The old values were
 // saved in a file made by PrintVariables and read back as a config file,
