@@ -1223,6 +1223,7 @@ check_PROGRAMS += bitvector_test
 endif # !DISABLED_LEGACY_ENGINE
 endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
+check_PROGRAMS += ccnontextdetect_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
 check_PROGRAMS += convolve_test
@@ -1388,6 +1389,10 @@ endif # !DISABLED_LEGACY_ENGINE
 blobs_test_SOURCES = unittest/blobs_test.cc
 blobs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 blobs_test_LDADD = $(TESS_LIBS)
+
+ccnontextdetect_test_SOURCES = unittest/ccnontextdetect_test.cc
+ccnontextdetect_test_CPPFLAGS = $(unittest_CPPFLAGS)
+ccnontextdetect_test_LDADD = $(TESS_LIBS)
 
 cleanapi_test_SOURCES = unittest/cleanapi_test.cc
 cleanapi_test_CPPFLAGS = $(unittest_CPPFLAGS)
