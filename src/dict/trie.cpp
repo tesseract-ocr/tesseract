@@ -114,7 +114,7 @@ bool Trie::edge_char_of(NODE_REF node_ref, NODE_REF next_node, int direction, bo
   return false; // not found
 }
 
-bool Trie::add_edge_linkage(NODE_REF node1, NODE_REF node2, bool marker_flag, int direction,
+void Trie::add_edge_linkage(NODE_REF node1, NODE_REF node2, bool marker_flag, int direction,
                             bool word_end, UNICHAR_ID unichar_id) {
   EDGE_VECTOR *vec = (direction == FORWARD_EDGE) ? &(nodes_[node1]->forward_edges)
                                                  : &(nodes_[node1]->backward_edges);
@@ -152,7 +152,6 @@ bool Trie::add_edge_linkage(NODE_REF node1, NODE_REF node2, bool marker_flag, in
     tprintf("\n");
   }
   num_edges_++;
-  return true;
 }
 
 void Trie::add_word_ending(EDGE_RECORD *edge_ptr, NODE_REF the_next_node, bool marker_flag,
@@ -191,7 +190,6 @@ bool Trie::add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *re
   EDGE_INDEX edge_index;
   int32_t still_finding_chars = true;
   int32_t word_end = false;
-  bool add_failed = false;
 
   if (debug_level_ > 1) {
     word.print("\nAdding word: ");
@@ -234,14 +232,7 @@ bool Trie::add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *re
       if (debug_level_ > 1) {
         tprintf("adding node " REFFORMAT "\n", the_next_node);
       }
-      if (the_next_node == 0) {
-        add_failed = true;
-        break;
-      }
-      if (!add_new_edge(last_node, the_next_node, marker_flag, word_end, unichar_id)) {
-        add_failed = true;
-        break;
-      }
+      add_new_edge(last_node, the_next_node, marker_flag, word_end, unichar_id);
       word_end = false;
       last_node = the_next_node;
     }
@@ -261,17 +252,9 @@ bool Trie::add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *re
     // Add a link to node 0. All leaves connect to node 0 so the back links can
     // be used in reduction to a dawg. This root backward node has one edge
     // entry for every word, (except prefixes of longer words) so it is huge.
-    if (!add_failed && !add_new_edge(last_node, the_next_node, marker_flag, true, unichar_id)) {
-      add_failed = true;
-    }
+    add_new_edge(last_node, the_next_node, marker_flag, true, unichar_id);
   }
-  if (add_failed) {
-    tprintf("Re-initializing document dictionary...\n");
-    clear();
-    return false;
-  } else {
-    return true;
-  }
+  return true;
 }
 
 NODE_REF Trie::new_dawg_node() {
@@ -570,7 +553,7 @@ SquishedDawg *Trie::trie_to_dawg() {
                           debug_level_);
 }
 
-bool Trie::eliminate_redundant_edges(NODE_REF node, const EDGE_RECORD &edge1,
+void Trie::eliminate_redundant_edges(NODE_REF node, const EDGE_RECORD &edge1,
                                      const EDGE_RECORD &edge2) {
   if (debug_level_ > 1) {
     tprintf("\nCollapsing node %" PRIi64 ":\n", node);
@@ -610,7 +593,6 @@ bool Trie::eliminate_redundant_edges(NODE_REF node, const EDGE_RECORD &edge1,
   next_node2_ptr->forward_edges.clear();
   next_node2_ptr->backward_edges.clear();
   num_edges_ -= next_node2_num_edges;
-  return true;
 }
 
 bool Trie::reduce_lettered_edges(EDGE_INDEX edge_index, UNICHAR_ID unichar_id, NODE_REF node,
@@ -650,8 +632,8 @@ bool Trie::reduce_lettered_edges(EDGE_INDEX edge_index, UNICHAR_ID unichar_id, N
         break;
       }
       if (end_of_word_from_edge_rec(next_edge_rec) == end_of_word_from_edge_rec(edge_rec) &&
-          can_be_eliminated(next_edge_rec) &&
-          eliminate_redundant_edges(node, edge_rec, next_edge_rec)) {
+          can_be_eliminated(next_edge_rec)) {
+        eliminate_redundant_edges(node, edge_rec, next_edge_rec);
         reduced_nodes[next_node_from_edge_rec(edge_rec)] = false;
         did_something = true;
         KillEdge(&(*backward_edges)[j]);
