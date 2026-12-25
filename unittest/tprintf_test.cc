@@ -15,6 +15,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 
 #ifdef _WIN32
 #  include <process.h> // for _getpid
@@ -74,6 +75,18 @@ protected:
   std::string file2_;
   std::string missing_;
 };
+
+// Neither caller has opened the new file yet. Both messages must reach
+// the same stream, whichever thread gets there first.
+TEST_F(TprintfTest, ConcurrentFirstWrite) {
+  SetDebugFile(file1_);
+  std::thread worker([] { tprintf("message\n"); });
+  tprintf("message\n");
+  worker.join();
+  SetDebugFile("");
+  get_debugfp();
+  EXPECT_EQ("message\nmessage\n", ReadFile(file1_));
+}
 
 // A debug file which is set after the first output to stderr is used
 // by tprintf and by tesserr.

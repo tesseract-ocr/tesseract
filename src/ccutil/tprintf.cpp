@@ -31,6 +31,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring> // for strerror
+#include <mutex>
 #include <string>  // for std::string
 
 namespace tesseract {
@@ -62,6 +63,10 @@ static std::string debugfp_name;
 // This is reported once, and the file is not opened again until
 // debug_file changes.
 FILE *get_debugfp() {
+  // Several OCR instances can log their first message at the same time.
+  // The caller must still change debug_file only while logging is idle.
+  static std::mutex mutex;
+  std::lock_guard<std::mutex> lock(mutex);
 #ifdef _WIN32
   if (debug_file == "/dev/null") {
     // Replace /dev/null by nul for Windows.
