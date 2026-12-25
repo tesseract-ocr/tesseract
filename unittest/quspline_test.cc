@@ -36,4 +36,16 @@ TEST(QSplineTest, SegmentAfterLastPoint) {
   EXPECT_EQ(LastSegmentY(1000, -22), LastSegmentY(-1000, -22));
 }
 
+// The points are on the parabola y = (x - 50)^2 / 25, so a quadratic spline
+// must go through all of them.
+TEST(QSplineTest, FitsParabola) {
+  int xstarts[] = {0, 101};
+  int xpts[] = {0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100};
+  int ypts[] = {100, 64, 36, 16, 4, 0, 4, 16, 36, 64, 100};
+  QSPLINE spline(xstarts, 1, xpts, ypts, 11, 2);
+  for (int i = 0; i < 11; ++i) {
+    EXPECT_NEAR(ypts[i], spline.y(xpts[i]), 1e-3) << "x=" << xpts[i];
+  }
+}
+
 } // namespace tesseract
