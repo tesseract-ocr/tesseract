@@ -285,3 +285,31 @@ TEST_F(MasterTrainerTest, ErrorCounterTest) {
   EXPECT_EQ(kNumAnswers, result_values[tesseract::CT_NUM_RESULTS]);
 #endif
 }
+
+// Tests that the totals which are printed for report_level > 0 include the
+// error rates.
+TEST_F(MasterTrainerTest, ErrorCounterPrintsTotals) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because LoadTrainingData is missing.
+  GTEST_SKIP();
+#else
+  LoadMasterTrainer();
+  if (shape_table_->FindShape(0, -1) < 0) {
+    shape_table_->AddShape(0, 0);
+  }
+  auto shape_classifier = std::make_unique<MockClassifier>(shape_table_);
+  std::string accuracy_report;
+  testing::internal::CaptureStderr();
+  master_trainer_->TestClassifierOnSamples(tesseract::CT_UNICHAR_TOP1_ERR, 1, false,
+                                           shape_classifier.get(), &accuracy_report);
+  const std::string output = testing::internal::GetCapturedStderr();
+  // All samples are Arial, so the totals are the same as the values for Arial.
+  const std::string prefix = "Arial: ";
+  ASSERT_EQ(accuracy_report.compare(0, prefix.size(), prefix), 0) << accuracy_report;
+  const std::string totals = accuracy_report.substr(prefix.size());
+  const size_t start = output.find("TOTAL Scaled Err=");
+  ASSERT_NE(start, std::string::npos) << output;
+  const std::string line = output.substr(start, output.find('\n', start) + 1 - start);
+  EXPECT_NE(line.find(totals), std::string::npos) << line;
+#endif
+}
