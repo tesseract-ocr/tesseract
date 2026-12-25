@@ -37,10 +37,12 @@
 #  include "equationdetect.h"
 #endif
 #include <tesseract/osdetect.h>
-#include "image.h"          // for Image
+#include <chrono>
+#include "image.h"     // for Image
 #include "imagefind.h"
 #include "linefind.h"
 #include "makerow.h"
+#include "neurallines.h"
 #include "tabvector.h"
 #include "tesseractclass.h"
 #include "tessvars.h"
@@ -121,6 +123,21 @@ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract
   int height = pixGetHeight(pix_binary_);
   // Get page segmentation mode.
   auto pageseg_mode = static_cast<PageSegMode>(static_cast<int>(tessedit_pageseg_mode));
+  neural_row_lines_.clear();
+  for (auto &lang : sub_langs_) {
+    lang->neural_row_lines_.clear();
+  }
+  // Only the LSTM recognizer can read the lines of the network.
+  if (textord_neural_lines && lstm_recognizer_ != nullptr &&
+      tessedit_ocr_engine_mode != OEM_TESSERACT_ONLY &&
+      PSM_BLOCK_FIND_ENABLED(pageseg_mode) && blocks->empty() &&
+      NeuralSegmentPage(blocks)) {
+    // The other languages recognize the same line images.
+    for (auto &lang : sub_langs_) {
+      lang->neural_row_lines_ = neural_row_lines_;
+    }
+    return 0;
+  }
   // If a UNLV zone file can be found, use that instead of segmentation.
   if (!PSM_COL_FIND_ENABLED(pageseg_mode) && input_file != nullptr && input_file[0] != '\0') {
     std::string name = input_file;
@@ -188,6 +205,130 @@ int Tesseract::SegmentPage(const char *input_file, BLOCK_LIST *blocks, Tesseract
   textord_.TextordPage(pageseg_mode, reskew_, width, height, pix_binary_, pix_thresholds_,
                        pix_grey_, splitting || cjk_mode, &diacritic_blobs, blocks, &to_blocks, &gradient_);
   return auto_page_seg_ret_val;
+}
+
+/**
+ * Page segmentation with the line detection network: each line which the
+ * network finds becomes a row with a single word, which the LSTM recognizer
+ * reads as a whole line. Lines one below the other make a block.
+ */
+bool Tesseract::NeuralSegmentPage(BLOCK_LIST *blocks) {
+  if (neural_line_finder_ == nullptr) {
+    std::string filename = textord_neural_lines_model.c_str();
+    if (filename.find('/') == std::string::npos &&
+        filename.find('\\') == std::string::npos) {
+      filename = datadir + filename;
+    }
+    auto finder = std::make_unique<NeuralLineFinder>();
+    if (!finder->Init(filename)) {
+      tprintf(
+          "Warning: no line detection network, using the normal page "
+          "segmentation\n");
+      textord_neural_lines.set_value(false);
+      return false;
+    }
+    neural_line_finder_ = std::move(finder);
+  }
+  std::vector<NeuralLine> lines;
+  const auto start_time = std::chrono::steady_clock::now();
+  if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
+    return false;
+  }
+  const int width = ImageWidth();
+  const int height = ImageHeight();
+  if (textord_neural_lines_debug > 0) {
+    const std::chrono::duration<double> seconds =
+        std::chrono::steady_clock::now() - start_time;
+    tprintf("Line detection network: %zu lines, scale %.3f, %.1f s\n",
+            lines.size(), neural_line_finder_->last_scale(), seconds.count());
+  }
+  // The y axis of the image points down, that of the blocks up.
+  auto clip_x = [width](float x) {
+    return ClipToRange(IntCastRounded(x), 0, width);
+  };
+  auto clip_y = [height](float y) {
+    return height - ClipToRange(IntCastRounded(y), 0, height);
+  };
+  BLOCK_IT block_it(blocks);
+  for (size_t first = 0; first < lines.size();) {
+    size_t end = first + 1;
+    while (end < lines.size() && lines[end].block == lines[first].block) {
+      ++end;
+    }
+    TBOX block_box;
+    for (size_t i = first; i < end; ++i) {
+      const NeuralLine &line = lines[i];
+      block_box += TBOX(clip_x(line.left), clip_y(line.bottom),
+                        clip_x(line.right), clip_y(line.top));
+    }
+    auto *block =
+        new BLOCK("", true, 0, 0, block_box.left(), block_box.bottom(),
+                  block_box.right(), block_box.top());
+    block->set_right_to_left(right_to_left());
+    ROW_IT row_it(block->row_list());
+    for (size_t i = first; i < end; ++i) {
+      const NeuralLine &line = lines[i];
+      const TBOX box(clip_x(line.left), clip_y(line.bottom), clip_x(line.right),
+                     clip_y(line.top));
+      if (box.width() < 2 || box.height() < 2) {
+        continue;
+      }
+      if (textord_neural_lines_debug > 1) {
+        tprintf("Line %zu block %d:", i, line.block);
+        for (size_t k = 0; k < line.x.size(); ++k) {
+          tprintf(" %.1f,%.1f,%.1f", line.x[k], line.upper[k], line.lower[k]);
+        }
+        tprintf("\n");
+      }
+      // The baseline is a straight line through the lower edge, raised by the
+      // part of the line height which the descenders take. The first and the
+      // last point were moved outwards along the x axis, which makes a line
+      // that is not level look more level than it is: they are left out if
+      // enough points remain.
+      const size_t num_points = line.x.size();
+      const size_t skip = num_points >= 4 ? 1 : 0;
+      const size_t n = num_points - 2 * skip;
+      double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0, line_height = 0.0;
+      for (size_t k = skip; k < num_points - skip; ++k) {
+        const double x = line.x[k];
+        const double y =
+            height - (line.lower[k] - 0.25 * (line.lower[k] - line.upper[k]));
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+        line_height += line.lower[k] - line.upper[k];
+      }
+      line_height /= n;
+      const double denominator = n * sxx - sx * sx;
+      const double slope =
+          denominator > 0.0 ? (n * sxy - sx * sy) / denominator : 0.0;
+      int32_t xstarts[2] = {box.left(), box.right()};
+      double coeffs[3] = {0.0, slope, (sy - slope * sx) / n};
+      auto *row = new ROW(1, xstarts, coeffs, 0.5f * line_height,
+                          0.25f * line_height, -0.25f * line_height, 0,
+                          std::max(1, IntCastRounded(line_height / 3)));
+      C_BLOB_LIST blobs;
+      C_BLOB_IT blob_it(&blobs);
+      blob_it.add_after_then_move(C_BLOB::FakeBlob(box));
+      auto *word = new WERD(&blobs, 0, nullptr);
+      word->set_flag(W_BOL, true);
+      word->set_flag(W_EOL, true);
+      WERD_IT word_it(row->word_list());
+      word_it.add_after_then_move(word);
+      row->recalc_bounding_box();
+      row_it.add_after_then_move(row);
+      neural_row_lines_.emplace(row, line);
+    }
+    if (block->row_list()->empty()) {
+      delete block;
+    } else {
+      block->compute_row_margins();
+      block_it.add_after_then_move(block);
+    }
+    first = end;
+  }
+  return true;
 }
 
 /**
