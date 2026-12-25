@@ -239,6 +239,7 @@ set(TESSERACT_SRC_TEXTORD
     src/textord/imagefind.cpp
     src/textord/linefind.cpp
     src/textord/makerow.cpp
+    src/textord/neurallines.cpp
     src/textord/oldbasel.cpp
     src/textord/pithsync.cpp
     src/textord/pitsync1.cpp
@@ -534,6 +535,7 @@ set(TESSERACT_HDR_INTERNAL
     src/textord/imagefind.h
     src/textord/linefind.h
     src/textord/makerow.h
+    src/textord/neurallines.h
     src/textord/oldbasel.h
     src/textord/pithsync.h
     src/textord/pitsync1.h
