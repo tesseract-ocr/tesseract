@@ -28,7 +28,6 @@
 #include "dppoint.h"
 #include "helpers.h" // for UpdateRange
 #include "host.h"    // for NearlyEqual
-#include "imagefind.h"
 #include "workingpartset.h"
 
 #include <algorithm>
@@ -80,11 +79,6 @@ const int kHorzStrongTextlineAspect = 5;
 const double kMaxBaselineError = 0.4375;
 // Min coverage for a good baseline between vectors
 const double kMinBaselineCoverage = 0.5;
-// Max RMS color noise to compare colors.
-const int kMaxRMSColorNoise = 128;
-// Maximum distance to allow a partition color to be to use that partition
-// in smoothing neighbouring types. This is a squared distance.
-const int kMaxColorDistance = 900;
 
 // blob_type is the blob_region_type_ of the blobs in this partition.
 // Vertical is the direction of logical vertical on the possibly skewed image.
@@ -400,27 +394,6 @@ bool ColPartition::MatchingColumns(const ColPartition &other) const {
     return false;
   }
   return true;
-}
-
-// Returns true if the colors match for two text partitions.
-bool ColPartition::MatchingTextColor(const ColPartition &other) const {
-  if (color1_[L_ALPHA_CHANNEL] > kMaxRMSColorNoise &&
-      other.color1_[L_ALPHA_CHANNEL] > kMaxRMSColorNoise) {
-    return false; // Too noisy.
-  }
-
-  // Colors must match for other to count.
-  double d_this1_o =
-      ImageFind::ColorDistanceFromLine(other.color1_, other.color2_, color1_);
-  double d_this2_o =
-      ImageFind::ColorDistanceFromLine(other.color1_, other.color2_, color2_);
-  double d_o1_this =
-      ImageFind::ColorDistanceFromLine(color1_, color2_, other.color1_);
-  double d_o2_this =
-      ImageFind::ColorDistanceFromLine(color1_, color2_, other.color2_);
-  // All 4 distances must be small enough.
-  return d_this1_o < kMaxColorDistance && d_this2_o < kMaxColorDistance &&
-         d_o1_this < kMaxColorDistance && d_o2_this < kMaxColorDistance;
 }
 
 // Returns true if the sizes match for two text partitions,
@@ -1875,13 +1848,6 @@ void ColPartition::Print() const {
       kBlobTypes[blob_type_], flow_, first_column_, last_column_,
       boxes_.length(), space_above_, space_below_, space_to_left_,
       space_to_right_);
-}
-
-// Prints debug information on the colors.
-void ColPartition::PrintColors() {
-  tprintf("Colors:(%d, %d, %d)%d -> (%d, %d, %d)\n", color1_[COLOR_RED],
-          color1_[COLOR_GREEN], color1_[COLOR_BLUE], color1_[L_ALPHA_CHANNEL],
-          color2_[COLOR_RED], color2_[COLOR_GREEN], color2_[COLOR_BLUE]);
 }
 
 // Sets the types of all partitions in the run to be the max of the types.
