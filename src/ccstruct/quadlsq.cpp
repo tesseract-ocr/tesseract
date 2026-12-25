@@ -128,7 +128,9 @@ void QLSQ::fit(int degree) {
     bottom96 = cubevar * cubevar;
     bottom96 -= x_variance * (sigxxxx * n - static_cast<long double>(sigxx) * sigxx);
   }
-  if (bottom96 >= kMinVariance * n * n * n * n) {
+  // bottom96 is never positive (Cauchy-Schwarz inequality), so its absolute
+  // value must be compared with the threshold.
+  if (-bottom96 >= kMinVariance * n * n * n * n) {
     // Denominators looking good
     a = top96 / bottom96;
     top96 = covariance - cubevar * a;
