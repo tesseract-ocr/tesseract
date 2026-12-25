@@ -221,19 +221,27 @@ void ParamUtils::SaveParams(SetParamConstraint constraint, const ParamsVectors *
   }
 }
 
-// Restores the parameter values which were saved by SaveParams.
+// Restores the parameter values saved by SaveParams.
+// Skip redundant writes because the backup includes globals shared by all
+// instances. Callers must still synchronize changes to global parameters.
 void ParamUtils::RestoreParams(const ParamsBackup &backup) {
-  for (const auto &[param, value] : backup.int_params) {
-    param->set_value(value);
-  }
-  for (const auto &[param, value] : backup.bool_params) {
-    param->set_value(value);
-  }
-  for (const auto &[param, value] : backup.string_params) {
-    param->set_value(value);
-  }
+  const auto restore = [](const auto &params) {
+    for (const auto &[param, value] : params) {
+      if (*param == value) {
+        continue;
+      }
+      param->set_value(value);
+    }
+  };
+  restore(backup.int_params);
+  restore(backup.bool_params);
+  restore(backup.string_params);
+  // Compare the representation so we restore signed zero and leave unchanged NaNs alone.
   for (const auto &[param, value] : backup.double_params) {
-    param->set_value(value);
+    const double current = *param;
+    if (std::memcmp(&current, &value, sizeof(current)) != 0) {
+      param->set_value(value);
+    }
   }
 }
 

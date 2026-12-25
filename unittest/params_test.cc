@@ -8,8 +8,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cmath>   // for std::signbit
 #include <cstdint> // for int32_t
 #include <string>  // for std::string
+#include <thread>  // for std::thread
 
 #include "include_gunit.h"
 #include "params.h"
@@ -52,6 +54,42 @@ TEST_F(ParamsTest, RestoresSavedValues) {
   EXPECT_EQ(0.123456789012345, static_cast<double>(double_param_));
   EXPECT_EQ(1, static_cast<int32_t>(init_param_));
   EXPECT_EQ(2, static_cast<int32_t>(debug_param_));
+}
+
+// Each instance changes only its own parameter. Run with ThreadSanitizer
+// to catch writes to unchanged globals, even when the final values are correct.
+TEST_F(ParamsTest, RestoreInParallel) {
+  INT_VAR(shared_int, 42, "A shared integer");
+  BOOL_VAR(shared_bool, true, "A shared boolean");
+  STRING_VAR(shared_string, "abc", "A shared string");
+  double_VAR(shared_nan, std::nan(""), "A shared NaN");
+
+  ParamsVectors other;
+  IntParam other_param(3, "other_int", "An integer", false, &other);
+  ParamsBackup first, second;
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, &vectors_, &first);
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, &other, &second);
+  int_param_.set_value(8);
+  other_param.set_value(4);
+
+  std::thread worker([&] { ParamUtils::RestoreParams(second); });
+  ParamUtils::RestoreParams(first);
+  worker.join();
+  EXPECT_EQ(7, static_cast<int32_t>(int_param_));
+  EXPECT_EQ(3, static_cast<int32_t>(other_param));
+  EXPECT_EQ(42, static_cast<int32_t>(shared_int));
+  EXPECT_TRUE(static_cast<bool>(shared_bool));
+  EXPECT_STREQ("abc", shared_string.c_str());
+  EXPECT_TRUE(std::isnan(static_cast<double>(shared_nan)));
+}
+
+TEST_F(ParamsTest, RestoresSignOfZero) {
+  ParamsBackup backup;
+  double_param_.set_value(-0.0);
+  ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NONE, &vectors_, &backup);
+  double_param_.set_value(0.0);
+  ParamUtils::RestoreParams(backup);
+  EXPECT_TRUE(std::signbit(static_cast<double>(double_param_)));
 }
 
 // Only the parameters which satisfy the constraint are saved and restored.
