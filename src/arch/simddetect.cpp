@@ -77,6 +77,15 @@
 #    include <sys/auxv.h>
 #  elif defined(__APPLE__)
 #    include <sys/sysctl.h>
+#  elif defined(_WIN32)
+#    include "host.h" // windows.h for IsProcessorFeaturePresent
+// Older Windows SDKs don't define these values.
+#    if !defined(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE)
+#      define PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE 43
+#    endif
+#    if !defined(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE)
+#      define PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE 66
+#    endif
 #  endif
 // Linux and FreeBSD use the same bits.
 #  if !defined(HWCAP_ASIMDDP)
@@ -452,6 +461,9 @@ SIMDDetect::SIMDDetect() {
     dotprod_hwcap = 0;
   }
   neon_dotprod_available_ = (dotprod_hwcap & HWCAP_ASIMDDP) != 0;
+#  elif defined(_WIN32)
+  neon_dotprod_available_ =
+      IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE) != 0;
 #  endif
 #endif
 
@@ -473,6 +485,10 @@ SIMDDetect::SIMDDetect() {
   i8mm_available_ = sysctlbyname("hw.optional.arm.FEAT_I8MM", &i8mm, &i8mm_size,
                                  nullptr, 0) == 0 &&
                     i8mm != 0;
+#  elif defined(_WIN32)
+  // Windows before Windows 11 24H2 does not know this feature and returns 0.
+  i8mm_available_ =
+      IsProcessorFeaturePresent(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE) != 0;
 #  endif
   // The i8mm code is used together with the NEON dot product kernel.
   i8mm_available_ = i8mm_available_ && neon_dotprod_available_;
