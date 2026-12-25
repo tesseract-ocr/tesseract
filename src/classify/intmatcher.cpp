@@ -238,8 +238,8 @@ for (int bit = 0; bit < BITS_PER_WERD/NUM_BITS_PER_CLASS; bit++) {
     for (int class_id = 0; class_id < max_classes_; ++class_id) {
       if (num_features_ < expected_num_features[class_id]) {
         int deficit = expected_num_features[class_id] - num_features_;
-        class_count_[class_id] -= static_cast<int>(class_count_[class_id] * deficit /
-                                                   (weighted_features + deficit));
+        class_count_[class_id] -= static_cast<int>(static_cast<int64_t>(class_count_[class_id]) * deficit /
+                                 (weighted_features + deficit));
       }
     }
   }
