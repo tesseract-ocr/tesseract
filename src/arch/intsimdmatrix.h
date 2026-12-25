@@ -123,6 +123,8 @@ struct TESS_API IntSimdMatrix {
   // Only available with AVX2 / AVX / FMA / SSE.
   static const IntSimdMatrix intSimdMatrixAVX2;
   static const IntSimdMatrix intSimdMatrixSSE;
+  // Only available for WebAssembly with relaxed SIMD.
+  static const IntSimdMatrix intSimdMatrixWASMRelaxed;
 };
 
 // Split of the int8 matrix.vector product for the weight layout of

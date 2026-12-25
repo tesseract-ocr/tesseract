@@ -46,7 +46,9 @@
 
 #endif
 
-#if defined(HAVE_AVX) || defined(HAVE_AVX2) || defined(HAVE_FMA) || defined(HAVE_SSE4_1)
+#if defined(__EMSCRIPTEN__)
+// WebAssembly has neither CPUID nor any other detection at run time.
+#elif defined(HAVE_AVX) || defined(HAVE_AVX2) || defined(HAVE_FMA) || defined(HAVE_SSE4_1)
 // See https://en.wikipedia.org/wiki/CPUID.
 #  define HAS_CPUID
 #endif
@@ -187,6 +189,13 @@ bool SIMDDetect::avx512VNNI_available_;
 bool SIMDDetect::fma_available_;
 // If true, then SSe4.1 has been detected.
 bool SIMDDetect::sse_available_;
+// If true, then the program was built for WebAssembly with relaxed SIMD.
+// A module which was built with it only runs where it is supported.
+#if defined(__EMSCRIPTEN__) && defined(HAVE_WASM_RELAXED_SIMD)
+bool SIMDDetect::wasm_relaxed_simd_available_ = true;
+#else
+bool SIMDDetect::wasm_relaxed_simd_available_;
+#endif
 #endif
 
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
@@ -431,6 +440,12 @@ SIMDDetect::SIMDDetect() {
 #  endif
 #endif
 
+#if defined(__EMSCRIPTEN__) && defined(HAVE_SSE4_1)
+  // Emscripten maps the SSE intrinsics to WebAssembly SIMD. A module which
+  // was built with SIMD only runs where SIMD is supported.
+  sse_available_ = true;
+#endif
+
 #if defined(HAVE_NEON) && !defined(__aarch64__)
 #  if defined(HAVE_ANDROID_GETCPUFAMILY)
   {
@@ -530,6 +545,11 @@ SIMDDetect::SIMDDetect() {
     // AVX detected.
     SetDotProduct(DotProductAVX, &IntSimdMatrix::intSimdMatrixSSE);
 #endif
+#if defined(HAVE_WASM_RELAXED_SIMD)
+  } else if (wasm_relaxed_simd_available_) {
+    // WebAssembly with relaxed SIMD. The other functions use the SSE code.
+    SetDotProduct(DotProductSSE, &IntSimdMatrix::intSimdMatrixWASMRelaxed);
+#endif
 #if defined(HAVE_SSE4_1)
   } else if (sse_available_) {
     // SSE detected.
@@ -593,6 +613,12 @@ void SIMDDetect::Update() {
     SetDotProduct(DotProductSSE, &IntSimdMatrix::intSimdMatrixSSE);
     dotproduct_method = "sse";
 #endif
+#if defined(HAVE_WASM_RELAXED_SIMD)
+  } else if (dotproduct == "relaxed-simd" && wasm_relaxed_simd_available_) {
+    // WebAssembly with relaxed SIMD selected by config variable.
+    SetDotProduct(DotProductSSE, &IntSimdMatrix::intSimdMatrixWASMRelaxed);
+    dotproduct_method = "relaxed-simd";
+#endif
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
   } else if (dotproduct == "accelerate") {
     SetDotProduct(DotProductAccelerate, IntSimdMatrix::intSimdMatrix);
@@ -627,6 +653,9 @@ void SIMDDetect::Update() {
 #endif
 #if defined(HAVE_SSE4_1)
         " sse"
+#endif
+#if defined(HAVE_WASM_RELAXED_SIMD)
+        " relaxed-simd"
 #endif
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
         " accelerate"

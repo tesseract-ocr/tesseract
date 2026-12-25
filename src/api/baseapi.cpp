@@ -149,11 +149,15 @@ static void ExtractFontName(std::string_view filename, std::string* fontname) {
  */
 static void addAvailableLanguages(const std::string &datadir,
                                   std::vector<std::string> *langs) {
-  for (const auto& entry :
-       std::filesystem::recursive_directory_iterator(datadir,
-         std::filesystem::directory_options::follow_directory_symlink |
-         std::filesystem::directory_options::skip_permission_denied)) {
-    auto path = entry.path().lexically_relative(datadir);
+  // Use the functions which report an error instead of throwing an exception:
+  // a directory which does not exist or cannot be read has no languages.
+  std::error_code ec;
+  std::filesystem::recursive_directory_iterator it(datadir,
+      std::filesystem::directory_options::follow_directory_symlink |
+      std::filesystem::directory_options::skip_permission_denied, ec);
+  for (; !ec && it != std::filesystem::recursive_directory_iterator();
+       it.increment(ec)) {
+    auto path = it->path().lexically_relative(datadir);
     if (path.extension() == ".traineddata") {
       langs->push_back(path.replace_extension("").string());
     }

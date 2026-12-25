@@ -97,6 +97,7 @@ option(ENABLE_NATIVE
        "Enable optimization for host CPU (could break HW compatibility)" OFF)
 # see
 # https://stackoverflow.com/questions/52653025/why-is-march-native-used-so-rarely
+option(BUILD_TESSERACT_BINARY "Build the tesseract program" ON)
 option(BUILD_TRAINING_TOOLS "Build training tools" ON)
 option(BUILD_TESTS "Build tests" OFF)
 option(USE_SYSTEM_GTEST "Use installed GoogleTest and GoogleMock for tests" OFF)
@@ -132,6 +133,7 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 include(CheckCXXCompilerFlag)
+include(CheckCXXSourceCompiles)
 
 set(CMAKE_CXX_STANDARD 17)
 if("cxx_std_20" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
@@ -172,7 +174,38 @@ endif(ENABLE_NATIVE)
 
 message(STATUS "CMAKE_SYSTEM_PROCESSOR=<${CMAKE_SYSTEM_PROCESSOR}>")
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
+if(EMSCRIPTEN)
+
+  # The Emscripten toolchain reports x86 as processor. WebAssembly has no
+  # run-time detection of SIMD: a module which uses it does not load at all
+  # where it is missing. Therefore SIMD is only used if the build asks for it
+  # (-msimd128 in CMAKE_CXX_FLAGS). Emscripten then maps the SSE intrinsics to
+  # WebAssembly SIMD, so the existing SSE4.1 code can be used.
+  set(HAVE_AVX FALSE)
+  set(HAVE_AVX2 FALSE)
+  set(HAVE_AVX512F FALSE)
+  set(HAVE_FMA FALSE)
+  set(HAVE_NEON FALSE)
+  check_cxx_compiler_flag("-msse4.1" HAVE_SSE4_1)
+  if(HAVE_SSE4_1)
+    set(SSE4_1_COMPILE_FLAGS "-msse4.1")
+    add_definitions("-DHAVE_SSE4_1")
+    # Relaxed SIMD is used in the same way: only if the build asks for it
+    # (-mrelaxed-simd in CMAKE_CXX_FLAGS).
+    check_cxx_source_compiles(
+      "
+#if !defined(__wasm_relaxed_simd__)
+#error no relaxed SIMD
+#endif
+int main() { return 0; }
+"
+      HAVE_WASM_RELAXED_SIMD)
+    if(HAVE_WASM_RELAXED_SIMD)
+      add_definitions("-DHAVE_WASM_RELAXED_SIMD")
+    endif()
+  endif()
+
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
 
   set(HAVE_NEON FALSE)
   if(MSVC)
@@ -296,7 +329,7 @@ else()
   set(HAVE_NEON FALSE)
   set(HAVE_SSE4_1 FALSE)
 
-endif(CMAKE_SYSTEM_PROCESSOR MATCHES "x86|x86_64|AMD64|amd64|i386|i686")
+endif()
 
 if(HAVE_NEON)
   message(STATUS "LTO build is not supported on arm/RBPi.")
@@ -602,6 +635,9 @@ message(STATUS "HAVE_AVX512F: ${HAVE_AVX512F}")
 message(STATUS "HAVE_AVX512VNNI: ${HAVE_AVX512VNNI}")
 message(STATUS "HAVE_FMA: ${HAVE_FMA}")
 message(STATUS "HAVE_SSE4_1: ${HAVE_SSE4_1}")
+if(EMSCRIPTEN)
+  message(STATUS "HAVE_WASM_RELAXED_SIMD: ${HAVE_WASM_RELAXED_SIMD}")
+endif()
 message(STATUS "MARCH_NATIVE_OPT: ${MARCH_NATIVE_OPT}")
 message(STATUS "HAVE_NEON: ${HAVE_NEON}")
 message(STATUS "Link-time optimization: ${CMAKE_INTERPROCEDURAL_OPTIMIZATION}")
@@ -617,6 +653,8 @@ message(STATUS "Disable disable graphics (ScrollView) [GRAPHICS_DISABLED]: "
                "${GRAPHICS_DISABLED}")
 message(STATUS "Disable the legacy OCR engine [DISABLED_LEGACY_ENGINE]: "
                "${DISABLED_LEGACY_ENGINE}")
+message(STATUS "Build the tesseract program [BUILD_TESSERACT_BINARY]: "
+               "${BUILD_TESSERACT_BINARY}")
 message(STATUS "Build training tools [BUILD_TRAINING_TOOLS]: "
                "${BUILD_TRAINING_TOOLS}")
 message(STATUS "Build tests [BUILD_TESTS]: ${BUILD_TESTS}")
@@ -711,6 +749,9 @@ if(HAVE_SSE4_1)
     src/arch/dotproductsse.cpp src/arch/intsimdmatrixsse.cpp
     PROPERTIES COMPILE_FLAGS ${SSE4_1_COMPILE_FLAGS})
 endif(HAVE_SSE4_1)
+if(HAVE_WASM_RELAXED_SIMD)
+  list(APPEND arch_files_opt src/arch/intsimdmatrixwasm.cpp)
+endif()
 if(HAVE_NEON)
   list(APPEND arch_files_opt src/arch/dotproductneon.cpp
        src/arch/functionsneon.cpp src/arch/intsimdmatrixi8mm.cpp
@@ -898,14 +939,23 @@ endif()
 # EXECUTABLE tesseract
 # ##############################################################################
 
-add_executable(tesseract src/tesseract.cpp)
-target_link_libraries(tesseract libtesseract)
-if(HAVE_TIFFIO_H AND WIN32)
-  target_link_libraries(tesseract ${TIFF_LIBRARIES})
-endif()
+if(BUILD_TESSERACT_BINARY)
+  add_executable(tesseract src/tesseract.cpp)
+  target_link_libraries(tesseract libtesseract)
+  if(HAVE_TIFFIO_H AND WIN32)
+    target_link_libraries(tesseract ${TIFF_LIBRARIES})
+  endif()
 
-if(OPENMP_BUILD AND UNIX)
-  target_link_libraries(tesseract pthread)
+  if(OPENMP_BUILD AND UNIX)
+    target_link_libraries(tesseract pthread)
+  endif()
+
+  if(EMSCRIPTEN)
+    # The program is made for Node.js. It uses the file system of the host
+    # instead of a virtual one in memory, and its memory can grow beyond the
+    # initial 16 MiB.
+    target_link_options(tesseract PRIVATE -sNODERAWFS=1 -sALLOW_MEMORY_GROWTH=1)
+  endif()
 endif()
 
 # ##############################################################################
@@ -962,9 +1012,15 @@ install(
   FILES ${CMAKE_CURRENT_BINARY_DIR}/tesseract_$<CONFIG>.pc
   DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
   RENAME tesseract.pc)
-install(TARGETS tesseract DESTINATION bin)
-if (MSVC)
-  install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION bin OPTIONAL)
+if(BUILD_TESSERACT_BINARY)
+  install(TARGETS tesseract DESTINATION bin)
+  if(EMSCRIPTEN)
+    # The target is the JavaScript file. It loads the WebAssembly module.
+    install(FILES $<TARGET_FILE_DIR:tesseract>/tesseract.wasm DESTINATION bin)
+  endif()
+  if (MSVC)
+    install(FILES $<TARGET_PDB_FILE:${PROJECT_NAME}> DESTINATION bin OPTIONAL)
+  endif()
 endif()
 install(
   TARGETS libtesseract

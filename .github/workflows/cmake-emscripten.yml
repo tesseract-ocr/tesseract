@@ -1,0 +1,121 @@
+name: cmake-emscripten
+# WebAssembly build of libtesseract and of the tesseract program with
+# Emscripten, and a test of the program with Node.js.
+#
+# Leptonica is built without image libraries, so the test image is a BMP file.
+# The build without SIMD covers the generic code, the build with -msimd128
+# covers the SSE4.1 code which Emscripten maps to WebAssembly SIMD.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'cmake/**'
+      - '**/CMakeLists.txt'
+      - '.github/workflows/cmake-emscripten.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'cmake/**'
+      - '**/CMakeLists.txt'
+      - '.github/workflows/cmake-emscripten.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: cmake-emscripten-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The program does not get the environment of the host, so TESSDATA_PREFIX
+  # cannot be used.
+  TESSDATA: --tessdata-dir ../inst/share/tessdata
+
+jobs:
+  wasm:
+    name: wasm ${{ matrix.config.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config:
+          - { name: generic, emsdk: 3.1.69, cxxflags: '-fwasm-exceptions' }
+          - { name: simd, emsdk: 3.1.69, cxxflags: '-fwasm-exceptions -msimd128' }
+          # Relaxed SIMD needs a newer Node.js than the one of 3.1.69.
+          - { name: relaxed-simd, emsdk: 7.0.5, cxxflags: '-fwasm-exceptions -msimd128 -mrelaxed-simd' }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build imagemagick
+
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk ../emsdk
+          ../emsdk/emsdk install ${{ matrix.config.emsdk }}
+          ../emsdk/emsdk activate ${{ matrix.config.emsdk }}
+
+      - name: Build Leptonica
+        run: |
+          source ../emsdk/emsdk_env.sh
+          git clone --depth 1 https://github.com/DanBloomberg/leptonica ../leptonica
+          emcmake cmake -S ../leptonica -B ../leptonica/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/../inst \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DENABLE_ZLIB=OFF -DENABLE_PNG=OFF -DENABLE_GIF=OFF \
+            -DENABLE_JPEG=OFF -DENABLE_TIFF=OFF -DENABLE_WEBP=OFF \
+            -DENABLE_OPENJPEG=OFF
+          cmake --build ../leptonica/build --target install
+
+      - name: Build Tesseract
+        run: |
+          source ../emsdk/emsdk_env.sh
+          emcmake cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="${{ matrix.config.cxxflags }}" \
+            -DCMAKE_INSTALL_PREFIX=${{ github.workspace }}/../inst \
+            -DLeptonica_DIR=${{ github.workspace }}/../inst/lib/cmake/leptonica \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DBUILD_TRAINING_TOOLS=OFF \
+            -DGRAPHICS_DISABLED=ON \
+            -DDISABLE_TIFF=ON -DDISABLE_ARCHIVE=ON -DDISABLE_CURL=ON
+          cmake --build build --target install
+
+      - name: Download tessdata
+        run: |
+          curl -sSL https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata --output ../inst/share/tessdata/eng.traineddata
+          curl -sSL https://github.com/tesseract-ocr/tessdata/raw/main/osd.traineddata --output ../inst/share/tessdata/osd.traineddata
+
+      - name: Display version and languages
+        run: |
+          source ../emsdk/emsdk_env.sh
+          node ../inst/bin/tesseract.js --version
+          node ../inst/bin/tesseract.js $TESSDATA --list-langs
+
+      - name: Run Tesseract on a test image
+        run: |
+          source ../emsdk/emsdk_env.sh
+          convert test/testing/phototest.tif phototest.bmp
+          for oem in 0 1; do
+            node ../inst/bin/tesseract.js $TESSDATA phototest.bmp result-$oem --oem $oem
+            cat result-$oem.txt
+            grep -q "The quick brown dog jumped over the" result-$oem.txt
+          done
+
+      - name: Check the handling of errors
+        run: |
+          source ../emsdk/emsdk_env.sh
+          for args in "-l missing" "-c missing"; do
+            if node ../inst/bin/tesseract.js $TESSDATA phototest.bmp - $args; then
+              echo "Missing error for $args"
+              exit 1
+            fi
+          done

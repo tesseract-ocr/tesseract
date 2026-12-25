@@ -104,9 +104,12 @@ static void PrintVersionInfo() {
   printf(" %s\n", versionStrP);
   lept_free(versionStrP);
 
+  // Leptonica returns a null pointer if it was built without image libraries.
   versionStrP = getImagelibVersions();
-  printf("  %s\n", versionStrP);
-  lept_free(versionStrP);
+  if (versionStrP != nullptr) {
+    printf("  %s\n", versionStrP);
+    lept_free(versionStrP);
+  }
 
 #if defined(HAVE_NEON) || defined(__aarch64__)
   if (tesseract::SIMDDetect::IsNEONAvailable())
@@ -138,6 +141,9 @@ static void PrintVersionInfo() {
   }
   if (tesseract::SIMDDetect::IsSSEAvailable()) {
     printf(" Found SSE4.1\n");
+  }
+  if (tesseract::SIMDDetect::IsWASMRelaxedSIMDAvailable()) {
+    printf(" Found WebAssembly relaxed SIMD\n");
   }
 #endif
 #ifdef _OPENMP
