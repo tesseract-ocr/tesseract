@@ -385,7 +385,7 @@ private:
   void StartEventHandler();
 
   // Escapes the ' character with a \, so it can be processed by LUA.
-  char *AddEscapeChars(const char *input);
+  std::string AddEscapeChars(const char *input);
 
   // The event handler for this window.
   SVEventHandler *event_handler_;
