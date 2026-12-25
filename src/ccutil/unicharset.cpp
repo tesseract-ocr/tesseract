@@ -768,7 +768,7 @@ bool UNICHARSET::save_to_string(std::string &str) const {
 
 class LocalFilePointer {
 public:
-  LocalFilePointer(FILE *stream) : fp_(stream) {}
+  explicit LocalFilePointer(FILE *stream) : fp_(stream) {}
   char *fgets(char *dst, int size) {
     return ::fgets(dst, size, fp_);
   }

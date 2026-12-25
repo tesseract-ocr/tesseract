@@ -45,7 +45,7 @@ static std::unique_ptr<tesseract::Dawg> LoadSquishedDawg(const char *filename) {
 
 class WordOutputter {
 public:
-  WordOutputter(FILE *file) : file_(file) {}
+  explicit WordOutputter(FILE *file) : file_(file) {}
   void output_word(const char *word) {
     fprintf(file_, "%s\n", word);
   }
