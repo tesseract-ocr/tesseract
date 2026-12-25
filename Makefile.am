@@ -2,7 +2,7 @@
 export MACOSX_DEPLOYMENT_TARGET = @MACOSX_DEPLOYMENT_TARGET@
 ACLOCAL_AMFLAGS = -I m4
 
-.PHONY: doc html install-langs ScrollView.jar install-jars pdf training
+.PHONY: doc doc-api html install-langs ScrollView.jar install-jars pdf training
 
 CLEANFILES =
 
@@ -36,7 +36,7 @@ dist-hook:
 	rm -rf `find $(distdir) -name .deps -type d`
 	-rm -f $(distdir)/*/Makefile $(distdir)/*/*/Makefile
 	rm -f `find $(distdir) -name '*~'`
-	rm -rf $(distdir)/doc/html/* $(distdir)/doc/*.log
+	rm -rf $(distdir)/doc/api/* $(distdir)/doc/html/* $(distdir)/doc/*.log
 
 if !GRAPHICS_DISABLED
 ScrollView.jar:
@@ -51,12 +51,18 @@ doc:
 	version="@PACKAGE_VERSION@" name="@PACKAGE_NAME@" \
 	doxygen $(top_srcdir)/doc/Doxyfile
 
+# Build the public API reference in doc/api without replacing the full manual.
+doc-api:
+	srcdir="$(top_srcdir)" builddir="$(top_builddir)" \
+	version="@PACKAGE_VERSION@" name="@PACKAGE_NAME@" \
+	doxygen "$(top_srcdir)/doc/Doxyfile.api"
+
 doc-pack: doc
 	-chmod a+r $(top_builddir)/doc/html/*
 	 @tar --create --directory=$(top_builddir)/doc/html --verbose --file=- . | gzip -c -9 > $(top_builddir)/@PACKAGE_NAME@-@PACKAGE_VERSION@-doc-html.tar.gz;
 
 doc-clean:
-	rm -rf $(top_builddir)/doc/html/*
+	rm -rf $(top_builddir)/doc/api/* $(top_builddir)/doc/html/*
 
 if MINGW
 winsetup: training ScrollView.jar
@@ -1103,7 +1109,7 @@ man_MANS += doc/shapeclustering.1
 man_MANS += doc/unicharambigs.5
 endif
 
-EXTRA_DIST += $(man_MANS) doc/Doxyfile
+EXTRA_DIST += $(man_MANS) doc/Doxyfile doc/Doxyfile.api
 
 html: ${man_MANS:%=%.html}
 

@@ -29,6 +29,7 @@ libtool
 stamp-h1
 tesseract.pc
 config_auto.h
+/doc/api/*
 /doc/html/*
 /doc/*.1
 /doc/*.5
