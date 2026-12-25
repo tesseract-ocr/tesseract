@@ -447,6 +447,49 @@ TEST(RowResTest, WordOfRejectedBlobsKeepsItsBox) {
   EXPECT_FALSE(second->flag(W_FUZZY_NON));
 }
 
+// A word of repeated characters (a leader) is recognized alone. It must not
+// be added to the word before it, and the word after it must not be added to
+// it: the recognizer reads a row of dots as letters when it gets them in one
+// line image with a word (issue #4826).
+TEST(RowResTest, LeaderStaysAlone) {
+  BLOCK_LIST blocks;
+  WERD *title = MakeWord({TBOX(10, 10, 30, 40)});
+  WERD *leader = MakeWord({TBOX(40, 10, 44, 14), TBOX(50, 10, 54, 14),
+                           TBOX(60, 10, 64, 14), TBOX(70, 10, 74, 14),
+                           TBOX(80, 10, 84, 14)});
+  leader->set_flag(W_REP_CHAR, true);
+  WERD *number = MakeWord({TBOX(94, 10, 114, 40)});
+  AddRow(&blocks, {title, leader, number});
+  PAGE_RES page_res(true, &blocks, nullptr);
+  EXPECT_FALSE(leader->flag(W_FUZZY_NON));
+  EXPECT_FALSE(number->flag(W_FUZZY_NON));
+  // Three words are recognized: the title, the leader and the number.
+  PAGE_RES_IT it(&page_res);
+  int num_words = 0;
+  for (; it.word() != nullptr; it.forward()) {
+    ++num_words;
+  }
+  EXPECT_EQ(num_words, 3);
+}
+
+// A leader which is not recognized gets the same character for each blob.
+TEST(PageResTest, SetupRepeatedCharGivesOneCharacterPerBlob) {
+  UNICHARSET unicharset;
+  unicharset.unichar_insert(".");
+  WERD *leader = MakeWord({TBOX(40, 10, 44, 14), TBOX(50, 10, 54, 14),
+                           TBOX(60, 10, 64, 14), TBOX(70, 10, 74, 14),
+                           TBOX(80, 10, 84, 14)});
+  leader->set_flag(W_REP_CHAR, true);
+  WERD_RES word_res(leader);
+  word_res.SetupRepeatedChar(unicharset, unicharset.unichar_to_id("."), -3.0f);
+  ASSERT_NE(word_res.best_choice, nullptr);
+  EXPECT_EQ(word_res.best_choice->unichar_string(), ".....");
+  EXPECT_EQ(word_res.box_word->length(), 5u);
+  EXPECT_FALSE(word_res.tess_failed);
+  EXPECT_TRUE(word_res.done);
+  delete leader;
+}
+
 // The whole input word can also be a result of the legacy engine, which
 // chops the blobs, so that its best_state counts more pieces than the input
 // word has blobs. ReplaceCurrentWord must give the word its blobs back and
