@@ -2,8 +2,9 @@ name: msys2
 # msys2 build for tesseract -head from main branch.
 on:
   #push:
-  schedule:
-    - cron: 0 17 * * *
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
+  workflow_dispatch:
 jobs:
   windows:
     runs-on: windows-latest
@@ -45,16 +46,16 @@ jobs:
 
     - name: Configure Tesseract
       run: |
-           ./configure '--disable-shared' '--disable-openmp' '--disable-doc' 'CXX=${{ matrix.config.cxx }}' 'CXXFLAGS=-g -O2'
+           ./configure '--disable-shared' '--disable-openmp' '--disable-doc' 'CXXFLAGS=-g -O2'
 
     - name: Build and install Tesseract
       run: |
-           make
+           make -j "$(nproc)"
            make install
 
     - name: Make and install training tools
       run: |
-           make training
+           make training -j "$(nproc)"
            make training-install
 
     - name: Display version
@@ -65,7 +66,7 @@ jobs:
 
     - name: Download fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            mv tessdata_unittest/* ../
 

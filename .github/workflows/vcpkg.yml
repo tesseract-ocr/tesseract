@@ -3,8 +3,8 @@ name: vcpkg
 # vcpkg with -head does not work. https://github.com/microsoft/vcpkg/issues/16019
 on:
   #push:
-  schedule:
-    - cron: 0 23 * * *
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -77,7 +77,7 @@ jobs:
 
       - name: Download tessdata and image files used for tests
         run: |
-             git clone https://github.com/egorpugin/tessdata tessdata_unittest
+             git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
              mv tessdata_unittest/* ../
 
       - name: Run basicapitest

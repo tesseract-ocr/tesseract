@@ -1,0 +1,93 @@
+name: nightly
+# Nightly build and test of the main branch on all supported platforms.
+#
+# This is the only workflow with a nightly schedule. It starts the other
+# workflows (which can also be started manually, one at a time), so there is
+# one place which decides whether the nightly builds are needed:
+#
+# - Scheduled runs only run in the main repository, not in forks.
+# - A scheduled run is skipped when the head of the main branch was already
+#   tested successfully by an earlier scheduled run.
+# - On Mondays everything runs even without a new commit, because the runner
+#   images and the packages from Homebrew, MacPorts, MSYS2 and vcpkg change.
+on:
+  schedule:
+    - cron: 0 1 * * *
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Check whether a nightly run is needed
+    if: github.event_name != 'schedule' || github.repository == 'tesseract-ocr/tesseract'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Look for an earlier successful scheduled run of the same commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$(date -u +%u)" != 1 ]; then
+            # Run the builds if the request fails.
+            tested=$(gh api -X GET \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs" \
+              -f head_sha="$GITHUB_SHA" -f event=schedule -f status=success \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID)] | length" || echo 0)
+            echo "Earlier successful scheduled runs for $GITHUB_SHA: $tested"
+            if [ "$tested" -gt 0 ]; then
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  autotools:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/autotools.yml
+
+  autotools-macos:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/autotools-macos.yml
+
+  cmake:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/cmake.yml
+
+  cmake-win64:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/cmake-win64.yml
+
+  msys2:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/msys2.yml
+
+  unittest:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/unittest.yml
+
+  unittest-disablelegacy:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/unittest-disablelegacy.yml
+
+  unittest-macos:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/unittest-macos.yml
+
+  vcpkg:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    uses: ./.github/workflows/vcpkg.yml
