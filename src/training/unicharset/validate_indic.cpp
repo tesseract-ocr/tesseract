@@ -1,6 +1,8 @@
 #include "validate_indic.h"
 #include "errcode.h"
+#include "icuerrorcode.h"
 #include "tprintf.h"
+#include "unicode/normalizer2.h" // From libicu
 
 namespace tesseract {
 
@@ -287,10 +289,16 @@ bool ValidateIndic::ConsumeConsonantTailIfValid() {
   // No virama: Finish the grapheme.
   // Are multiple matras allowed?
   if (codes_[codes_used_].first == CharClass::kMatra) {
+    const char32 matra = codes_[codes_used_].second;
     if (UseMultiCode(1)) {
       return true;
     }
-    if (codes_[codes_used_].first == CharClass::kMatraPiece) {
+    // A decomposed (NFD) matra has two or three parts.
+    const unsigned matra_end = codes_used_;
+    if (ConsumeComposingCodes(matra)) {
+      return true;
+    }
+    if (codes_used_ == matra_end && codes_[codes_used_].first == CharClass::kMatraPiece) {
       if (UseMultiCode(1)) {
         return true;
       }
@@ -323,9 +331,34 @@ bool ValidateIndic::ConsumeConsonantTailIfValid() {
   return true;
 }
 
+// Helper consumes/copies the codes which compose canonically with ch, the
+// code before them: the remaining parts of a decomposed (NFD) vowel, for
+// example U+0BBE after U+0BC6 (= U+0BCA). Returns true at the end of codes_.
+// Text which is normalized to NFC never has such codes.
+bool ValidateIndic::ConsumeComposingCodes(char32 ch) {
+  IcuErrorCode err;
+  const icu::Normalizer2 *nfc = icu::Normalizer2::getNFCInstance(err);
+  err.assertSuccess();
+  for (;;) {
+    const UChar32 composed = nfc->composePair(ch, codes_[codes_used_].second);
+    if (composed < 0) {
+      return false;
+    }
+    ch = composed;
+    if (UseMultiCode(1)) {
+      return true;
+    }
+  }
+}
+
 // Helper consumes/copies a vowel and optional modifiers.
 bool ValidateIndic::ConsumeVowelIfValid() {
+  const char32 vowel = codes_[codes_used_].second;
   if (UseMultiCode(1)) {
+    return true;
+  }
+  // A decomposed (NFD) vowel has two parts.
+  if (ConsumeComposingCodes(vowel)) {
     return true;
   }
   while (codes_[codes_used_].first == CharClass::kVowelModifier) {

@@ -42,6 +42,56 @@ TEST(ValidateIndicTest, OnlyOneDependentVowel) {
       << PrintString32WithUnicodes(str);
 }
 
+// A dependent vowel with two or three parts is valid in decomposed (NFD) text,
+// where the parts are separate codes.
+TEST(ValidateIndicTest, DecomposedDependentVowel) {
+  // Tamil KA O. The parts of O are E and AA.
+  std::string target_str = "கொ";
+  ExpectGraphemeModeResults("கொ", UnicodeNormMode::kNFD, 3, 3, 1, target_str);
+  // Same result if we started with the decomposed string.
+  ExpectGraphemeModeResults(target_str, UnicodeNormMode::kNFD, 3, 3, 1, target_str);
+  // NFC composes the parts again.
+  ExpectGraphemeModeResults(target_str, UnicodeNormMode::kNFC, 2, 2, 1, "கொ");
+  // Tamil KA AU. The 2nd part of AU is a length mark.
+  ExpectGraphemeModeResults("கௌ", UnicodeNormMode::kNFD, 3, 3, 1, "கௌ");
+  // Bengali KA O.
+  ExpectGraphemeModeResults("কো", UnicodeNormMode::kNFD, 3, 3, 1, "কো");
+  // Oriya KA O.
+  ExpectGraphemeModeResults("କୋ", UnicodeNormMode::kNFD, 3, 3, 1, "କୋ");
+  // Kannada KA OO. OO has three parts.
+  ExpectGraphemeModeResults("ಕೋ", UnicodeNormMode::kNFD, 4, 4, 1,
+                            "ಕೋ");
+  // Malayalam KA OO.
+  ExpectGraphemeModeResults("കോ", UnicodeNormMode::kNFD, 3, 3, 1, "കോ");
+  // Sinhala KA with the vowel signs U+0DDA, U+0DDC, U+0DDD and U+0DDE.
+  // The virama is a part of two of them and must not get a ZWNJ.
+  ExpectGraphemeModeResults("කේ", UnicodeNormMode::kNFD, 3, 3, 1, "කේ");
+  ExpectGraphemeModeResults("කො", UnicodeNormMode::kNFD, 3, 3, 1, "කො");
+  ExpectGraphemeModeResults("කෝ", UnicodeNormMode::kNFD, 4, 4, 1,
+                            "කෝ");
+  ExpectGraphemeModeResults("කෞ", UnicodeNormMode::kNFD, 3, 3, 1, "කෞ");
+}
+
+// The Tamil independent vowel AU has two parts in decomposed (NFD) text.
+TEST(ValidateIndicTest, DecomposedIndependentVowel) {
+  ExpectGraphemeModeResults("ஔ", UnicodeNormMode::kNFD, 2, 2, 1, "ஔ");
+}
+
+// Two dependent vowels which are not the parts of one vowel are still invalid
+// in decomposed text.
+TEST(ValidateIndicTest, OnlyOneDependentVowelDecomposed) {
+  std::string dest;
+  for (const char *str : {
+           "കാൂ",       // Malayalam KA AA UU
+           "காெ",       // Tamil KA AA E: the parts of O in the wrong order
+           "கொா", // Tamil KA O AA
+       }) {
+    EXPECT_FALSE(NormalizeUTF8String(UnicodeNormMode::kNFD, OCRNorm::kNone,
+                                     GraphemeNorm::kNormalize, str, &dest))
+        << PrintString32WithUnicodes(str);
+  }
+}
+
 //  [c26][c4d][c01]
 //     A consonant (DA) followed by the virama followed by a bindu
 //     Syllable modifiers [c01][c02][c03] all modify the pronunciation of
