@@ -101,11 +101,12 @@ struct RecodeNode {
       , certainty(0.0f)
       , score(0.0f)
       , prev(nullptr)
+      , prev_code(nullptr)
       , dawgs(nullptr)
       , code_hash(0) {}
   RecodeNode(int c, int uni_id, PermuterType perm, bool dawg_start, bool word_start, bool end,
-             bool dup, float cert, float s, const RecodeNode *p, DawgPositionVector *d,
-             uint64_t hash)
+             bool dup, float cert, float s, const RecodeNode *p, int null_char,
+             DawgPositionVector *d, uint64_t hash)
       : code(c)
       , unichar_id(uni_id)
       , permuter(perm)
@@ -116,6 +117,11 @@ struct RecodeNode {
       , certainty(cert)
       , score(s)
       , prev(p)
+      , prev_code(p != nullptr &&
+                          (p->duplicate ||
+                           (p->code == null_char && p->unichar_id == INVALID_UNICHAR_ID))
+                      ? p->prev_code
+                      : p)
       , dawgs(d)
       , code_hash(hash) {}
   // NOTE: If we could use C++11, then this would be a move constructor.
@@ -140,6 +146,7 @@ struct RecodeNode {
       certainty = src.certainty;
       score = src.score;
       prev = src.prev;
+      prev_code = src.prev_code;
       dawgs = src.dawgs;
       code_hash = src.code_hash;
       const_cast<RecodeNode &>(src).dawgs = nullptr;
@@ -180,6 +187,14 @@ struct RecodeNode {
   float score;
   // The previous node in this chain. Borrowed pointer.
   const RecodeNode *prev;
+  // The closest previous node in this chain that is neither a null_char
+  // without a unichar_id nor a duplicate, ie the last node that contributed a
+  // code. Following prev_code instead of prev skips a run of
+  // null_chars/duplicates (which can be as long as the whole line) in one
+  // step, which keeps the scan-backs in ContinueContext, ContinueDawg and
+  // ExtractBestPaths short. All of them skip the nodes which prev_code skips,
+  // and test the node which they reach again. Borrowed pointer.
+  const RecodeNode *prev_code;
   // The currently active dawgs at this position. Owned pointer.
   DawgPositionVector *dawgs;
   // A hash of all codes in the prefix and this->code as well. Used for
