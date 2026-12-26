@@ -40,6 +40,8 @@
 #include "lstmrecognizer.h"
 
 #include <filesystem> // for std::filesystem
+#include <map>         // for std::map
+#include <string_view> // for std::string_view
 
 namespace tesseract {
 
@@ -480,42 +482,42 @@ int Tesseract::init_tesseract_internal(const std::string &textbase,
 
 #ifndef DISABLED_LEGACY_ENGINE
 
-// Helper builds the all_fonts table by adding new fonts from new_fonts.
-static void CollectFonts(const UnicityTable<FontInfo> &new_fonts,
-                         UnicityTable<FontInfo> *all_fonts) {
-  for (int i = 0; i < new_fonts.size(); ++i) {
-    // UnicityTable uniques as we go.
-    all_fonts->push_back(new_fonts.at(i));
-  }
-}
-
-// Helper assigns an id to lang_fonts using the index in all_fonts table.
-static void AssignIds(const UnicityTable<FontInfo> &all_fonts, UnicityTable<FontInfo> *lang_fonts) {
+// Helper assigns an id to each font in lang_fonts: the id all_fonts already
+// holds for that font name, or else the next free id *num_fonts, which is
+// recorded in all_fonts. A font without a name is only equal to itself.
+static void AssignIds(std::map<std::string_view, int> *all_fonts, int *num_fonts,
+                      UnicityTable<FontInfo> *lang_fonts) {
   for (int i = 0; i < lang_fonts->size(); ++i) {
-    auto index = all_fonts.get_index(lang_fonts->at(i));
-    lang_fonts->at(i).universal_id = index;
+    auto &font = lang_fonts->at(i);
+    if (font.name == nullptr) {
+      font.universal_id = (*num_fonts)++;
+      continue;
+    }
+    // try_emplace uniques as we go.
+    auto result = all_fonts->try_emplace(font.name, *num_fonts);
+    if (result.second) {
+      ++*num_fonts;
+    }
+    font.universal_id = result.first->second;
   }
 }
 
 // Set the universal_id member of each font to be unique among all
 // instances of the same font loaded.
 void Tesseract::SetupUniversalFontIds() {
-  // Note that we can get away with bitwise copying FontInfo in
-  // all_fonts, as it is a temporary structure and we avoid setting the
-  // delete callback.
-  UnicityTable<FontInfo> all_fonts;
+  // Map from font name to universal id. The number of fonts comes from the
+  // traineddata file, so a linear search per font (as UnicityTable does)
+  // would make Init() quadratic in a count an untrusted model controls.
+  // The keys point into the font tables, which outlive this temporary map.
+  std::map<std::string_view, int> all_fonts;
+  int num_fonts = 0;
 
-  // Create the universal ID table.
-  CollectFonts(get_fontinfo_table(), &all_fonts);
+  // Assign ids to each font table in order of first appearance.
+  AssignIds(&all_fonts, &num_fonts, &get_fontinfo_table());
   for (auto &sub_lang : sub_langs_) {
-    CollectFonts(sub_lang->get_fontinfo_table(), &all_fonts);
+    AssignIds(&all_fonts, &num_fonts, &sub_lang->get_fontinfo_table());
   }
-  // Assign ids from the table to each font table.
-  AssignIds(all_fonts, &get_fontinfo_table());
-  for (auto &sub_lang : sub_langs_) {
-    AssignIds(all_fonts, &sub_lang->get_fontinfo_table());
-  }
-  font_table_size_ = all_fonts.size();
+  font_table_size_ = num_fonts;
 }
 
 #endif // ndef DISABLED_LEGACY_ENGINE
