@@ -325,11 +325,14 @@ std::string UNICHARSET::debug_utf8_str(const char *str) {
   std::string result = str;
   result += " [";
   int step = 1;
+  const int len = strlen(str);
   // Chop into unicodes and code each as hex.
-  for (int i = 0; str[i] != '\0'; i += step) {
+  for (int i = 0; i < len; i += step) {
     char hex[sizeof(int) * 2 + 1];
     step = UNICHAR::utf8_step(str + i);
-    if (step == 0) {
+    // utf8_step() reports the width from the leading byte alone; treat a
+    // sequence cut off by the end of the string like an illegal byte.
+    if (step == 0 || step > len - i) {
       step = 1;
       snprintf(hex, sizeof(hex), "%x", str[i]);
     } else {
