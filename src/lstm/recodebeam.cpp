@@ -420,10 +420,11 @@ void RecodeBeamSearch::PrintBeam2(bool uids,
   tprintf("***\n");
 }
 
-void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
+bool RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
   if (character_boundaries_.size() < 2) {
-    return;
+    return false;
   }
+  bool excluded_new = false;
   // For the first iteration the original beam is analyzed. After that a
   // new beam is calculated based on the results from the original beam.
   std::vector<RecodeBeam *> &currentBeam =
@@ -488,9 +489,14 @@ void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
       }
       if (j - 1 < excludedUnichars.size()) {
         for (auto elem : excludeCodeList) {
-          excludedUnichars[j - 1].insert(elem);
+          if (excludedUnichars[j - 1].insert(elem).second) {
+            excluded_new = true;
+          }
         }
       } else {
+        if (!excludeCodeList.empty()) {
+          excluded_new = true;
+        }
         excludedUnichars.push_back(std::move(excludeCodeList));
       }
       // Save the best choice for the choice iterator.
@@ -524,6 +530,7 @@ void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
     delete data;
   }
   secondary_beam_.clear();
+  return excluded_new;
 }
 
 // Generates debug output of the content of the beams after a Decode.

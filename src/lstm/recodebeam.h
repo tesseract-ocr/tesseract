@@ -227,7 +227,10 @@ public:
   // method to chose the best overall node chain, this methods looks at a short
   // node chain segmented by the character boundaries and chooses the best
   // option independent of the remaining node chain.
-  void extractSymbolChoices(const UNICHARSET *unicharset);
+  // Returns true if at least one new symbol was blocked, i.e. the next
+  // iteration differs from this one. Returns false if nothing was found,
+  // in which case further iterations would only repeat this one.
+  bool extractSymbolChoices(const UNICHARSET *unicharset);
 
   // Generates debug output of the content of the beams after a Decode.
   void PrintBeam2(bool uids, const UNICHARSET *charset, bool secondary) const;

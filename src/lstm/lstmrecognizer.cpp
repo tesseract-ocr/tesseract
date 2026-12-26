@@ -331,7 +331,12 @@ void LSTMRecognizer::RecognizeLine(const ImageData &image_data,
     for (int i = 0; i < lstm_choice_amount; ++i) {
       search_->DecodeSecondaryBeams(outputs, kDictRatio, kCertOffset, worst_dict_cert,
                                     &GetUnicharset());
-      search_->extractSymbolChoices(&GetUnicharset());
+      if (!search_->extractSymbolChoices(&GetUnicharset())) {
+        // Nothing new was excluded, so every further iteration would repeat
+        // this one. Stop here instead of trusting lstm_choice_amount, which
+        // is an unbounded parameter that may also come from the traineddata.
+        break;
+      }
     }
     search_->segmentTimestepsByCharacters();
     unsigned char_it = 0;
