@@ -144,6 +144,11 @@ class UnicharAmbigs {
 public:
   UnicharAmbigs() = default;
   ~UnicharAmbigs() {
+    Clear();
+  }
+
+  // Deletes all the ambigs, leaving the tables empty as after construction.
+  void Clear() {
     for (auto data : replace_ambigs_) {
       delete data;
     }
@@ -153,6 +158,17 @@ public:
     for (auto data : one_to_one_definite_ambigs_) {
       delete data;
     }
+    for (auto data : ambigs_for_adaption_) {
+      delete data;
+    }
+    for (auto data : reverse_ambigs_for_adaption_) {
+      delete data;
+    }
+    replace_ambigs_.clear();
+    dang_ambigs_.clear();
+    one_to_one_definite_ambigs_.clear();
+    ambigs_for_adaption_.clear();
+    reverse_ambigs_for_adaption_.clear();
   }
 
   const UnicharAmbigsVector &dang_ambigs() const {

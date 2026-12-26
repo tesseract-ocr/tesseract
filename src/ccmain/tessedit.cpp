@@ -387,6 +387,16 @@ int Tesseract::init_tesseract(const std::string &arg0, const std::string &textba
       if (!loaded_primary) {
         if (result < 0) {
           tprintf("Failed loading language '%s'\n", lang_str);
+          // Unlike a failed sub-language, this object is not deleted but
+          // reused for the next language, so drop whatever the failed load
+          // left behind: the ambigs would otherwise be appended to and
+          // applied to the next language's unicharset.
+          delete lstm_recognizer_;
+          lstm_recognizer_ = nullptr;
+#ifndef DISABLED_LEGACY_ENGINE
+          unichar_ambigs.Clear();
+          language_model_->getParamsModel().Clear();
+#endif // ndef DISABLED_LEGACY_ENGINE
         } else {
           ParseLanguageString(tess_to_init->tessedit_load_sublangs, &langs_to_load,
                               &langs_not_to_load);
