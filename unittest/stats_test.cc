@@ -71,6 +71,30 @@ TEST_F(STATSTest, ClusterSingleBucket) {
   EXPECT_EQ(4, clusters[1].get_total());
 }
 
+// Tests that a range which is too wide for a histogram is handled like an
+// empty range instead of overflowing the computation of the bucket count.
+TEST_F(STATSTest, RangeTooWide) {
+  STATS stats(INT32_MIN, INT32_MAX);
+  stats.add(INT32_MIN, 1);
+  stats.add(INT32_MAX, 2);
+  EXPECT_EQ(3, stats.get_total());
+  EXPECT_EQ(0, stats.min_bucket());
+  EXPECT_EQ(1, stats.max_bucket());
+  EXPECT_FALSE(stats_.set_range(-1680000000, 1680000000));
+  EXPECT_FALSE(stats_.set_range(0, INT32_MAX));
+  EXPECT_FALSE(stats_.set_range(1, 0));
+  // The failed calls have not changed anything.
+  EXPECT_EQ(37, stats_.get_total());
+  EXPECT_EQ(15, stats_.max_bucket());
+  EXPECT_FALSE(stats_.set_range(INT32_MAX - 15, INT32_MAX));
+  EXPECT_EQ(37, stats_.get_total());
+  EXPECT_TRUE(stats_.set_range(INT32_MAX - 16, INT32_MAX - 1));
+  EXPECT_EQ(0, stats_.get_total());
+  EXPECT_TRUE(stats_.set_range(INT32_MIN, INT32_MIN + 15));
+  stats_.add(INT32_MIN, 1);
+  EXPECT_EQ(1, stats_.get_total());
+}
+
 // Tests the top_n_modes function.
 TEST_F(STATSTest, TopNModes) {
   std::vector<tesseract::KDPairInc<float, int> > modes;

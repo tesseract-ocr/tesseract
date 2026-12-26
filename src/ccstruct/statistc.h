@@ -36,6 +36,7 @@ public:
   // max_bucket_value.
   // In the internal array, min_bucket_value maps to 0 and
   // 1 + max_bucket_value - min_bucket_value to the array size.
+  // A range that is empty or too wide to allocate is replaced by [0, 1].
   STATS(int32_t min_bucket_value, int32_t max_bucket_value);
   STATS() = default; // empty for arrays
 
@@ -43,6 +44,7 @@ public:
 
   // (Re)Sets the range and clears the counts.
   // See the constructor for info on max and min values.
+  // Returns false and changes nothing if the range is empty or too wide.
   bool set_range(int32_t min_bucket_value, int32_t max_bucket_value);
 
   void clear(); // empty buckets
