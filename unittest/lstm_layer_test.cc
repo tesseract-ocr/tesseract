@@ -316,6 +316,43 @@ TEST(LstmLayerTest, RejectsNonFullyConnectedSoftmaxChild) {
   }
 }
 
+// LSTM layers which are nested as softmax of each other must be rejected
+// with the second level, not after a recursion to the end of the model.
+TEST(LstmLayerTest, RejectsNestedSoftmaxLstm) {
+  const int kLevels = 50000;
+  const std::vector<char> valid = MakeEncodedSoftmaxLstmNetwork(1, 1, 2, 1);
+  // The LSTM without its softmax is everything before the nested layer.
+  ByteWriter softmax;
+  softmax.PutU8(static_cast<uint32_t>(NT_SOFTMAX));
+  softmax.PutU8(0);
+  softmax.PutU8(0);
+  softmax.PutU32(0);
+  softmax.PutU32(1);
+  softmax.PutU32(2);
+  softmax.PutU32(0);
+  softmax.PutU32(0);
+  PutGateMatrix(&softmax, 2, 2);
+  ASSERT_GT(valid.size(), softmax.data().size());
+  const size_t lstm_size = valid.size() - softmax.data().size();
+  std::vector<char> bytes;
+  bytes.reserve(kLevels * lstm_size + softmax.data().size());
+  for (int i = 0; i < kLevels; ++i) {
+    bytes.insert(bytes.end(), valid.begin(), valid.begin() + lstm_size);
+  }
+  bytes.insert(bytes.end(), softmax.data().begin(), softmax.data().end());
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  EXPECT_EQ(net, nullptr);
+  delete net;
+  // A valid layer still loads after the rejected one.
+  TFile fp2;
+  ASSERT_TRUE(fp2.Open(valid.data(), valid.size()));
+  net = Network::CreateFromFile(&fp2);
+  EXPECT_NE(net, nullptr);
+  delete net;
+}
+
 // A valid child must support deserialization and normal forward initialization.
 TEST(LstmLayerTest, AcceptsValidFullyConnectedSoftmaxChild) {
   for (NetworkType type : {NT_LSTM_SOFTMAX, NT_LSTM_SOFTMAX_ENCODED}) {

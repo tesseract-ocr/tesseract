@@ -330,7 +330,27 @@ bool LSTM::DeSerialize(TFile *fp) {
   delete softmax_;
   softmax_ = nullptr;
   if (type_ == NT_LSTM_SOFTMAX || type_ == NT_LSTM_SOFTMAX_ENCODED) {
-    Network *network = Network::CreateFromFile(fp);
+    // The softmax must be a FullyConnected, but that is only known when it
+    // was read. An LSTM in the softmax of an LSTM is therefore rejected here,
+    // so that a model cannot nest LSTM layers to any depth and exhaust the
+    // stack.
+    static thread_local bool reading_softmax = false;
+    if (reading_softmax) {
+      return false;
+    }
+    struct SoftmaxReader {
+      SoftmaxReader() {
+        reading_softmax = true;
+      }
+      ~SoftmaxReader() {
+        reading_softmax = false;
+      }
+    };
+    Network *network;
+    {
+      SoftmaxReader softmax_reader;
+      network = Network::CreateFromFile(fp);
+    }
     auto *softmax = dynamic_cast<FullyConnected *>(network);
     if (softmax == nullptr || softmax->NumInputs() != ns_ ||
         softmax->NumOutputs() != no_) {
