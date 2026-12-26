@@ -138,12 +138,19 @@ void Classify::SetupBLCNDenorms(const TBLOB &blob, bool nonlinear_norm, DENORM *
   bl_denorm->SetupNormalization(nullptr, nullptr, &blob.denorm(), center.x(), 128.0f, 1.0f, 1.0f,
                                 128.0f, 128.0f);
   // Setup the denorm for character normalization.
+  TBOX box;
+  if (nonlinear_norm) {
+    blob.GetPreciseBoundingBox(&box);
+    box.pad(1, 1);
+    // The padded box sizes the edge coordinate arrays, but TBOX is only
+    // TDimension (16 bits unless LARGE_IMAGES) wide, so the box of a very
+    // large blob can wrap to a negative or empty size. Use the linear
+    // normalization for such a blob.
+    nonlinear_norm = box.width() > 0 && box.height() > 0;
+  }
   if (nonlinear_norm) {
     std::vector<std::vector<int>> x_coords;
     std::vector<std::vector<int>> y_coords;
-    TBOX box;
-    blob.GetPreciseBoundingBox(&box);
-    box.pad(1, 1);
     blob.GetEdgeCoords(box, x_coords, y_coords);
     cn_denorm->SetupNonLinear(&blob.denorm(), box, UINT8_MAX, UINT8_MAX, 0.0f, 0.0f, x_coords,
                               y_coords);
