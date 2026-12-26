@@ -380,6 +380,9 @@ bool LanguageModel::UpdateState(bool just_classified, int curr_col, int curr_row
  * For non-upper/lower languages, alpha counts as upper.
  * Uses the first character in the list in place of empty results.
  * Returns true if both alpha and digits are found.
+ * If curr_list contains nothing but fragments (the classifier's noise
+ * fallback UNICHAR_SPACE may itself be a fragment in a crafted unicharset),
+ * the results are left as they are, and UpdateState skips the fragments too.
  */
 bool LanguageModel::GetTopLowerUpperDigit(BLOB_CHOICE_LIST *curr_list, BLOB_CHOICE **first_lower,
                                           BLOB_CHOICE **first_upper,
@@ -406,7 +409,9 @@ bool LanguageModel::GetTopLowerUpperDigit(BLOB_CHOICE_LIST *curr_list, BLOB_CHOI
       *first_digit = c_it.data();
     }
   }
-  ASSERT_HOST(first_unichar != nullptr);
+  if (first_unichar == nullptr) {
+    return false; // Nothing but fragments.
+  }
   bool mixed = (*first_lower != nullptr || *first_upper != nullptr) && *first_digit != nullptr;
   if (*first_lower == nullptr) {
     *first_lower = first_unichar;
