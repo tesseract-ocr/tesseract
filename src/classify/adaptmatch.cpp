@@ -566,7 +566,12 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
     }
 
     ASSERT_HOST(mgr->GetComponent(TESSDATA_PFFMTABLE, &fp));
-    ReadNewCutoffs(&fp, CharNormCutoffs);
+    if (!ReadNewCutoffs(&fp, CharNormCutoffs)) {
+      tprintf("Error: invalid pffmtable component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      EndAdaptiveClassifier(); // Drop the templates and shape table already loaded.
+      return false;
+    }
 
     ASSERT_HOST(mgr->GetComponent(TESSDATA_NORMPROTO, &fp));
     NormProtos = ReadNormProtos(&fp);

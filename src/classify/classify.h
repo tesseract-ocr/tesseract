@@ -133,7 +133,7 @@ public:
   int PruneClasses(const INT_TEMPLATES_STRUCT *int_templates, int num_features, int keep_this,
                    const INT_FEATURE_STRUCT *features, const uint8_t *normalization_factors,
                    const uint16_t *expected_num_features, std::vector<CP_RESULT_STRUCT> *results);
-  void ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs);
+  bool ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs);
   void PrintAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates);
   void WriteAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates);
   ADAPT_TEMPLATES_STRUCT *ReadAdaptedTemplates(TFile *File);

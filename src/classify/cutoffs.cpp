@@ -37,13 +37,21 @@ namespace tesseract {
  * array are set to an arbitrarily high cutoff value.
  * @param fp file containing cutoff definitions
  * @param Cutoffs array to put cutoffs into
+ * @return false if the shapetable cutoffs are unreadable or incomplete
  */
-void Classify::ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs) {
+bool Classify::ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs) {
   int Cutoff;
 
   if (shape_table_ != nullptr) {
     if (!fp->DeSerialize(shapetable_cutoffs_)) {
       tprintf("Error during read of shapetable pffmtable!\n");
+      return false;
+    }
+    // The class pruner reads one cutoff for each class of the templates.
+    if (shapetable_cutoffs_.size() < PreTrainedTemplates->NumClasses) {
+      tprintf("Error: shapetable pffmtable has %zu cutoffs for %u classes!\n",
+              shapetable_cutoffs_.size(), PreTrainedTemplates->NumClasses);
+      return false;
     }
   }
   for (int i = 0; i < MAX_NUM_CLASSES; i++) {
@@ -69,6 +77,7 @@ void Classify::ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs) {
     ASSERT_HOST(ClassId >= 0 && ClassId < MAX_NUM_CLASSES);
     Cutoffs[ClassId] = Cutoff;
   }
+  return true;
 }
 
 } // namespace tesseract
