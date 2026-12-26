@@ -774,6 +774,44 @@ void TO_ROW::insert_blob( // constructor
 }
 
 /**********************************************************************
+ * TO_ROW::insert_blobs
+ *
+ * Add the blobs to the row. The result is the same as that of a call of
+ * insert_blob for each blob in the given order, which puts a blob in front
+ * of the first blob of the row which starts further to the right, but all
+ * blobs are added in one pass over the row. The new blobs are sorted by
+ * their left edge, which keeps blobs with the same left edge in their
+ * order: a blob with a smaller left edge never goes behind the place of a
+ * blob with a larger one.
+ **********************************************************************/
+
+void TO_ROW::insert_blobs(std::vector<BLOBNBOX *> &new_blobs) {
+  std::stable_sort(new_blobs.begin(), new_blobs.end(),
+                   [](const BLOBNBOX *blob1, const BLOBNBOX *blob2) {
+                     return blob1->bounding_box().left() < blob2->bounding_box().left();
+                   });
+  BLOBNBOX_IT it = &blobs;
+  std::vector<BLOBNBOX *> old_blobs;
+  for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
+    old_blobs.push_back(it.extract());
+  }
+  // The list is empty now and gets all blobs in their new order.
+  it.set_to_list(&blobs);
+  auto old_it = old_blobs.begin();
+  for (BLOBNBOX *new_blob : new_blobs) {
+    const auto left = new_blob->bounding_box().left();
+    while (old_it != old_blobs.end() && (*old_it)->bounding_box().left() <= left) {
+      it.add_after_then_move(*old_it++);
+    }
+    it.add_after_then_move(new_blob);
+  }
+  while (old_it != old_blobs.end()) {
+    it.add_after_then_move(*old_it++);
+  }
+  new_blobs.clear();
+}
+
+/**********************************************************************
  * TO_ROW::compute_vertical_projection
  *
  * Compute the vertical projection of a TO_ROW from its blobs.

@@ -18,6 +18,9 @@
 
 #include "underlin.h"
 
+#include <map>    // for std::map
+#include <vector> // for std::vector
+
 namespace tesseract {
 
 double_VAR(textord_underline_offset, 0.1, "Fraction of x to ignore");
@@ -45,6 +48,16 @@ void restore_underlined_blobs( // get chop points
   // under lines
   BLOBNBOX_IT under_it = &block->underlines;
   BLOBNBOX_IT ru_it = &residual_underlines;
+  // The pieces of underlines which go back into the rows. Nothing in the
+  // loop below uses the blobs of a row, so they are inserted after it, all
+  // blobs of a row at once. TO_ROW::insert_blob for each piece needed
+  // quadratic time for a row with many pieces.
+  std::map<TO_ROW *, std::vector<BLOBNBOX *>> blobs_for_rows;
+  auto insert_blobs_in_rows = [&blobs_for_rows]() {
+    for (auto &row_and_blobs : blobs_for_rows) {
+      row_and_blobs.first->insert_blobs(row_and_blobs.second);
+    }
+  };
 
   if (block->get_rows()->empty()) {
     return; // Don't crash if there are no rows.
@@ -54,6 +67,7 @@ void restore_underlined_blobs( // get chop points
     blob_box = u_line->bounding_box();
     row = most_overlapping_row(block->get_rows(), u_line);
     if (row == nullptr) {
+      insert_blobs_in_rows();
       return; // Don't crash if there is no row.
     }
     find_underlined_blobs(u_line, &row->baseline, row->xheight,
@@ -71,7 +85,7 @@ void restore_underlined_blobs( // get chop points
         split_to_blob(nullptr, chop_coord, textord_fp_chop_error + 0.5, &left_coutlines,
                       &right_coutlines);
         if (!left_coutlines.empty()) {
-          row->insert_blob(new BLOBNBOX(new C_BLOB(&left_coutlines)));
+          blobs_for_rows[row].push_back(new BLOBNBOX(new C_BLOB(&left_coutlines)));
         }
         u_line = nullptr; // no more blobs to add
       }
@@ -86,6 +100,7 @@ void restore_underlined_blobs( // get chop points
     }
     delete u_line;
   }
+  insert_blobs_in_rows();
   if (!ru_it.empty()) {
     ru_it.move_to_first();
     for (ru_it.mark_cycle_pt(); !ru_it.cycled_list(); ru_it.forward()) {
