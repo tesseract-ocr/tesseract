@@ -81,6 +81,10 @@ constexpr bool CLASSIFY_ENABLE_ADAPTIVE_MATCHER_OVERRIDE = true;
 constexpr const char *ADAPT_TEMPLATE_SUFFIX = ".a";
 
 constexpr int MAX_MATCHES = 10;
+// Limit for the number of matches for a blob with a shape table. The size of
+// the biggest shape comes from the model, and the choices for all blobs of a
+// page are kept until the page is finished.
+constexpr int MAX_SHAPE_MATCHES = 512;
 constexpr int UNLIKELY_NUM_FEAT = 200;
 constexpr int NO_DEBUG = 0;
 constexpr int MAX_ADAPTABLE_WERD_SIZE = 40;
@@ -1594,10 +1598,11 @@ void Classify::ConvertMatchesToChoices(const DENORM &denorm, const TBOX &box,
   // number of returned results, but with a shape_table_ we want to have room
   // for at least the biggest shape (which might contain hundreds of Indic
   // grapheme fragments) and more, so use double the size of the biggest shape
-  // if that is more than the default.
+  // if that is more than the default, but not more than MAX_SHAPE_MATCHES.
+  // The matches are sorted, so the limit drops those with the worst rating.
   int max_matches = MAX_MATCHES;
   if (shape_table_ != nullptr) {
-    max_matches = shape_table_max_unichars_ * 2;
+    max_matches = 2 * std::min(shape_table_max_unichars_, MAX_SHAPE_MATCHES / 2);
     if (max_matches < MAX_MATCHES) {
       max_matches = MAX_MATCHES;
     }
