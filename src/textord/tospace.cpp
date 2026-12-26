@@ -940,7 +940,9 @@ the gap between the word being built and the next one. */
       if (bblob->joined_to_prev()) {
         auto cblob = bblob->remove_cblob();
         if (cblob != nullptr) {
-          cout_it.set_to_list(cblob_it.data()->out_list());
+          // cout_it is already on the outlines of cblob_it.data(); rewinding it
+          // to the head at every join would make this quadratic in the number
+          // of joined blobs.
           cout_it.move_to_last();
           cout_it.add_list_after(cblob->out_list());
           delete cblob;
@@ -950,6 +952,7 @@ the gap between the word being built and the next one. */
         if (cblob != nullptr) {
           bblob->set_owns_cblob(false);
           cblob_it.add_after_then_move(cblob);
+          cout_it.set_to_list(cblob->out_list());
         }
         prev_x = blob_box.right();
       }
@@ -1139,7 +1142,9 @@ ROW *Textord::make_blob_words(TO_ROW *row) {
       if (bblob->joined_to_prev()) {
         auto cblob = bblob->remove_cblob();
         if (cblob != nullptr) {
-          cout_it.set_to_list(cblob_it.data()->out_list());
+          // cout_it is already on the outlines of cblob_it.data(); rewinding it
+          // to the head at every join would make this quadratic in the number
+          // of joined blobs.
           cout_it.move_to_last();
           cout_it.add_list_after(cblob->out_list());
           delete cblob;
@@ -1149,6 +1154,7 @@ ROW *Textord::make_blob_words(TO_ROW *row) {
         if (cblob != nullptr) {
           bblob->set_owns_cblob(false);
           cblob_it.add_after_then_move(cblob);
+          cout_it.set_to_list(cblob->out_list());
         }
       }
       box_it.forward(); // next one
