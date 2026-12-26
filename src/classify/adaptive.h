@@ -68,6 +68,10 @@ struct ADAPT_CLASS_STRUCT {
 
 class ADAPT_TEMPLATES_STRUCT {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  ADAPT_TEMPLATES_STRUCT(const ADAPT_TEMPLATES_STRUCT &) = delete;
+  ADAPT_TEMPLATES_STRUCT &operator=(const ADAPT_TEMPLATES_STRUCT &) = delete;
+
   ADAPT_TEMPLATES_STRUCT() : Templates(nullptr), NumNonEmptyClasses(0), NumPermClasses(0) {}
   ADAPT_TEMPLATES_STRUCT(UNICHARSET &unicharset);
   ~ADAPT_TEMPLATES_STRUCT();

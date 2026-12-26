@@ -17,6 +17,10 @@ namespace tesseract {
 
 class GAPMAP {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  GAPMAP(const GAPMAP &) = delete;
+  GAPMAP &operator=(const GAPMAP &) = delete;
+
   GAPMAP( // constructor
       TO_BLOCK *block);
 

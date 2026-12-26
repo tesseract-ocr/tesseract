@@ -73,6 +73,10 @@ private:
 /// It is designed to work on both Linux and Windows.
 class SVNetwork {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  SVNetwork(const SVNetwork &) = delete;
+  SVNetwork &operator=(const SVNetwork &) = delete;
+
   /// Set up a connection to hostname on port.
   SVNetwork(const char *hostname, int port);
 

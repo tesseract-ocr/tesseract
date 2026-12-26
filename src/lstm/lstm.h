@@ -26,6 +26,10 @@ namespace tesseract {
 // C++ Implementation of the LSTM class from lstm.py.
 class LSTM : public Network {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  LSTM(const LSTM &) = delete;
+  LSTM &operator=(const LSTM &) = delete;
+
   // Enum for the different weights in LSTM, to reduce some of the I/O and
   // setup code to loops. The elements of the enum correspond to elements of an
   // array of WeightMatrix or a corresponding array of NetworkIO.

@@ -93,6 +93,10 @@ struct DawgArgs {
 
 class TESS_API Dict {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  Dict(const Dict &) = delete;
+  Dict &operator=(const Dict &) = delete;
+
   Dict(CCUtil *image_ptr);
   ~Dict();
   const CCUtil *getCCUtil() const {

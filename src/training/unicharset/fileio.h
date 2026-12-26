@@ -69,6 +69,10 @@ public:
 // A class to manipulate Files for reading.
 class TESS_UNICHARSET_TRAINING_API InputBuffer {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  InputBuffer(const InputBuffer &) = delete;
+  InputBuffer &operator=(const InputBuffer &) = delete;
+
   explicit InputBuffer(FILE *stream);
   // 'size' is ignored.
   InputBuffer(FILE *stream, size_t size);
