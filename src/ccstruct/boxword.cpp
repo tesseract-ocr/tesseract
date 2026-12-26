@@ -90,6 +90,21 @@ BoxWord *BoxWord::CopyFromNormalized(TWERD *tessword) {
 // expanding slightly, then clipping to the blobs from the original_word
 // that overlap. If not null, the block provides the inverse rotation.
 void BoxWord::ClipToOriginalWord(const BLOCK *block, WERD *original_word) {
+  // Compute the (rotated) boxes of the original blobs and of the original
+  // word once, rather than walking the blob outlines again for every box.
+  std::vector<TBOX> original_blob_boxes;
+  C_BLOB_IT b_it(original_word->cblob_list());
+  for (b_it.mark_cycle_pt(); !b_it.cycled_list(); b_it.forward()) {
+    TBOX blob_box = b_it.data()->bounding_box();
+    if (block != nullptr) {
+      blob_box.rotate(block->re_rotation());
+    }
+    original_blob_boxes.push_back(blob_box);
+  }
+  TBOX original_word_box = original_word->bounding_box();
+  if (block != nullptr) {
+    original_word_box.rotate(block->re_rotation());
+  }
   for (unsigned i = 0; i < length_; ++i) {
     TBOX box = boxes_[i];
     // Expand by a single pixel, as the poly approximation error is 1 pixel.
@@ -97,12 +112,7 @@ void BoxWord::ClipToOriginalWord(const BLOCK *block, WERD *original_word) {
         TBOX(box.left() - 1, box.bottom() - 1, box.right() + 1, box.top() + 1);
     // Now find the original box that matches.
     TBOX original_box;
-    C_BLOB_IT b_it(original_word->cblob_list());
-    for (b_it.mark_cycle_pt(); !b_it.cycled_list(); b_it.forward()) {
-      TBOX blob_box = b_it.data()->bounding_box();
-      if (block != nullptr) {
-        blob_box.rotate(block->re_rotation());
-      }
+    for (const TBOX &blob_box : original_blob_boxes) {
       if (blob_box.major_overlap(box)) {
         original_box += blob_box;
       }
@@ -124,11 +134,7 @@ void BoxWord::ClipToOriginalWord(const BLOCK *block, WERD *original_word) {
         box.set_bottom(original_box.bottom());
       }
     }
-    original_box = original_word->bounding_box();
-    if (block != nullptr) {
-      original_box.rotate(block->re_rotation());
-    }
-    boxes_[i] = box.intersection(original_box);
+    boxes_[i] = box.intersection(original_word_box);
   }
   ComputeBoundingBox();
 }
