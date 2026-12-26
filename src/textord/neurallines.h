@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility> // for std::pair
 #include <vector>
 
 struct Pix;
@@ -147,6 +148,13 @@ TESS_API void NeuralFindComponents(const std::vector<uint8_t> &mask, int height,
 // Puts lines into blocks and into reading order: sets the block of each line
 // and returns the indices of the lines in reading order.
 TESS_API std::vector<int> NeuralOrderLines(std::vector<NeuralLine> *lines);
+
+// Returns the baseline of a line as points from left to right. The baseline
+// lies drop pixels above the lower edge. It is smoothed, and points which are
+// not needed to follow it are left out, so that a straight line gets two
+// points.
+TESS_API std::vector<std::pair<float, float>> NeuralBaseline(
+    const NeuralLine &line, float drop);
 
 // Finds the text lines of a page with the network.
 class TESS_API NeuralLineFinder {

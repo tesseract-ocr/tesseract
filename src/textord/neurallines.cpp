@@ -644,6 +644,98 @@ std::vector<int> OrderBlocks(const std::vector<std::vector<int>> &blocks,
 
 } // namespace
 
+// The baseline follows the lower edge of a line, and with this weight its
+// upper edge, which evens out some of the steps of the mask.
+const float kNeuralUpperEdgeWeight = 0.25f;
+// Number of neighbours on each side which smooth a point of the baseline.
+const int kNeuralBaselineSmooth = 2;
+// Distance in line heights by which the baseline may miss a point which it
+// leaves out.
+const float kNeuralBaselineTolerance = 0.05f;
+
+std::vector<std::pair<float, float>> NeuralBaseline(const NeuralLine &line,
+                                                    float drop) {
+  std::vector<std::pair<float, float>> result;
+  // The first and the last point were moved outwards along the x axis, which
+  // makes a line that is not level look more level than it is: they are left
+  // out if enough points remain.
+  const int num_points = static_cast<int>(line.x.size());
+  const int skip = num_points >= 4 ? 1 : 0;
+  const int n = num_points - 2 * skip;
+  if (n < 1) {
+    return result;
+  }
+  std::vector<double> xs(n), ys(n);
+  double height = 0.0;
+  for (int k = 0; k < n; ++k) {
+    const double upper = line.upper[k + skip];
+    const double lower = line.lower[k + skip];
+    xs[k] = line.x[k + skip];
+    ys[k] = lower - drop;
+    height += lower - upper;
+  }
+  height /= n;
+  for (int k = 0; k < n; ++k) {
+    const double part = line.lower[k + skip] - line.upper[k + skip];
+    ys[k] -= kNeuralUpperEdgeWeight * (part - height);
+  }
+  // Each point is moved onto the straight line through it and its
+  // neighbours, which takes out the steps of the mask.
+  std::vector<double> smooth(n);
+  for (int k = 0; k < n; ++k) {
+    const int first = std::max(0, k - kNeuralBaselineSmooth);
+    const int last = std::min(n - 1, k + kNeuralBaselineSmooth);
+    const int count = last - first + 1;
+    double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+    for (int i = first; i <= last; ++i) {
+      sx += xs[i];
+      sy += ys[i];
+      sxx += xs[i] * xs[i];
+      sxy += xs[i] * ys[i];
+    }
+    const double denominator = count * sxx - sx * sx;
+    const double slope =
+        denominator > 0.0 ? (count * sxy - sx * sy) / denominator : 0.0;
+    smooth[k] = (sy + slope * (count * xs[k] - sx)) / count;
+  }
+  // Only those points are kept which the line between their neighbours
+  // would miss.
+  std::vector<bool> keep(n, false);
+  keep[0] = keep[n - 1] = true;
+  std::vector<std::pair<int, int>> spans;
+  spans.emplace_back(0, n - 1);
+  const double tolerance = kNeuralBaselineTolerance * height;
+  while (!spans.empty()) {
+    const int first = spans.back().first;
+    const int last = spans.back().second;
+    spans.pop_back();
+    int worst = -1;
+    double worst_miss = tolerance;
+    for (int i = first + 1; i < last; ++i) {
+      const double y = smooth[first] + (smooth[last] - smooth[first]) *
+                                           (xs[i] - xs[first]) /
+                                           (xs[last] - xs[first]);
+      const double miss = std::fabs(smooth[i] - y);
+      if (miss > worst_miss) {
+        worst_miss = miss;
+        worst = i;
+      }
+    }
+    if (worst >= 0) {
+      keep[worst] = true;
+      spans.emplace_back(first, worst);
+      spans.emplace_back(worst, last);
+    }
+  }
+  for (int k = 0; k < n; ++k) {
+    if (keep[k]) {
+      result.emplace_back(static_cast<float>(xs[k]),
+                          static_cast<float>(smooth[k]));
+    }
+  }
+  return result;
+}
+
 std::vector<int> NeuralOrderLines(std::vector<NeuralLine> *lines_ptr) {
   std::vector<NeuralLine> &lines = *lines_ptr;
   const size_t n = lines.size();

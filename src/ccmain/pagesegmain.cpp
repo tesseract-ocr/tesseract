@@ -302,6 +302,85 @@ bool Tesseract::NeuralLinesUpsideDown(Pix *pix,
          turned >= kNeuralMinOrientationOutput * num_lines;
 }
 
+// Part of the height of a line which lies below the baseline, if the image
+// of the line does not show it.
+const float kNeuralDescenderFraction = 0.17f;
+// The baseline is looked for in this lower part of a line.
+const float kNeuralBaselineZone = 0.6f;
+// Number of black pixels per column of a line from which its image is used
+// for the baseline.
+const float kNeuralMinBaselinePixels = 2.0f;
+
+// Returns the distance of the baseline of a line above its lower edge in
+// pixels. Most characters stand on the baseline, so the number of black
+// pixels in the rows of the line falls most from the row above the baseline
+// to the row below it. binary is the upright page.
+static float NeuralBaselineDrop(Image binary, const NeuralLine &line) {
+  const size_t num_points = line.x.size();
+  double mean_height = 0.0;
+  for (size_t k = 0; k < num_points; ++k) {
+    mean_height += line.lower[k] - line.upper[k];
+  }
+  mean_height /= std::max<size_t>(1, num_points);
+  const float fallback =
+      static_cast<float>(kNeuralDescenderFraction * mean_height);
+  if (binary == nullptr || num_points < 2) {
+    return fallback;
+  }
+  const int width = pixGetWidth(binary);
+  const int height = pixGetHeight(binary);
+  const int wpl = pixGetWpl(binary);
+  const l_uint32 *data = pixGetData(binary);
+  const int num_rows = static_cast<int>(kNeuralBaselineZone * mean_height);
+  if (num_rows < 5) {
+    return fallback;
+  }
+  // rows[d] counts the black pixels which are d + 1 pixels above the lower
+  // edge.
+  std::vector<int> rows(num_rows, 0);
+  int num_columns = 0;
+  int64_t num_black = 0;
+  for (size_t k = 0; k + 1 < num_points; ++k) {
+    const float x0 = line.x[k];
+    const float x1 = line.x[k + 1];
+    const int first = std::max(0, static_cast<int>(std::ceil(x0)));
+    const int last = std::min(width - 1, static_cast<int>(std::ceil(x1)) - 1);
+    for (int x = first; x <= last; ++x) {
+      const float lower = line.lower[k] + (line.lower[k + 1] - line.lower[k]) *
+                                              (x - x0) / (x1 - x0);
+      const int bottom = IntCastRounded(lower);
+      ++num_columns;
+      for (int d = 0; d < num_rows; ++d) {
+        const int y = bottom - 1 - d;
+        if (y >= 0 && y < height && GET_DATA_BIT(data + y * wpl, x)) {
+          ++rows[d];
+          ++num_black;
+        }
+      }
+    }
+  }
+  if (num_black < kNeuralMinBaselinePixels * num_columns) {
+    return fallback;
+  }
+  int best_drop = -1;
+  int best_fall = 0;
+  for (int d = 2; d + 1 < num_rows; ++d) {
+    const int fall = rows[d] + rows[d + 1] - rows[d - 1] - rows[d - 2];
+    if (fall > best_fall) {
+      best_fall = fall;
+      best_drop = d;
+    }
+  }
+  if (best_drop < 0) {
+    return fallback;
+  }
+  // Round lower ends of characters make the fall start a row early.
+  if (2 * rows[best_drop - 1] > rows[best_drop + 1]) {
+    --best_drop;
+  }
+  return static_cast<float>(best_drop);
+}
+
 /**
  * Page segmentation with the line detection network: each line which the
  * network finds becomes a row with a single word, which the LSTM recognizer
@@ -400,6 +479,8 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
   };
   // Slopes of the baselines of the wide lines, for the skew of the page.
   std::vector<double> slopes;
+  // The upright binary page, which shows where the characters stand.
+  Image binary = pixRotateOrth(pix_binary_, quarter_turns);
   BLOCK_IT block_it(blocks);
   for (size_t first = 0; first < lines.size();) {
     size_t end = first + 1;
@@ -432,35 +513,63 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
         }
         tprintf("\n");
       }
-      // The baseline is a straight line through the lower edge, raised by the
-      // part of the line height which the descenders take. The first and the
-      // last point were moved outwards along the x axis, which makes a line
-      // that is not level look more level than it is: they are left out if
-      // enough points remain.
+      // The baseline is a straight line through the lower edge, raised to
+      // where the characters stand. The first and the last point were moved
+      // outwards along the x axis, which makes a line that is not level look
+      // more level than it is: they are left out if enough points remain.
+      const float drop = NeuralBaselineDrop(binary, line);
       const size_t num_points = line.x.size();
       const size_t skip = num_points >= 4 ? 1 : 0;
       const size_t n = num_points - 2 * skip;
       double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0, line_height = 0.0;
       for (size_t k = skip; k < num_points - skip; ++k) {
+        line_height += line.lower[k] - line.upper[k];
+      }
+      line_height /= n;
+      for (size_t k = skip; k < num_points - skip; ++k) {
         const double x = line.x[k] - origin_x;
+        // As in NeuralBaseline.
         const double y =
-            origin_y - (line.lower[k] - 0.25 * (line.lower[k] - line.upper[k]));
+            origin_y - (line.lower[k] - drop -
+                        0.25 * (line.lower[k] - line.upper[k] - line_height));
         sx += x;
         sy += y;
         sxx += x * x;
         sxy += x * y;
-        line_height += line.lower[k] - line.upper[k];
       }
-      line_height /= n;
       const double denominator = n * sxx - sx * sx;
       const double slope =
           denominator > 0.0 ? (n * sxy - sx * sy) / denominator : 0.0;
       if (line.right - line.left >= kNeuralSkewLineAspect * line_height) {
         slopes.push_back(slope);
       }
-      int32_t xstarts[2] = {box.left(), box.right()};
-      double coeffs[3] = {0.0, slope, (sy - slope * sx) / n};
-      auto *row = new ROW(1, xstarts, coeffs, 0.5f * line_height,
+      std::vector<int32_t> xstarts = {box.left()};
+      std::vector<double> coeffs;
+      // A line which is not straight gets a baseline of several straight
+      // parts, which meet at the points of NeuralBaseline.
+      const std::vector<std::pair<float, float>> points =
+          NeuralBaseline(line, drop);
+      for (size_t k = 0; points.size() > 2 && k + 1 < points.size(); ++k) {
+        const double x0 = points[k].first - origin_x;
+        const double x1 = points[k + 1].first - origin_x;
+        const double y0 = origin_y - points[k].second;
+        const double y1 = origin_y - points[k + 1].second;
+        const int x_end =
+            k + 2 < points.size() ? IntCastRounded(x1) : box.right();
+        if (x1 <= x0 || x_end <= xstarts.back() || x_end > box.right()) {
+          continue;
+        }
+        const double part_slope = (y1 - y0) / (x1 - x0);
+        coeffs.insert(coeffs.end(), {0.0, part_slope, y0 - part_slope * x0});
+        xstarts.push_back(x_end);
+      }
+      if (xstarts.back() != box.right()) {
+        xstarts.assign(2, box.left());
+        xstarts[1] = box.right();
+        coeffs = {0.0, slope, (sy - slope * sx) / n};
+      }
+      auto *row = new ROW(static_cast<int32_t>(xstarts.size()) - 1,
+                          xstarts.data(), coeffs.data(), 0.5f * line_height,
                           0.25f * line_height, -0.25f * line_height, 0,
                           std::max(1, IntCastRounded(line_height / 3)));
       C_BLOB_LIST blobs;
@@ -483,6 +592,7 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
     }
     first = end;
   }
+  binary.destroy();
   // The skew of the page is that of the median of its wide lines.
   gradient_ = 0.0f;
   if (!slopes.empty()) {

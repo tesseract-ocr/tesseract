@@ -280,6 +280,56 @@ TEST_F(NeuralLinesTest, ReadingOrderOfNothing) {
 }
 
 // The layers must fit to each other.
+// The baseline of a straight line has two points, that of a bent line more.
+TEST_F(NeuralLinesTest, Baseline) {
+  NeuralLine line;
+  // A level line with steps of the mask, 40 high.
+  for (int k = 0; k < 20; ++k) {
+    line.x.push_back(100.0f + 50.0f * k);
+    line.upper.push_back(200.0f + (k % 3 == 0 ? 2.0f : 0.0f));
+    line.lower.push_back(240.0f + (k % 3 == 0 ? 2.0f : 0.0f));
+  }
+  std::vector<std::pair<float, float>> points = NeuralBaseline(line, 10.0f);
+  ASSERT_EQ(points.size(), 2u);
+  // The outermost points are not used.
+  EXPECT_FLOAT_EQ(points[0].first, 150.0f);
+  EXPECT_FLOAT_EQ(points[1].first, 1000.0f);
+  EXPECT_NEAR(points[0].second, 230.7f, 1.5f);
+  EXPECT_NEAR(points[1].second, 230.7f, 1.5f);
+  // A sloped line stays straight.
+  for (int k = 0; k < 20; ++k) {
+    line.upper[k] = 200.0f + 2.0f * k;
+    line.lower[k] = 240.0f + 2.0f * k;
+  }
+  points = NeuralBaseline(line, 10.0f);
+  ASSERT_EQ(points.size(), 2u);
+  EXPECT_NEAR(points[0].second, 232.0f, 0.01f);
+  EXPECT_NEAR(points[1].second, 266.0f, 0.01f);
+  // A line with a bend in the middle.
+  for (int k = 0; k < 20; ++k) {
+    const float drop = k < 10 ? 0.0f : 4.0f * (k - 10);
+    line.upper[k] = 200.0f + drop;
+    line.lower[k] = 240.0f + drop;
+  }
+  points = NeuralBaseline(line, 10.0f);
+  ASSERT_GE(points.size(), 3u);
+  EXPECT_NEAR(points.front().second, 230.0f, 0.5f);
+  EXPECT_NEAR(points.back().second, 262.0f, 0.5f);
+  for (size_t i = 1; i < points.size(); ++i) {
+    EXPECT_GT(points[i].first, points[i - 1].first);
+  }
+  // Short lines.
+  NeuralLine short_line;
+  EXPECT_TRUE(NeuralBaseline(short_line, 10.0f).empty());
+  short_line.x = {10.0f, 60.0f, 110.0f};
+  short_line.upper = {0.0f, 0.0f, 0.0f};
+  short_line.lower = {40.0f, 40.0f, 40.0f};
+  points = NeuralBaseline(short_line, 10.0f);
+  ASSERT_EQ(points.size(), 2u);
+  EXPECT_FLOAT_EQ(points[0].first, 10.0f);
+  EXPECT_FLOAT_EQ(points[1].second, 30.0f);
+}
+
 TEST_F(NeuralLinesTest, RejectsWrongLayers) {
   NeuralLineNet net;
   EXPECT_TRUE(net.SetLayers(ConstantLayers(1.0f), 16.0f));
