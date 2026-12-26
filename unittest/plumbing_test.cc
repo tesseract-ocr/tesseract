@@ -18,7 +18,8 @@
 
 #include <tesseract/baseapi.h>
 
-#include "network.h"        // for NetworkType
+#include "network.h"        // for Network, NetworkType
+#include "serialis.h"       // for TFile
 #include "tessdatamanager.h" // for TessdataManager, TESSDATA_LSTM
 #include "util/tempdir.h"    // for CreateTempDir, RemoveTempDir
 
@@ -116,6 +117,18 @@ std::vector<char> MakePlumbingNetwork(NetworkType type, uint32_t stack_size) {
   return w.data();
 }
 
+// Returns true if Network::CreateFromFile accepts the serialized network.
+bool LoadsNetwork(const std::vector<char> &network) {
+  TFile fp;
+  if (!fp.Open(network.data(), network.size())) {
+    return false;
+  }
+  Network *net = Network::CreateFromFile(&fp);
+  bool loaded = net != nullptr;
+  delete net;
+  return loaded;
+}
+
 // Builds a serialized top-level NT_INPUT network.
 std::vector<char> MakeInputNetwork() {
   ByteWriter w;
@@ -190,6 +203,18 @@ TEST_F(PlumbingTest, RejectsEmptyReversedStack) {
 // networks, so such a model can never work.
 TEST_F(PlumbingTest, RejectsSingleNetworkSeries) {
   ExpectInitFails(MakeLstmComponent(MakePlumbingNetwork(NT_SERIES, 1), kMinUnicharset));
+}
+
+// A Reversed with more than one network: Reversed::Forward only runs
+// stack_[0], so the output would have fewer features than NumOutputs()
+// promises to the next layer, which then reads past the end of it.
+TEST_F(PlumbingTest, RejectsReversedWithTwoNetworks) {
+  for (auto type : {NT_XREVERSED, NT_YREVERSED, NT_XYTRANSPOSE}) {
+    EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(type, 1)));
+    EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(type, 2)));
+  }
+  // A Parallel runs all of its networks, so two are fine there.
+  EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2)));
 }
 
 // A valid network but a unicharset without the special codes, as in

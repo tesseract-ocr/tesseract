@@ -282,6 +282,14 @@ bool Plumbing::DeSerialize(TFile *fp) {
   if (size == 0 || (type() == NT_SERIES && size == 1)) {
     return false;
   }
+  // A Reversed holds exactly one network (see Reversed::SetNetwork):
+  // Reversed::Forward only runs stack_[0], but AddToStack adds the outputs
+  // of every network to no_, so the next layer would read beyond the
+  // output that is actually produced.
+  if ((type() == NT_XREVERSED || type() == NT_YREVERSED || type() == NT_XYTRANSPOSE) &&
+      size != 1) {
+    return false;
+  }
   for (uint32_t i = 0; i < size; ++i) {
     Network *network = CreateFromFile(fp);
     if (network == nullptr) {
