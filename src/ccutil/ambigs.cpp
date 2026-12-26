@@ -94,10 +94,11 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
   int line_num = 0;
   int type = NOT_AMBIG;
 
-  // Determine the version of the ambigs file.
+  // Determine the version of the ambigs file. A file without a version line
+  // (or with an unusable first line) is read as version 0 from the start; the
+  // loop below rejects any line it cannot parse, so this is not an error.
   int version = 0;
-  ASSERT_HOST(ambig_file->FGets(buffer, kBufferSize) != nullptr && buffer[0] != '\0');
-  if (*buffer == 'v') {
+  if (ambig_file->FGets(buffer, kBufferSize) != nullptr && *buffer == 'v') {
     version = static_cast<int>(strtol(buffer + 1, nullptr, 10));
     ++line_num;
   } else {
