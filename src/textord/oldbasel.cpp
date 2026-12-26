@@ -1457,7 +1457,7 @@ void make_first_xheight( // find xheight
     if (blobcoords[blobindex].height() > init_lineheight * kMinHeight) {
       if (height > lineheight * oldbl_xhfract && height > textord_min_xheight) {
         heightstat.add(height, strength);
-        if (height < HEIGHTBUCKETS) {
+        if (height >= 0 && height < HEIGHTBUCKETS) {
           if (xcenter > rights[height]) {
             rights[height] = xcenter;
           }
