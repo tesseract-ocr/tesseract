@@ -507,7 +507,8 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     softmax_->SetupForward(input, nullptr);
   }
   NetworkScratch::FloatVec curr_input;
-  curr_input.Init(na_, scratch);
+  // ReadTimeStep copies the full (possibly rounded) width of source_.
+  curr_input.Init(na_, source_.NumFeatures(), scratch);
   // With SIMD code which can split the matrix product (aarch64 with i8mm,
   // AVX512-VNNI): the products of the weights with the inputs from the
   // previous layer do not depend on the recurrence, so they are computed for
