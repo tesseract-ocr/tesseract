@@ -332,15 +332,10 @@ static void ExtractFontProperties(const std::string &utf8_text, StringRenderer *
 
 static bool MakeIndividualGlyphs(Image pix, const std::vector<BoxChar *> &vbox,
                                  const int input_tiff_page) {
-  // If checks fail, return false without exiting text2image
+  // If the check fails or an image cannot be written, return false.
+  // text2image then ends with a failure status.
   if (!pix) {
     tprintf("ERROR: MakeIndividualGlyphs(): Input Pix* is nullptr\n");
-    return false;
-  } else if (FLAGS_glyph_resized_size <= 0) {
-    tprintf("ERROR: --glyph_resized_size must be positive\n");
-    return false;
-  } else if (FLAGS_glyph_num_border_pixels_to_pad < 0) {
-    tprintf("ERROR: --glyph_num_border_pixels_to_pad must be 0 or positive\n");
     return false;
   }
 
@@ -409,7 +404,11 @@ static bool MakeIndividualGlyphs(Image pix, const std::vector<BoxChar *> &vbox,
           "ERROR: MakeIndividualGlyphs(): Failed to write JPEG to %s,"
           " at i=%d\n",
           filename, i);
-      continue;
+      pix_glyph.destroy();
+      pix_glyph_sq.destroy();
+      pix_glyph_sq_pad.destroy();
+      pix_glyph_sq_pad_8.destroy();
+      return false;
     }
 
     pix_glyph.destroy();
@@ -419,12 +418,10 @@ static bool MakeIndividualGlyphs(Image pix, const std::vector<BoxChar *> &vbox,
     n_boxes_saved++;
     y_previous = y;
   }
-  if (n_boxes_saved == 0) {
-    return false;
-  } else {
-    tprintf("Total number of characters saved = %d\n", n_boxes_saved);
-    return true;
-  }
+  // A page without any glyph which can be saved (for example a page with
+  // only spaces) is no failure.
+  tprintf("Total number of characters saved = %d\n", n_boxes_saved);
+  return true;
 }
 } // namespace tesseract
 
@@ -466,6 +463,16 @@ static int Main() {
   if (!FLAGS_unicharset_file.empty() && FLAGS_render_ngrams) {
     tprintf("Use '--unicharset_file' only if '--render_ngrams' is set.\n");
     return EXIT_FAILURE;
+  }
+  if (FLAGS_output_individual_glyph_images) {
+    if (FLAGS_glyph_resized_size <= 0) {
+      tprintf("'--glyph_resized_size' must be positive.\n");
+      return EXIT_FAILURE;
+    }
+    if (FLAGS_glyph_num_border_pixels_to_pad < 0) {
+      tprintf("'--glyph_num_border_pixels_to_pad' must be 0 or positive.\n");
+      return EXIT_FAILURE;
+    }
   }
 
   std::string font_name = FLAGS_font.c_str();
@@ -685,6 +692,8 @@ static int Main() {
         if (FLAGS_output_individual_glyph_images) {
           if (!MakeIndividualGlyphs(binary, render.GetBoxes(), im)) {
             tprintf("ERROR: Individual glyphs not saved\n");
+            binary.destroy();
+            return EXIT_FAILURE;
           }
         }
         binary.destroy();
