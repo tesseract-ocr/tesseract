@@ -41,6 +41,19 @@ StaticShape Series::OutputShape(const StaticShape &input_shape) const {
   return result;
 }
 
+// Returns an estimate of the number of values in the outputs of this network
+// and of the networks which it contains for an input of the given shape, and
+// sets *output_shape to the shape of the output. See Network.
+double Series::ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+  double size = 0.0;
+  *output_shape = input_shape;
+  for (auto *network : stack_) {
+    StaticShape shape(*output_shape);
+    size += network->ForwardSize(shape, output_shape);
+  }
+  return size;
+}
+
 // Sets up the network for training. Initializes weights using weights of
 // scale `range` picked according to the random number generator `randomizer`.
 // Note that series has its own implementation just for debug purposes.

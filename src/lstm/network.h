@@ -24,6 +24,7 @@
 #include "serialis.h"
 #include "static_shape.h"
 
+#include <algorithm> // for std::max
 #include <cmath>
 #include <cstdio>
 
@@ -138,6 +139,21 @@ public:
     StaticShape result(input_shape);
     result.set_depth(no_);
     return result;
+  }
+  // Returns an estimate of the number of values in the outputs of this network
+  // and of all networks which it contains for an input of the given shape,
+  // and sets *output_shape to the shape of the output. Unlike for OutputShape
+  // the shape must have the real height and width of the input. Forward needs
+  // memory in proportion to the result, which is used to refuse a line that
+  // would need too much of it.
+  virtual double ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+    *output_shape = OutputShape(input_shape);
+    return ShapeSize(*output_shape, no_);
+  }
+  // Returns the number of values for the given shape with the given number
+  // of values for each position. A network never has less than one position.
+  static double ShapeSize(const StaticShape &shape, int depth) {
+    return static_cast<double>(std::max(1, shape.height())) * std::max(1, shape.width()) * depth;
   }
   const std::string &name() const {
     return name_;

@@ -49,6 +49,12 @@ public:
       [[maybe_unused]] const StaticShape &input_shape) const override {
     return shape_;
   }
+  // Returns the number of values of the input, which is also the output, and
+  // sets *output_shape to its shape. See Network.
+  double ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const override {
+    *output_shape = input_shape;
+    return ShapeSize(input_shape, input_shape.depth());
+  }
   // Writes to the given file. Returns false in case of error.
   // Should be overridden by subclasses, but called by their Serialize.
   bool Serialize(TFile *fp) const override;

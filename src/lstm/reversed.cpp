@@ -41,6 +41,30 @@ StaticShape Reversed::OutputShape(const StaticShape &input_shape) const {
   return stack_[0]->OutputShape(input_shape);
 }
 
+// Returns an estimate of the number of values in the outputs of this network
+// and of the network which it contains for an input of the given shape, and
+// sets *output_shape to the shape of the output. See Network.
+double Reversed::ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+  *output_shape = input_shape;
+  if (stack_.empty()) {
+    return 0.0;
+  }
+  StaticShape shape(input_shape);
+  if (type_ == NT_XYTRANSPOSE) {
+    shape.set_width(input_shape.height());
+    shape.set_height(input_shape.width());
+  }
+  // Forward reverses the input for the network and its output for the
+  // output, which needs a buffer for each of them.
+  double size = ShapeSize(shape, ni_);
+  size += stack_[0]->ForwardSize(shape, output_shape);
+  if (type_ == NT_XYTRANSPOSE) {
+    output_shape->SetShape(output_shape->batch(), output_shape->width(), output_shape->height(),
+                           output_shape->depth());
+  }
+  return size + ShapeSize(*output_shape, no_);
+}
+
 // Takes ownership of the given network to make it the reversed one.
 void Reversed::SetNetwork(Network *network) {
   stack_.clear();

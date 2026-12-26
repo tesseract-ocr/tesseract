@@ -47,6 +47,22 @@ StaticShape Parallel::OutputShape(const StaticShape &input_shape) const {
   return result;
 }
 
+// Returns an estimate of the number of values in the outputs of this network
+// and of the networks which it contains for an input of the given shape, and
+// sets *output_shape to the shape of the output. See Network.
+double Parallel::ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+  double size = 0.0;
+  *output_shape = input_shape;
+  for (size_t i = 0; i < stack_.size(); ++i) {
+    // All networks have outputs of the same height and width.
+    StaticShape shape;
+    size += stack_[i]->ForwardSize(input_shape, i == 0 ? output_shape : &shape);
+  }
+  output_shape->set_depth(no_);
+  // The outputs of the networks are copied to the output.
+  return size + ShapeSize(*output_shape, no_);
+}
+
 // Runs forward propagation of activations on the input line.
 // See NetworkCpp for a detailed discussion of the arguments.
 void Parallel::Forward(bool debug, const NetworkIO &input,

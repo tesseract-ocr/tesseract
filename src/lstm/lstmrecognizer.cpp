@@ -51,6 +51,11 @@ const double kCertOffset = -0.085;
 // Largest iteration count accepted from a model file. Arbitrary limit that
 // leaves room for further training before the counters overflow.
 const int32_t kMaxIterations = INT32_MAX / 2;
+// Limit for the estimate of the number of values in the outputs of all layers
+// of the network for a line (2^28). A value needs 4 bytes, or 1 byte in a
+// model with integers. The official models need less than half of it for
+// the widest line which is accepted.
+const double kMaxForwardSize = 268435456.0;
 
 LSTMRecognizer::LSTMRecognizer(const std::string &language_data_path_prefix)
     : LSTMRecognizer::LSTMRecognizer() {
@@ -487,6 +492,18 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
   try {
     if (!Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs)) {
       tprintf("Line cannot be recognized!!\n");
+      pix.destroy();
+      return false;
+    }
+    // The layers of the network need memory in proportion to the size of
+    // the line and to their numbers of outputs, which come from the model.
+    StaticShape input_shape;
+    input_shape.SetShape(1, inputs->stride_map().Size(FD_HEIGHT),
+                         inputs->stride_map().Size(FD_WIDTH), inputs->NumFeatures());
+    StaticShape output_shape;
+    if (network_->ForwardSize(input_shape, &output_shape) > kMaxForwardSize) {
+      tprintf("Image too large to recognize with this network!! Size = %dx%d\n",
+              pixGetWidth(pix), pixGetHeight(pix));
       pix.destroy();
       return false;
     }
