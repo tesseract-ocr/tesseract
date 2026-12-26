@@ -48,6 +48,9 @@ namespace tesseract {
 const double kDictRatio = 2.25;
 // Default certainty offset to give the dictionary a chance.
 const double kCertOffset = -0.085;
+// Largest iteration count accepted from a model file. Arbitrary limit that
+// leaves room for further training before the counters overflow.
+const int32_t kMaxIterations = INT32_MAX / 2;
 
 LSTMRecognizer::LSTMRecognizer(const std::string &language_data_path_prefix)
     : LSTMRecognizer::LSTMRecognizer() {
@@ -194,12 +197,29 @@ bool LSTMRecognizer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
     tprintf("Error: int network without a final softmax\n");
     return false;
   }
-  if (!fp->DeSerialize(&training_iteration_)) {
+  int32_t training_iteration;
+  if (!fp->DeSerialize(&training_iteration)) {
     return false;
   }
-  if (!fp->DeSerialize(&sample_iteration_)) {
+  int32_t sample_iteration;
+  if (!fp->DeSerialize(&sample_iteration)) {
     return false;
   }
+  // The iteration counters are used modulo a size as an index (the trainer's
+  // rolling error buffers, the training documents). A corrupt or malicious
+  // model or checkpoint may store a negative value, or one that overflows to
+  // a negative value after a few more iterations, which would index in front
+  // of those buffers, so reject it here. lstmtraining keeps using the trainer
+  // after a failed checkpoint load, so the values are only stored once they
+  // have been checked.
+  if (training_iteration < 0 || training_iteration > kMaxIterations ||
+      sample_iteration < 0 || sample_iteration > kMaxIterations) {
+    tprintf("Error: iteration counts %d, %d out of range\n", training_iteration,
+            sample_iteration);
+    return false;
+  }
+  training_iteration_ = training_iteration;
+  sample_iteration_ = sample_iteration;
   if (!fp->DeSerialize(&null_char_)) {
     return false;
   }
