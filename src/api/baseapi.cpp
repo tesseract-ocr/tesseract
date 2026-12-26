@@ -348,6 +348,11 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     if (tesseract_->init_tesseract(datapath, output_file_, language, oem, configs,
                                    configs_size, vars_vec, vars_values, set_only_non_debug_params,
                                    &mgr) != 0) {
+      // tesseract_ is only partly initialized now. Forget the last valid
+      // initialization, so that the next Init starts again in any case
+      // instead of taking the leftover object for a loaded engine.
+      datapath_.clear();
+      language_.clear();
       return -1;
     }
   }
@@ -2172,7 +2177,7 @@ int TessBaseAPI::FindLines() {
     if (equ_detect_ == nullptr && !datapath_.empty()) {
       equ_detect_ = new EquationDetect(datapath_.c_str(), nullptr);
     }
-    if (equ_detect_ == nullptr) {
+    if (equ_detect_ == nullptr || !equ_detect_->IsLoaded()) {
       tprintf("Warning: Could not set equation detector\n");
     } else {
       tesseract_->SetEquationDetect(equ_detect_);

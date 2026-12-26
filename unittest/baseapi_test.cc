@@ -834,6 +834,22 @@ TEST_F(TesseractTest, TrainLineRecognizerWithoutModel) {
   pix.destroy();
 }
 
+// Tests that the engine left behind by a failed Init is not taken for the
+// result of the last valid initialization (or of a retry) by the next Init.
+TEST_F(TesseractTest, InitAfterFailedInitStartsAgain) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  std::vector<std::string> loaded_langs;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_lang"));
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_lang"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&loaded_langs);
+  ASSERT_EQ(1u, loaded_langs.size());
+  EXPECT_EQ("eng", loaded_langs[0]);
+  EXPECT_STREQ("eng", api.GetInitLanguagesAsString());
+}
+
 // Tests if two instances of Tesseract/LSTM can co-exist in the same thread.
 // NOTE: This is not an exhaustive test and current support for multiple
 // instances in Tesseract is fragile. This test is intended largely as a means
