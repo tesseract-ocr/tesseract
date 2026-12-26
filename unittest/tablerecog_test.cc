@@ -310,6 +310,18 @@ TEST_F(StructuredTableTest, VerifyLinedTableVerticalFail) {
   EXPECT_FALSE(table_->VerifyLinedTableCells());
 }
 
+TEST_F(StructuredTableTest, FindLinedStructureSplitLineFail) {
+  // The only vertical lines are three pieces of the same line.
+  for (int y = 10; y <= 50; y += 20) {
+    InsertHorizontalLine(100, 450, y);
+  }
+  InsertVerticalLine(300, 10, 15);
+  InsertVerticalLine(300, 25, 35);
+  InsertVerticalLine(300, 45, 50);
+  table_->set_bounding_box(TBOX(95, 5, 455, 55));
+  EXPECT_FALSE(table_->FindLinedStructure());
+}
+
 TEST_F(StructuredTableTest, FindWhitespacedColumnsBasic) {
   InsertPartitions();
   TBOX guess(0, 0, 500, 800);
