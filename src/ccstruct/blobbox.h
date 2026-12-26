@@ -818,12 +818,6 @@ void find_cblob_limits( // get y limits
     FCOORD rotation, // for landscape
     float &ymin,     // output y limits
     float &ymax);
-void find_cblob_vlimits( // get y limits
-    C_BLOB *blob,        // blob to search
-    float leftx,         // x limits
-    float rightx,
-    float &ymin, // output y limits
-    float &ymax);
 void find_cblob_hlimits( // get x limits
     C_BLOB *blob,        // blob to search
     float bottomy,       // y limits

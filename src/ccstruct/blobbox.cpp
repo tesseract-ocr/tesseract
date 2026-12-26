@@ -34,6 +34,7 @@
 #include <algorithm> // for max, min
 #include <cmath>
 #include <cstdint>   // for INT32_MAX, INT16_MAX
+#include <vector>    // for std::vector
 
 #define PROJECTION_MARGIN 10 // arbitrary
 
@@ -127,27 +128,47 @@ void BLOBNBOX::chop(       // chop blobs
   float blobwidth;            // width of each
   float rightx;               // right edge to scan
   float ymin, ymax;           // limits of new blob
-  float test_ymin, test_ymax; // limits of part blob
   ICOORD bl, tr;              // corners of box
   BLOBNBOX_IT blob_it;        // blob iterator
 
   // get no of chops
   blobcount = static_cast<int16_t>(std::floor(box.width() / xheight));
   if (blobcount > 1 && cblob_ptr != nullptr) {
+    // Scan the outlines of the merged blobs once to get the y limits at each x.
+    // Rescanning all of them for every piece would take time proportional to
+    // (outline steps) x (pieces), which is quadratic in the width of the box.
+    // The pieces cover the x coordinates from box.left() - 1 to box.right().
+    const int left = box.left() - 1;
+    std::vector<float> ymins(box.width() + 2, static_cast<float>(INT32_MAX));
+    std::vector<float> ymaxs(box.width() + 2, static_cast<float>(-INT32_MAX));
+    blob_it = *start_it;
+    do {
+      blob = blob_it.data();
+      C_OUTLINE_IT out_it(blob->cblob_ptr->out_list());
+      for (out_it.mark_cycle_pt(); !out_it.cycled_list(); out_it.forward()) {
+        C_OUTLINE *outline = out_it.data();
+        ICOORD pos = outline->start_pos(); // get coords
+        for (int stepindex = 0; stepindex < outline->pathlength(); stepindex++) {
+          // inside the box
+          if (pos.x() >= left && pos.x() <= box.right()) {
+            UpdateRange(pos.y(), &ymins[pos.x() - left], &ymaxs[pos.x() - left]);
+          }
+          pos += outline->step(stepindex); // move to next
+        }
+      }
+      blob_it.forward();
+    } while (blob != end_it->data());
     // width of each
     blobwidth = static_cast<float>(box.width() + 1) / blobcount;
     for (blobindex = blobcount - 1, rightx = box.right(); blobindex >= 0;
          blobindex--, rightx -= blobwidth) {
       ymin = static_cast<float>(INT32_MAX);
       ymax = static_cast<float>(-INT32_MAX);
-      blob_it = *start_it;
-      do {
-        blob = blob_it.data();
-        find_cblob_vlimits(blob->cblob_ptr, rightx - blobwidth, rightx,
-                           /*rotation, */ test_ymin, test_ymax);
-        blob_it.forward();
-        UpdateRange(test_ymin, test_ymax, &ymin, &ymax);
-      } while (blob != end_it->data());
+      // limits of the outline points with rightx - blobwidth <= x <= rightx
+      for (int x = std::max(left, static_cast<int>(std::ceil(rightx - blobwidth))); x <= rightx;
+           x++) {
+        UpdateRange(ymins[x - left], ymaxs[x - left], &ymin, &ymax);
+      }
       if (ymin < ymax) {
         leftx = static_cast<int16_t>(std::floor(rightx - blobwidth));
         if (leftx < box.left()) {
@@ -526,42 +547,6 @@ void find_cblob_limits( // get y limits
       }
       vec = outline->step(stepindex);
       vec.rotate(rotation);
-      pos += vec; // move to next
-    }
-  }
-}
-
-/**********************************************************************
- * find_cblob_vlimits
- *
- * Scan the outlines of the cblob to locate the y min and max
- * between the given x limits.
- **********************************************************************/
-
-void find_cblob_vlimits( // get y limits
-    C_BLOB *blob,        // blob to search
-    float leftx,         // x limits
-    float rightx,
-    float &ymin, // output y limits
-    float &ymax) {
-  int32_t stepindex;  // current point
-  ICOORD pos;         // current coords
-  ICOORD vec;         // rotated step
-  C_OUTLINE *outline; // current outline
-                      // outlines
-  C_OUTLINE_IT out_it = blob->out_list();
-
-  ymin = static_cast<float>(INT32_MAX);
-  ymax = static_cast<float>(-INT32_MAX);
-  for (out_it.mark_cycle_pt(); !out_it.cycled_list(); out_it.forward()) {
-    outline = out_it.data();
-    pos = outline->start_pos(); // get coords
-    for (stepindex = 0; stepindex < outline->pathlength(); stepindex++) {
-      // inside
-      if (pos.x() >= leftx && pos.x() <= rightx) {
-        UpdateRange(pos.y(), &ymin, &ymax);
-      }
-      vec = outline->step(stepindex);
       pos += vec; // move to next
     }
   }
