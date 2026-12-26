@@ -55,7 +55,7 @@ public:
   void MergeBoxes(unsigned start, unsigned end);
 
   // Inserts a new box before the given index.
-  // Recomputes the bounding box.
+  // Extends the bounding box to include it.
   void InsertBox(unsigned index, const TBOX &box);
 
   // Changes the box at the given index to the new box.

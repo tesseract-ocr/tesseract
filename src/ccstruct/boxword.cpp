@@ -153,15 +153,17 @@ void BoxWord::MergeBoxes(unsigned start, unsigned end) {
 }
 
 // Inserts a new box before the given index.
-// Recomputes the bounding box.
+// Extends the bounding box to include it.
 void BoxWord::InsertBox(unsigned index, const TBOX &box) {
+  // An added box can only grow the union, so there is no need to look at
+  // all the other boxes again.
+  bbox_ += box;
   if (index < length_) {
     boxes_.insert(boxes_.begin() + index, box);
   } else {
     boxes_.push_back(box);
   }
   length_ = boxes_.size();
-  ComputeBoundingBox();
 }
 
 // Changes the box at the given index to the new box.
