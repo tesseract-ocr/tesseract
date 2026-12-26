@@ -50,7 +50,8 @@ const char kMinUnicharset[] =
 //   uint16 NumProtos, uint8 NumProtoSets, uint8 NumConfigs.
 std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
                               uint32_t num_classes, uint32_t unicharset_size,
-                              uint8_t num_proto_sets = 0, uint16_t num_protos = 0) {
+                              uint8_t num_proto_sets = 0, uint16_t num_protos = 0,
+                              uint8_t num_configs = 0) {
   std::vector<char> data;
   auto append = [&data](const void *p, size_t n) {
     const char *b = static_cast<const char *>(p);
@@ -67,7 +68,6 @@ std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
     data.resize(data.size() + num_class_pruners * sizeof(CLASS_PRUNER_STRUCT));
   }
   for (uint32_t c = 0; c < num_classes && c < MAX_NUM_CLASSES; ++c) {
-    uint8_t num_configs = 0;
     append(&num_protos, sizeof(num_protos));
     append(&num_proto_sets, sizeof(num_proto_sets));
     append(&num_configs, sizeof(num_configs));
@@ -283,6 +283,18 @@ TEST_F(IntprotoTest, AcceptsConfigsWithinFontSet) {
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 2)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 3)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(MAX_NUM_CONFIGS, 0, MAX_NUM_CONFIGS)));
+}
+
+// A class with NumConfigs > MAX_NUM_CONFIGS: the integer matcher uses it as
+// a loop bound over MAX_NUM_CONFIGS-sized arrays. Checked in both the current
+// layout and the version 3 layout, which stores a fixed number of
+// ConfigLengths and so used to bypass the check.
+TEST_F(IntprotoTest, RejectsTooManyConfigs) {
+  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, 0, 0, MAX_NUM_CONFIGS + 1));
+}
+
+TEST_F(IntprotoTest, RejectsTooManyConfigsInOldFormat) {
+  ExpectInitFails(MakeInttemp(-3, 0, 1, 1, 0, 0, MAX_NUM_CONFIGS + 1));
 }
 
 // unicharset_size exceeds MAX_NUM_CLASSES: the version < 2 class-id-index

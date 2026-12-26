@@ -875,8 +875,12 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     // instead of writing out of bounds. ProtoLengths and ProtoSets[] are
     // sized from NumProtoSets but indexed by proto id up to NumProtos (see
     // FindGoodProtos and AddIntProto), so the protos must fit in the sets.
+    // Class->NumConfigs bounds the loops over the arrays with MAX_NUM_CONFIGS
+    // entries in the integer matcher. Check the stored value itself: for a
+    // file older than version 4 num_configs is the fixed number of
+    // ConfigLengths in the file, not the number of configs of the class.
     if (Class->NumProtos > MAX_NUM_PROTOS || Class->NumProtoSets > MAX_NUM_PROTO_SETS ||
-        Class->NumProtos > MaxNumIntProtosIn(Class) || num_configs > MaxNumConfigs) {
+        Class->NumProtos > MaxNumIntProtosIn(Class) || Class->NumConfigs > MaxNumConfigs) {
       tprintf("Error: invalid counts for class %u in inttemp: NumProtos=%u, NumProtoSets=%u, "
               "NumConfigs=%u\n",
               i, Class->NumProtos, Class->NumProtoSets, Class->NumConfigs);
