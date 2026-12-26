@@ -135,15 +135,33 @@ bool Parallel::Backward(bool debug, const NetworkIO &fwd_deltas, NetworkScratch 
       in_deltas[i]->CopyUnpacking(fwd_deltas, feature_offset, num_features);
       feature_offset += num_features;
     }
+    // A stack element that returns false has not written (and may not even
+    // have resized) its back deltas, so they must not be used.
+    // (Not vector<bool>: the elements are written by different threads.)
+    std::vector<char> has_deltas(stack_size);
 #ifdef _OPENMP
 #  pragma omp parallel for num_threads(stack_size)
 #endif
     for (unsigned i = 0; i < stack_size; ++i) {
-      stack_[i]->Backward(debug, *in_deltas[i], scratch, i == 0 ? back_deltas : out_deltas[i]);
+      has_deltas[i] =
+          stack_[i]->Backward(debug, *in_deltas[i], scratch, i == 0 ? back_deltas : out_deltas[i]);
     }
     if (needs_to_backprop_) {
+      bool any_deltas = has_deltas[0];
       for (unsigned i = 1; i < stack_size; ++i) {
-        back_deltas->AddAllToFloat(*out_deltas[i]);
+        if (!has_deltas[i]) {
+          continue;
+        }
+        if (!any_deltas) {
+          back_deltas->ResizeFloat(*out_deltas[i], out_deltas[i]->NumFeatures());
+          back_deltas->CopyAll(*out_deltas[i]);
+          any_deltas = true;
+        } else if (back_deltas->NumFeatures() == out_deltas[i]->NumFeatures()) {
+          back_deltas->AddAllToFloat(*out_deltas[i]);
+        }
+      }
+      if (!any_deltas) {
+        return false; // Nothing to pass on to the layer below.
       }
     }
   } else {
@@ -152,15 +170,17 @@ bool Parallel::Backward(bool debug, const NetworkIO &fwd_deltas, NetworkScratch 
     // The sum of deltas from different sources, which will eventually go into
     // back_deltas.
     NetworkScratch::IO out_deltas;
+    bool any_deltas = false;
     int feature_offset = 0;
     for (unsigned i = 0; i < stack_.size(); ++i) {
       int num_features = stack_[i]->NumOutputs();
       in_deltas->CopyUnpacking(fwd_deltas, feature_offset, num_features);
       feature_offset += num_features;
       if (stack_[i]->Backward(debug, *in_deltas, scratch, back_deltas)) {
-        if (i == 0) {
+        if (!any_deltas) {
           out_deltas.ResizeFloat(*back_deltas, back_deltas->NumFeatures(), scratch);
           out_deltas->CopyAll(*back_deltas);
+          any_deltas = true;
         } else if (back_deltas->NumFeatures() == out_deltas->NumFeatures()) {
           // Widths are allowed to be different going back, as we may have
           // input nets, so only accumulate the deltas if the widths are the
@@ -170,6 +190,9 @@ bool Parallel::Backward(bool debug, const NetworkIO &fwd_deltas, NetworkScratch 
       }
     }
     if (needs_to_backprop_) {
+      if (!any_deltas) {
+        return false; // out_deltas was never allocated.
+      }
       back_deltas->CopyAll(*out_deltas);
     }
   }
