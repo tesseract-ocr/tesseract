@@ -262,6 +262,7 @@ public:
                 int *y2) const;
 
   // Returns the attributes of the current row.
+  // All values are 0 if there is no row at the current position.
   void RowAttributes(float *row_height, float *descenders,
                      float *ascenders) const;
 

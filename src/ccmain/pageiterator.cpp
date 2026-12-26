@@ -569,6 +569,13 @@ bool PageIterator::Baseline(PageIteratorLevel level, int *x1, int *y1, int *x2,
 
 void PageIterator::RowAttributes(float *row_height, float *descenders,
                                  float *ascenders) const {
+  if (it_->row() == nullptr) {
+    // Empty page, end of page or block without rows, so return default values.
+    *row_height = 0.0F;
+    *descenders = 0.0F;
+    *ascenders = 0.0F;
+    return;
+  }
   *row_height = it_->row()->row->x_height() + it_->row()->row->ascenders() -
                 it_->row()->row->descenders();
   *descenders = it_->row()->row->descenders();
