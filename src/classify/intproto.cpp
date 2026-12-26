@@ -1239,19 +1239,16 @@ void FillPPCircularBits(uint32_t ParamTable[NUM_PP_BUCKETS][WERDS_PER_PP_VECTOR]
                         float Center, float Spread, bool debug) {
   int i, FirstBucket, LastBucket;
 
-  if (Spread > 0.5) {
-    Spread = 0.5;
-  }
+  // Spread comes from a parameter (classify_pp_angle_pad) that a config or
+  // traineddata may set to anything; a negative or too large value must not
+  // take the buckets outside the table.
+  Spread = ClipToRange(Spread, 0.0f, 0.5f);
 
   FirstBucket = static_cast<int>(std::floor((Center - Spread) * NUM_PP_BUCKETS));
-  if (FirstBucket < 0) {
-    FirstBucket += NUM_PP_BUCKETS;
-  }
+  FirstBucket = Modulo(FirstBucket, NUM_PP_BUCKETS);
 
   LastBucket = static_cast<int>(std::floor((Center + Spread) * NUM_PP_BUCKETS));
-  if (LastBucket >= NUM_PP_BUCKETS) {
-    LastBucket -= NUM_PP_BUCKETS;
-  }
+  LastBucket = Modulo(LastBucket, NUM_PP_BUCKETS);
   if (debug) {
     tprintf("Circular fill from %d to %d", FirstBucket, LastBucket);
   }
