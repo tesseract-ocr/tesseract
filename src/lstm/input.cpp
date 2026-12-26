@@ -17,6 +17,8 @@
 
 #include "input.h"
 
+#include <cstdint> // for INT16_MAX
+
 #include "image.h"     // for Image
 #include "imagedata.h"
 #include "pageres.h"
@@ -47,6 +49,18 @@ bool Input::Serialize(TFile *fp) const {
 // Reads from the given file. Returns false in case of error.
 bool Input::DeSerialize(TFile *fp) {
   if (!shape_.DeSerialize(fp)) {
+    return false;
+  }
+  // The shape gives the sizes of the StrideMap and of the NetworkIO for the
+  // image of a line (NetworkIO::FromPixes). Batch, height and width can be 0,
+  // which means variable, but a negative value would make
+  // NetworkIO::ZeroInvalidElements write in front of the array, and no
+  // dimension can be larger than an image (int16_t coordinates).
+  if (shape_.batch() < 0 || shape_.batch() > INT16_MAX || shape_.height() < 0 ||
+      shape_.height() > INT16_MAX || shape_.width() < 0 || shape_.width() > INT16_MAX ||
+      shape_.depth() > INT16_MAX) {
+    tprintf("Error: invalid Input shape: batch=%d height=%d width=%d depth=%d\n", shape_.batch(),
+            shape_.height(), shape_.width(), shape_.depth());
     return false;
   }
   // NetworkIO::FromPixes fills all the features of a 1-d input (height 1),

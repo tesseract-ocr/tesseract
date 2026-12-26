@@ -167,6 +167,14 @@ bool LSTMRecognizer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
   if (network_ == nullptr) {
     return false;
   }
+  // Only an Input layer has the shape which is needed to convert the image
+  // of a line to the input of the network (Input::PreparePixInput). Without
+  // one the shape has the depth 0, and the pixels would be written to an
+  // empty NetworkIO.
+  if (network_->InputShape().depth() <= 0) {
+    tprintf("Error: network without Input layer\n");
+    return false;
+  }
   bool include_charsets = mgr == nullptr || !mgr->IsComponentAvailable(TESSDATA_LSTM_RECODER) ||
                           !mgr->IsComponentAvailable(TESSDATA_LSTM_UNICHARSET);
   if (include_charsets && !ccutil_.unicharset.load_from_file(fp, false)) {

@@ -530,6 +530,24 @@ TEST(InputLayerTest, RejectsInputsWhichDifferFromHeight) {
   }
 }
 
+// The sizes of the shape are used for the arrays of the image of a line.
+TEST(InputLayerTest, RejectsInvalidShape) {
+  const int kShapes[][4] = {{-1, 36, 0, 1}, {1, -36, 0, 1},    {1, 36, -1, 1},
+                            {1, 36, 40000, 1}, {40000, 36, 0, 1}, {1, 40000, 0, 1}};
+  for (const auto &dims : kShapes) {
+    StaticShape shape;
+    shape.SetShape(dims[0], dims[1], dims[2], dims[3]);
+    Input input("Input", shape);
+    EXPECT_EQ(WriteAndRead(input), nullptr)
+        << dims[0] << ',' << dims[1] << ',' << dims[2] << ',' << dims[3];
+  }
+  // A fixed width is valid.
+  StaticShape shape;
+  shape.SetShape(1, 36, 200, 1);
+  Input input("Input", shape);
+  EXPECT_NE(WriteAndRead(input), nullptr);
+}
+
 // Returns a Maxpool layer which is wrapped in the given number of nested
 // Parallel networks.
 std::unique_ptr<Network> MakeNestedNetwork(int depth) {
