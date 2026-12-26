@@ -546,7 +546,13 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
   // adaptive only.
   if (language_data_path_prefix.length() > 0 && mgr != nullptr) {
     TFile fp;
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_INTTEMP, &fp));
+    // Init only checks for inttemp, so a model can have inttemp without the
+    // other components of the legacy engine.
+    if (!mgr->GetComponent(TESSDATA_INTTEMP, &fp)) {
+      tprintf("Error: no inttemp component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      return false;
+    }
     PreTrainedTemplates = ReadIntTemplates(&fp, true);
     if (PreTrainedTemplates == nullptr) {
       tprintf("Error: invalid inttemp component in traineddata, "
@@ -576,18 +582,16 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
       return false;
     }
 
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_PFFMTABLE, &fp));
-    if (!ReadNewCutoffs(&fp, CharNormCutoffs)) {
-      tprintf("Error: invalid pffmtable component in traineddata, "
+    if (!mgr->GetComponent(TESSDATA_PFFMTABLE, &fp) || !ReadNewCutoffs(&fp, CharNormCutoffs)) {
+      tprintf("Error: missing or invalid pffmtable component in traineddata, "
               "cannot initialize the legacy engine.\n");
       EndAdaptiveClassifier(); // Drop the templates and shape table already loaded.
       return false;
     }
 
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_NORMPROTO, &fp));
-    NormProtos = ReadNormProtos(&fp);
+    NormProtos = mgr->GetComponent(TESSDATA_NORMPROTO, &fp) ? ReadNormProtos(&fp) : nullptr;
     if (NormProtos == nullptr) {
-      tprintf("Error: invalid normproto component in traineddata, "
+      tprintf("Error: missing or invalid normproto component in traineddata, "
               "cannot initialize the legacy engine.\n");
       EndAdaptiveClassifier(); // Don't leak what was loaded so far.
       return false;

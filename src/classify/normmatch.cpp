@@ -177,8 +177,8 @@ void Classify::FreeNormProtos() {
  * the data structure by reading from the specified File.
  * @param fp open text file to read normalization protos from
  * Globals: none
- * @return Character normalization protos or nullptr if the file has too few
- * parameters for them.
+ * @return Character normalization protos or nullptr if the header of the
+ * file is not valid or has too few parameters for them.
  */
 NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
   char unichar[2 * UNICHAR_LEN + 1];
@@ -191,7 +191,14 @@ NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
 
   /* read file header and save in data structure */
   NormProtos->NumParams = ReadSampleSize(fp);
-  NormProtos->ParamDesc = ReadParamDesc(fp, NormProtos->NumParams);
+  if (NormProtos->NumParams >= 0) {
+    NormProtos->ParamDesc = ReadParamDesc(fp, NormProtos->NumParams);
+  }
+  if (NormProtos->ParamDesc == nullptr) {
+    // ReadSampleSize or ReadParamDesc reported it.
+    delete NormProtos;
+    return nullptr;
+  }
   // ComputeNormMatch uses the mean and the weight of each prototype for the
   // parameters CharNormY to CharNormRy, so prototypes with fewer dimensions
   // cannot be used.

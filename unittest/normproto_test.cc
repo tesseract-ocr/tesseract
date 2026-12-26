@@ -342,5 +342,27 @@ TEST_F(NormprotoTest, SkipsPrototypeWithoutWeights) {
   }
 }
 
+// A header which is missing or not valid must give an error, not end the
+// program with an assertion.
+TEST_F(NormprotoTest, RejectsInvalidHeader) {
+  for (const char *data : {"\n", "abc\n", "-1\n", "70000\n", "5\ne e 0 1\n",
+                           "4\ne e 0 1\ne e 0 1\n", "4\ne e 0 1\ne e 0 1\ne e 0 x\ne e 0 1\n"}) {
+    const std::string text(data);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(text.data(), text.size()));
+    EXPECT_EQ(classifier_.ReadNormProtos(&fp), nullptr) << data;
+  }
+}
+
+// A cutoff for a unichar which the unicharset does not have is skipped.
+TEST_F(NormprotoTest, SkipsCutoffOfUnknownUnichar) {
+  const std::string text = "a 7\nunknown 9\nNULL 3\n";
+  std::vector<uint16_t> cutoffs(MAX_NUM_CLASSES);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(text.data(), text.size()));
+  ASSERT_TRUE(classifier_.ReadNewCutoffs(&fp, cutoffs.data()));
+  EXPECT_EQ(cutoffs[classifier_.unicharset.unichar_to_id("a")], 7);
+}
+
 } // namespace
 } // namespace tesseract

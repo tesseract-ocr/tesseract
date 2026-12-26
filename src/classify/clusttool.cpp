@@ -148,17 +148,19 @@ static void WriteProtoStyle(FILE *File, PROTOSTYLE ProtoStyle) {
  * file and checks to ensure that it is between 0 and
  * MAXSAMPLESIZE.
  * @param fp open text file to read sample size from
- * @return Sample size
+ * @return Sample size, or -1 if it is missing or out of range
  * @note Globals: None
  */
-uint16_t ReadSampleSize(TFile *fp) {
+int ReadSampleSize(TFile *fp) {
   int SampleSize = 0;
 
   const int kMaxLineSize = 100;
   char line[kMaxLineSize];
-  ASSERT_HOST(fp->FGets(line, kMaxLineSize) != nullptr);
-  ASSERT_HOST(sscanf(line, "%d", &SampleSize) == 1);
-  ASSERT_HOST(SampleSize >= 0 && SampleSize <= MAXSAMPLESIZE);
+  if (fp->FGets(line, kMaxLineSize) == nullptr || sscanf(line, "%d", &SampleSize) != 1 ||
+      SampleSize < 0 || SampleSize > MAXSAMPLESIZE) {
+    tprintf("Invalid sample size\n");
+    return -1;
+  }
   return SampleSize;
 }
 
@@ -168,7 +170,8 @@ uint16_t ReadSampleSize(TFile *fp) {
  *
  * @param fp open text file to read N parameter descriptions from
  * @param N number of parameter descriptions to read
- * @return Pointer to an array of parameter descriptors.
+ * @return Pointer to an array of parameter descriptors, or nullptr
+ * if a description is missing or malformed.
  * @note Globals: None
  */
 PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
@@ -176,7 +179,11 @@ PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
   for (int i = 0; i < N; i++) {
     const int kMaxLineSize = TOKENSIZE * 4;
     char line[kMaxLineSize];
-    ASSERT_HOST(fp->FGets(line, kMaxLineSize) != nullptr);
+    if (fp->FGets(line, kMaxLineSize) == nullptr) {
+      tprintf("Hit EOF in ReadParamDesc!\n");
+      delete[] ParamDesc;
+      return nullptr;
+    }
     std::istringstream stream(line);
     // Use "C" locale (needed for float values Min, Max).
     stream.imbue(std::locale::classic());
@@ -186,7 +193,11 @@ PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
     stream >> essential_token;
     stream >> ParamDesc[i].Min;
     stream >> ParamDesc[i].Max;
-    ASSERT_HOST(!stream.fail());
+    if (stream.fail()) {
+      tprintf("Invalid parameter description: %s\n", line);
+      delete[] ParamDesc;
+      return nullptr;
+    }
     ParamDesc[i].Circular = (linear_token[0] == 'c');
     ParamDesc[i].NonEssential = (essential_token[0] != 'e');
     // Min and Max come from the file and can be any float value. Limit them
@@ -223,7 +234,8 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
   char line[kMaxLineSize];
   if (fp->FGets(line, kMaxLineSize) == nullptr ||
       sscanf(line, "%" QUOTED_TOKENSIZE "s %" QUOTED_TOKENSIZE "s %d", sig_token, shape_token,
-             &SampleCount) != 3) {
+             &SampleCount) != 3 ||
+      SampleCount < 0) {
     tprintf("Invalid prototype: %s\n", line);
     return nullptr;
   }
@@ -249,7 +261,6 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
       Proto->Style = PROTOSTYLE::elliptical;
   }
 
-  ASSERT_HOST(SampleCount >= 0);
   Proto->NumSamples = SampleCount;
 
   Proto->Mean.resize(N);

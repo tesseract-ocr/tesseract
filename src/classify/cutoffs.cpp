@@ -74,7 +74,12 @@ bool Classify::ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs) {
     } else {
       ClassId = unicharset.unichar_to_id(Class.c_str());
     }
-    ASSERT_HOST(ClassId >= 0 && ClassId < MAX_NUM_CLASSES);
+    if (ClassId < 0 || ClassId >= MAX_NUM_CLASSES) {
+      // As for the norm protos: an entry for a unichar which the unicharset
+      // does not have is skipped.
+      tprintf("Error: unichar %s in pffmtable file is not in unichar set.\n", Class.c_str());
+      continue;
+    }
     Cutoffs[ClassId] = Cutoff;
   }
   return true;
