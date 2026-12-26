@@ -32,7 +32,7 @@
 #include "helpers.h"
 
 #include <cmath>   // for M_PI
-#include <cstdint> // for INT16_MAX
+#include <cstdint> // for INT16_MAX, int64_t
 #include <mutex>   // for std::mutex
 
 namespace tesseract {
@@ -45,6 +45,11 @@ namespace tesseract {
 // The entries are in binary degrees where a full circle is 256 binary degrees.
 static float cos_table[INT_CHAR_NORM_RANGE];
 static float sin_table[INT_CHAR_NORM_RANGE];
+// Maximum area (in baseline-normalized units) of a blob for which the
+// non-linear normalization is set up: a square of 8 cell heights. Its
+// run-length image costs time and memory in proportion to the area of the
+// blob on every classification, and a blob that big is not a character.
+const int kMaxNonLinearNormArea = 64 * kBlnCellHeight * kBlnCellHeight;
 
 /**----------------------------------------------------------------------------
             Public Code
@@ -144,9 +149,11 @@ void Classify::SetupBLCNDenorms(const TBLOB &blob, bool nonlinear_norm, DENORM *
     box.pad(1, 1);
     // The padded box sizes the edge coordinate arrays, but TBOX is only
     // TDimension (16 bits unless LARGE_IMAGES) wide, so the box of a very
-    // large blob can wrap to a negative or empty size. Use the linear
-    // normalization for such a blob.
-    nonlinear_norm = box.width() > 0 && box.height() > 0;
+    // large blob can wrap to a negative or empty size. The non-linear
+    // normalization also builds a run-length image as big as the box.
+    // Use the linear normalization for such a blob.
+    nonlinear_norm = box.width() > 0 && box.height() > 0 &&
+                     static_cast<int64_t>(box.width()) * box.height() <= kMaxNonLinearNormArea;
   }
   if (nonlinear_norm) {
     std::vector<std::vector<int>> x_coords;
