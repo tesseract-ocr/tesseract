@@ -651,12 +651,15 @@ INT_TEMPLATES_STRUCT::INT_TEMPLATES_STRUCT() : NumClasses(0), NumClassPruners(0)
 
 INT_TEMPLATES_STRUCT::~INT_TEMPLATES_STRUCT() {
   // The counts come from an untrusted file, so never trust them to bound
-  // the loops over the fixed-size arrays.
-  for (unsigned i = 0; i < NumClasses && i < MAX_NUM_CLASSES; i++) {
-    delete Class[i];
+  // the loops over the fixed-size arrays. ReadIntTemplates also stores the
+  // classes and class pruners of old formats by class id, so when it gives up
+  // on a bad file there can be entries at or above the counts; unused entries
+  // are nullptr.
+  for (auto *c : Class) {
+    delete c;
   }
-  for (unsigned i = 0; i < NumClassPruners && i < MAX_NUM_CLASS_PRUNERS; i++) {
-    delete ClassPruners[i];
+  for (auto *p : ClassPruners) {
+    delete p;
   }
 }
 
@@ -697,20 +700,28 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
   /* first read the high level template struct */
   Templates = new INT_TEMPLATES_STRUCT;
   // Read Templates in parts for 64 bit compatibility.
+  // A short read leaves the destination with whatever it held before, so a
+  // component that ends early is rejected instead of being used half-filled.
   uint32_t unicharset_size;
   if (fp->FReadEndian(&unicharset_size, sizeof(unicharset_size), 1) != 1) {
     tprintf("Bad read of inttemp!\n");
+    delete Templates;
+    return nullptr;
   }
   int32_t version_id = 0;
   if (fp->FReadEndian(&version_id, sizeof(version_id), 1) != 1 ||
       fp->FReadEndian(&Templates->NumClassPruners, sizeof(Templates->NumClassPruners), 1) != 1) {
     tprintf("Bad read of inttemp!\n");
+    delete Templates;
+    return nullptr;
   }
   if (version_id < 0) {
     // This file has a version id!
     version_id = -version_id;
     if (fp->FReadEndian(&Templates->NumClasses, sizeof(Templates->NumClasses), 1) != 1) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
   } else {
     Templates->NumClasses = version_id;
@@ -751,10 +762,14 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     std::vector<int16_t> IndexFor(MAX_NUM_CLASSES);
     if (fp->FReadEndian(&IndexFor[0], sizeof(IndexFor[0]), unicharset_size) != unicharset_size) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
     if (fp->FReadEndian(&ClassIdFor[0], sizeof(ClassIdFor[0]), Templates->NumClasses) !=
         Templates->NumClasses) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
     // Each class id indexes Class[] and (divided by CLASSES_PER_CP)
     // ClassPruners[]. A negative id does not raise max_class_id and therefore
@@ -788,6 +803,12 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     Pruner = new CLASS_PRUNER_STRUCT;
     if (fp->FReadEndian(Pruner, sizeof(Pruner->p[0][0][0][0]), kNumBuckets) != kNumBuckets) {
       tprintf("Bad read of inttemp!\n");
+      delete Pruner;
+      for (unsigned k = 0; k < i; k++) {
+        delete TempClassPruner[k];
+      }
+      delete Templates;
+      return nullptr;
     }
     if (version_id < 2) {
       TempClassPruner[i] = Pruner;
@@ -875,6 +896,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
         fp->FRead(&Class->NumProtoSets, sizeof(Class->NumProtoSets), 1) != 1 ||
         fp->FRead(&Class->NumConfigs, sizeof(Class->NumConfigs), 1) != 1) {
       tprintf("Bad read of inttemp!\n");
+      delete Class;
+      delete Templates;
+      return nullptr;
     }
     if (version_id == 0) {
       // Only version 0 writes 5 pointless pointers to the file.
@@ -882,6 +906,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
         int32_t junk;
         if (fp->FRead(&junk, sizeof(junk), 1) != 1) {
           tprintf("Bad read of inttemp!\n");
+          delete Class;
+          delete Templates;
+          return nullptr;
         }
       }
     }
@@ -907,6 +934,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     }
     if (fp->FReadEndian(Class->ConfigLengths.data(), sizeof(uint16_t), num_configs) != num_configs) {
       tprintf("Bad read of inttemp!\n");
+      delete Class;
+      delete Templates;
+      return nullptr;
     }
     if (version_id < 2) {
       ClassForClassId(Templates, ClassIdFor[i]) = Class;
@@ -921,6 +951,8 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
       if (fp->FRead(&Class->ProtoLengths[0], sizeof(uint8_t), MaxNumIntProtosIn(Class)) !=
           static_cast<size_t>(MaxNumIntProtosIn(Class))) {
         tprintf("Bad read of inttemp!\n");
+        delete Templates;
+        return nullptr;
       }
     }
 
@@ -931,6 +963,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
       if (fp->FReadEndian(&ProtoSet->ProtoPruner, sizeof(ProtoSet->ProtoPruner[0][0][0]),
                           num_buckets) != num_buckets) {
         tprintf("Bad read of inttemp!\n");
+        delete ProtoSet;
+        delete Templates;
+        return nullptr;
       }
       for (x = 0; x < PROTOS_PER_PROTO_SET; x++) {
         if (fp->FRead(&ProtoSet->Protos[x].A, sizeof(ProtoSet->Protos[x].A), 1) != 1 ||
@@ -938,19 +973,27 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
             fp->FRead(&ProtoSet->Protos[x].C, sizeof(ProtoSet->Protos[x].C), 1) != 1 ||
             fp->FRead(&ProtoSet->Protos[x].Angle, sizeof(ProtoSet->Protos[x].Angle), 1) != 1) {
           tprintf("Bad read of inttemp!\n");
+          delete ProtoSet;
+          delete Templates;
+          return nullptr;
         }
         if (fp->FReadEndian(ProtoSet->Protos[x].Configs.data(),
                             sizeof(ProtoSet->Protos[x].Configs[0]), WerdsPerConfigVec) !=
             WerdsPerConfigVec) {
           tprintf("Bad read of inttemp!\n");
+          delete ProtoSet;
+          delete Templates;
+          return nullptr;
         }
       }
       Class->ProtoSets[j] = ProtoSet;
     }
     if (version_id < 4) {
       Class->font_set_id = -1;
-    } else {
-      fp->FReadEndian(&Class->font_set_id, sizeof(Class->font_set_id), 1);
+    } else if (fp->FReadEndian(&Class->font_set_id, sizeof(Class->font_set_id), 1) != 1) {
+      tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
   }
 

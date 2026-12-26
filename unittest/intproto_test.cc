@@ -149,10 +149,13 @@ std::vector<char> MakeLegacyInttemp(int32_t version_id, uint32_t num_classes,
   uint16_t num_protos = 0;
   uint8_t num_proto_sets = 0;
   uint8_t num_configs = 0;
+  // Before version 3 each class has 32 config lengths (OLD_MAX_NUM_CONFIGS).
+  const uint16_t config_lengths[32] = {};
   for (uint32_t c = 0; c < num_classes && c < MAX_NUM_CLASSES; ++c) {
     append(&num_protos, sizeof(num_protos));
     append(&num_proto_sets, sizeof(num_proto_sets));
     append(&num_configs, sizeof(num_configs));
+    append(config_lengths, sizeof(config_lengths));
   }
   return data;
 }
@@ -325,6 +328,27 @@ TEST_F(IntprotoTest, RejectsNonContiguousClassIds) {
   EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 4})));
   EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 2})));
   ExpectInitFails(MakeLegacyInttemp(-1, 1, 2, {2}));
+}
+
+// A component which ends early must be rejected: the memory which a short
+// read should have filled is not initialized. Nothing follows the classes in
+// version 3, so only the short read itself tells there.
+TEST_F(IntprotoTest, RejectsTruncatedInttemp) {
+  for (const auto &complete : {MakeInttempWithProtos(1, 1), MakeInttempWithFontSet(2, 0, 2)}) {
+    ASSERT_TRUE(ReadsInttemp(complete));
+    const size_t pruner_begin = 4 * sizeof(uint32_t);
+    const size_t pruner_end = pruner_begin + sizeof(CLASS_PRUNER_STRUCT);
+    std::vector<char> inttemp = complete;
+    for (size_t size = complete.size() - 1; size > 0; --size) {
+      inttemp.resize(size);
+      EXPECT_FALSE(ReadsInttemp(inttemp)) << "size " << size << " of " << complete.size();
+      // The class pruner is large and uniform: a cut every 1000 bytes is
+      // enough there, every cut elsewhere.
+      if (size > pruner_begin + 1000 && size <= pruner_end) {
+        size -= 999;
+      }
+    }
+  }
 }
 
 } // namespace
