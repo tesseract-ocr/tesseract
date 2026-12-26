@@ -50,6 +50,27 @@ TEST_F(STATSTest, InitStats) {
   EXPECT_EQ(0, stats.pile_count(2));
 }
 
+// Tests that a default constructed STATS gets its buckets from set_range
+// even if the new range has a single bucket, like the empty range.
+TEST_F(STATSTest, SetRangeSingleBucket) {
+  STATS stats;
+  EXPECT_TRUE(stats.set_range(5, 5));
+  stats.add(5, 3);
+  EXPECT_EQ(3, stats.get_total());
+  EXPECT_EQ(5, stats.mode());
+  EXPECT_EQ(3, stats.pile_count(5));
+}
+
+// Tests the cluster function on a histogram with a single bucket.
+TEST_F(STATSTest, ClusterSingleBucket) {
+  STATS stats(0, 0);
+  stats.add(0, 4);
+  STATS clusters[3];
+  EXPECT_EQ(1, stats.cluster(1.0f, 0.5f, 2.0f, 2, clusters));
+  EXPECT_EQ(4, clusters[0].get_total());
+  EXPECT_EQ(4, clusters[1].get_total());
+}
+
 // Tests the top_n_modes function.
 TEST_F(STATSTest, TopNModes) {
   std::vector<tesseract::KDPairInc<float, int> > modes;

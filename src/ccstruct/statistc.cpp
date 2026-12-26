@@ -61,7 +61,7 @@ bool STATS::set_range(int32_t min_bucket_value, int32_t max_bucket_value) {
   if (max_bucket_value < min_bucket_value) {
     return false;
   }
-  if (rangemax_ - rangemin_ != max_bucket_value - min_bucket_value) {
+  if (buckets_ == nullptr || rangemax_ - rangemin_ != max_bucket_value - min_bucket_value) {
     delete[] buckets_;
     buckets_ = new int32_t[1 + max_bucket_value - min_bucket_value];
   }
