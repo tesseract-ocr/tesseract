@@ -87,6 +87,31 @@ TEST(UnicharsetLoadTest, AcceptsMaximumCount) {
   EXPECT_EQ(unicharset.size(), static_cast<size_t>(MAX_NUM_CLASSES));
 }
 
+// An other_case or mirror id outside [0, size) must not be stored as is:
+// the recogniser indexes unichars with it (SizesDistinct, mirroring of
+// unichar ids), so on unpatched code a negative id from a model's
+// unicharset reads out of bounds. Like an id >= size, it falls back to the
+// unichar itself. A valid id in range must still be kept.
+TEST(UnicharsetLoadTest, ReplacesOutOfRangeOtherCaseAndMirror) {
+  const char *text =
+      "4\n"
+      "a 3 0,255,0,255,0,0,0,0,0,0 Latin -100000000 0 -2 a\n"
+      "b 3 0,255,0,255,0,0,0,0,0,0 Latin 4 0 7 b\n"
+      "c 3 0,255,0,255,0,0,0,0,0,0 Latin 3 0 1 c\n"
+      "d 3 0,255,0,255,0,0,0,0,0,0 Latin 2 0 0 d\n";
+  UNICHARSET unicharset;
+  ASSERT_TRUE(LoadUnicharset(text, &unicharset));
+  ASSERT_EQ(unicharset.size(), 4u);
+  EXPECT_EQ(unicharset.get_other_case(0), 0);
+  EXPECT_EQ(unicharset.get_mirror(0), 0);
+  EXPECT_EQ(unicharset.get_other_case(1), 1);
+  EXPECT_EQ(unicharset.get_mirror(1), 1);
+  EXPECT_EQ(unicharset.get_other_case(2), 3);
+  EXPECT_EQ(unicharset.get_mirror(2), 1);
+  EXPECT_EQ(unicharset.get_other_case(3), 2);
+  EXPECT_EQ(unicharset.get_mirror(3), 0);
+}
+
 // A valid unicharset must still be accepted.
 TEST(UnicharsetLoadTest, AcceptsValidUnicharset) {
   const char *text = "3\nA 0 Latin\nB 0 Latin\nC 0 Latin\n";

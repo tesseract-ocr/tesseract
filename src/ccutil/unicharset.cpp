@@ -934,8 +934,12 @@ bool UNICHARSET::load_via_fgets(
     this->set_bearing_stats(id, bearing, bearing_sd);
     this->set_advance_stats(id, advance, advance_sd);
     this->set_direction(id, static_cast<UNICHARSET::Direction>(direction));
-    this->set_other_case(id, (other_case < unicharset_size) ? other_case : id);
-    this->set_mirror(id, (mirror < unicharset_size) ? mirror : id);
+    // other_case and mirror are stored as read and used as indices into
+    // unichars by the recogniser, so an id outside [0, unicharset_size)
+    // (including a negative one) falls back to the unichar itself.
+    this->set_other_case(
+        id, (other_case >= 0 && other_case < unicharset_size) ? other_case : id);
+    this->set_mirror(id, (mirror >= 0 && mirror < unicharset_size) ? mirror : id);
     this->set_normed(id, normed[0] != '\0' ? normed : unichar);
   }
   post_load_setup();
