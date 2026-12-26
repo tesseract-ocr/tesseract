@@ -2105,12 +2105,12 @@ bool Tesseract::check_debug_pt(WERD_RES *word, int location) {
 #ifndef DISABLED_LEGACY_ENGINE
 static void find_modal_font( // good chars in word
     STATS *fonts,            // font stats
-    int16_t *font_out,       // output font
+    int32_t *font_out,       // output font
     int8_t *font_count       // output count
 ) {
   if (fonts->get_total() > 0) {
     // font index
-    int16_t font = static_cast<int16_t>(fonts->mode());
+    int32_t font = fonts->mode();
     *font_out = font;
     // pile count
     int32_t count = fonts->pile_count(font);
@@ -2174,7 +2174,7 @@ void Tesseract::set_word_fonts(WERD_RES *word) {
   }
   // Find the top and 2nd choice for the word.
   int score1 = 0, score2 = 0;
-  int16_t font_id1 = -1, font_id2 = -1;
+  int font_id1 = -1, font_id2 = -1;
   for (int f = 0; f < fontinfo_size; ++f) {
     if (tessedit_debug_fonts && font_total_score[f] > 0) {
       tprintf("Font %s, total score = %d\n", fontinfo_table_.at(f).name, font_total_score[f]);
@@ -2231,7 +2231,7 @@ void Tesseract::font_recognition_pass(PAGE_RES *page_res) {
       doc_fonts.add(word->fontinfo2->universal_id, word->fontinfo_id2_count);
     }
   }
-  int16_t doc_font;      // modal font
+  int32_t doc_font;      // modal font
   int8_t doc_font_count; // modal font
   find_modal_font(&doc_fonts, &doc_font, &doc_font_count);
   if (doc_font_count == 0) {

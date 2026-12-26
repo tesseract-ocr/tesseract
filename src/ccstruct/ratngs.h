@@ -88,10 +88,10 @@ public:
   float certainty() const {
     return certainty_;
   }
-  int16_t fontinfo_id() const {
+  int32_t fontinfo_id() const {
     return fontinfo_id_;
   }
-  int16_t fontinfo_id2() const {
+  int32_t fontinfo_id2() const {
     return fontinfo_id2_;
   }
 #ifndef DISABLED_LEGACY_ENGINE
@@ -201,8 +201,8 @@ private:
   // Fonts and scores. Allowed to be empty.
   std::vector<ScoredFont> fonts_;
 #endif                   // ndef DISABLED_LEGACY_ENGINE
-  int16_t fontinfo_id_;  // char font information
-  int16_t fontinfo_id2_; // 2nd choice font information
+  int32_t fontinfo_id_;  // char font information
+  int32_t fontinfo_id2_; // 2nd choice font information
   // Rating is the classifier distance weighted by the length of the outline
   // in the blob. In terms of probability, classifier distance is -klog p such
   // that the resulting distance is in the range [0, 1] and then
