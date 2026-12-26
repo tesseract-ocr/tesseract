@@ -1533,8 +1533,7 @@ bool TableFinder::BelongToOneTable(const TBOX &box1, const TBOX &box2) {
 //     table caption
 void TableFinder::AdjustTableBoundaries() {
   // Iterate the table regions in the grid
-  ColSegment_CLIST adjusted_tables;
-  ColSegment_C_IT it(&adjusted_tables);
+  std::vector<TBOX> adjusted_tables;
   ColSegmentGridSearch gsearch(&table_grid_);
   gsearch.StartFullSearch();
   ColSegment *table = nullptr;
@@ -1546,9 +1545,20 @@ void TableFinder::AdjustTableBoundaries() {
     // modified box back to the grid. Instead move it to a list and
     // and remove it from the grid. The list is moved later back to the grid.
     if (!grown_box.null_box()) {
-      auto *col = new ColSegment();
-      col->InsertBox(grown_box);
-      it.add_after_then_move(col);
+      // Regions crossed by the same ruling lines all grow to the same box.
+      // GridMergeTableRegions merges overlapping regions anyway, so unite
+      // them here: inserting many copies of one large box into the grid and
+      // removing them again costs time quadratic in their number.
+      for (size_t i = 0; i < adjusted_tables.size();) {
+        if (adjusted_tables[i].overlap(grown_box)) {
+          grown_box += adjusted_tables[i];
+          adjusted_tables.erase(adjusted_tables.begin() + i);
+          i = 0; // The union may now overlap a box that was already checked.
+        } else {
+          ++i;
+        }
+      }
+      adjusted_tables.push_back(grown_box);
     }
     gsearch.RemoveBBox();
     delete table;
@@ -1557,10 +1567,10 @@ void TableFinder::AdjustTableBoundaries() {
   // TODO(nbeato): table_grid_ should already be empty. The above loop
   // removed everything. Maybe just assert it is empty?
   table_grid_.Clear();
-  it.move_to_first();
   // move back final tables to table_grid_
-  for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
-    ColSegment *seg = it.extract();
+  for (const auto &box : adjusted_tables) {
+    auto *seg = new ColSegment();
+    seg->InsertBox(box);
     table_grid_.InsertBBox(true, true, seg);
   }
 }
