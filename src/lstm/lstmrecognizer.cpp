@@ -404,7 +404,8 @@ void LSTMRecognizer::OutputStats(const NetworkIO &outputs, float *min_output, fl
   STATS stats(0, kOutputScale);
   for (int t = 0; t < outputs.Width(); ++t) {
     int best_label = outputs.BestLabel(t, nullptr);
-    if (best_label != null_char_) {
+    // There is no best label (-1) if all outputs are NaN.
+    if (best_label >= 0 && best_label != null_char_) {
       float best_output = outputs.f(t)[best_label];
       stats.add(static_cast<int>(kOutputScale * best_output), 1);
     }
@@ -663,7 +664,7 @@ void LSTMRecognizer::LabelsViaSimpleText(const NetworkIO &output, std::vector<in
   for (int t = 0; t < width; ++t) {
     float score = 0.0f;
     const int label = output.BestLabel(t, &score);
-    if (label != null_char_) {
+    if (label >= 0 && label != null_char_) {
       labels->push_back(label);
       xcoords->push_back(t);
     }

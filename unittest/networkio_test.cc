@@ -12,6 +12,7 @@
 #include "networkio.h"
 #include "helpers.h" // for TRand
 #include "include_gunit.h"
+#include "lstmrecognizer.h"
 #include "stridemap.h"
 
 #include <cstdint>
@@ -19,6 +20,8 @@
 #ifdef INCLUDE_TENSORFLOW
 #  include <tensorflow/compiler/xla/array2d.h> // for xla::Array2D
 #endif
+
+#include <limits> // for std::numeric_limits
 
 namespace tesseract {
 
@@ -253,6 +256,28 @@ TEST_F(NetworkioTest, MaxpoolInt8) {
       }
     }
   }
+}
+
+// Tests that a timestep with nothing but NaN has no best label, and that
+// OutputStats ignores it instead of using -1 as an index into the outputs.
+TEST_F(NetworkioTest, NoBestLabelForNaN) {
+  const int kWidth = 3;
+  const int kNumFeatures = 4;
+  NetworkIO nio;
+  nio.Resize2d(false, kWidth, kNumFeatures);
+  for (int t = 0; t < kWidth; ++t) {
+    for (int i = 0; i < kNumFeatures; ++i) {
+      nio.f(t)[i] = std::numeric_limits<float>::quiet_NaN();
+    }
+    EXPECT_EQ(nio.BestLabel(t, nullptr), -1);
+  }
+  LSTMRecognizer recognizer;
+  float min_output, mean_output, sd;
+  recognizer.OutputStats(nio, &min_output, &mean_output, &sd);
+  // The result is the same as for an output of all nulls.
+  EXPECT_EQ(min_output, 0.0f);
+  EXPECT_EQ(mean_output, 0.0f);
+  EXPECT_EQ(sd, 1.0f);
 }
 
 } // namespace tesseract
