@@ -172,6 +172,34 @@ TEST(UnicharsetTest, TruncatedUtf8) {
   EXPECT_EQ(lengths[1], 1);
 }
 
+TEST(UnicharsetTest, AmbiguousSegmentation) {
+  // This test verifies that encoding a string which cannot be encoded
+  // completely finishes quickly even if its encodable prefix can be split
+  // into unichars in very many ways (here over 10^12 ways with 'a' and 'aa').
+  UNICHARSET u;
+  u.unichar_insert("a");
+  // The encodable bigram has to be forced in, as in MultibyteBigrams above.
+  u.unichar_insert("aa", OldUncleanUnichars::kTrue);
+  EXPECT_EQ(u.size(), 5);
+  std::string str = std::string(60, 'a') + "b";
+  std::vector<int> labels;
+  std::vector<char> lengths;
+  unsigned encoded_length;
+  EXPECT_FALSE(u.encode_string(str.c_str(), true, &labels, &lengths, &encoded_length));
+  EXPECT_EQ(encoded_length, 60u);
+  // The result is still the first one found, which uses the shortest matches.
+  EXPECT_THAT(labels, ElementsAreArray(std::vector<int>(60, 3)));
+  EXPECT_THAT(lengths, ElementsAreArray(std::vector<char>(60, 1)));
+  // Without give_up_on_failure the rest of the string is encoded too.
+  str += "aa";
+  EXPECT_FALSE(u.encode_string(str.c_str(), false, &labels, &lengths, &encoded_length));
+  EXPECT_EQ(encoded_length, str.size());
+  EXPECT_EQ(labels.size(), 63u);
+  EXPECT_EQ(labels[60], INVALID_UNICHAR_ID);
+  EXPECT_EQ(labels[61], 3);
+  EXPECT_EQ(labels[62], 3);
+}
+
 TEST(UnicharsetTest, OldStyle) {
   // This test verifies an old unicharset that contains fi/fl ligatures loads
   // and keeps all the entries.

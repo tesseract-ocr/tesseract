@@ -265,9 +265,11 @@ bool UNICHARSET::encode_string(const char *str, bool give_up_on_failure,
   auto str_length = strlen(str);
   unsigned str_pos = 0;
   bool perfect = true;
+  // Positions in str from which the recursive search has already been run.
+  std::vector<bool> tried(str_length);
   while (str_pos < str_length) {
     encode_string(str, str_pos, str_length, &working_encoding, &working_lengths,
-                  &str_pos, encoding, &best_lengths);
+                  &str_pos, encoding, &best_lengths, &tried);
     if (str_pos < str_length) {
       // This is a non-match. Skip one utf-8 character.
       perfect = false;
@@ -502,14 +504,16 @@ bool UNICHARSET::SizesDistinct(UNICHAR_ID id1, UNICHAR_ID id2) const {
 // It does this by depth-first tail recursion on increasing length matches
 // to the UNICHARSET, saving the first encountered result that encodes the
 // maximum total length of str. It stops on a failure to encode to make
-// the overall process of encoding a partially failed string more efficient.
+// the overall process of encoding a partially failed string more efficient,
+// and never searches the same position of str twice.
 // See unicharset.h for definition of the args.
 void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
                                std::vector<UNICHAR_ID> *encoding,
                                std::vector<char> *lengths,
                                unsigned *best_total_length,
                                std::vector<UNICHAR_ID> *best_encoding,
-                               std::vector<char> *best_lengths) const {
+                               std::vector<char> *best_lengths,
+                               std::vector<bool> *tried) const {
   if (str_index > static_cast<int>(*best_total_length)) {
     // This is the best result so far.
     *best_total_length = str_index;
@@ -521,6 +525,16 @@ void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
   if (str_index == str_length) {
     return;
   }
+  // How far the rest of str can be encoded does not depend on how str_index
+  // was reached, and only the first encoding of a given length is kept, so a
+  // second search from the same position cannot improve the result. Without
+  // this check a string that fails to encode costs one search per way of
+  // splitting its encodable prefix, which is exponential in its length when
+  // the unicharset contains e.g. both 'a' and 'aa'.
+  if ((*tried)[str_index]) {
+    return;
+  }
+  (*tried)[str_index] = true;
   int encoding_index = encoding->size();
   // Find the length of the first matching unicharset member.
   int length = ids.minmatch(str + str_index);
@@ -534,7 +548,7 @@ void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
       encoding->push_back(id);
       lengths->push_back(length);
       encode_string(str, str_index + length, str_length, encoding, lengths,
-                    best_total_length, best_encoding, best_lengths);
+                    best_total_length, best_encoding, best_lengths, tried);
       if (static_cast<int>(*best_total_length) == str_length) {
         return; // Tail recursion success!
       }
