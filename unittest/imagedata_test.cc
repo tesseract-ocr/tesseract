@@ -161,6 +161,36 @@ TEST_F(ImagedataTest, KeepsPixUntilSerialized) {
   expected.destroy();
 }
 
+// A very low image must not be scaled to the target height when that gives
+// a line which is far too wide.
+TEST_F(ImagedataTest, PreScaleRefusesTooWideResult) {
+  const int kTargetHeight = 36;
+  const int kMaxHeight = 48;
+  ImageData low_image;
+  low_image.SetPix(pixCreate(24000, 1, 1));
+  float scale = 0.0f;
+  int width = 0;
+  int height = 0;
+  Image pix = low_image.PreScale(kTargetHeight, kMaxHeight, &scale, &width, &height, nullptr);
+  EXPECT_TRUE(pix == nullptr);
+  pix.destroy();
+  // A normal line and a low line which is not too wide are still scaled.
+  ImageData line_image;
+  line_image.SetPix(pixCreate(3000, 12, 1));
+  pix = line_image.PreScale(kTargetHeight, kMaxHeight, &scale, &width, &height, nullptr);
+  ASSERT_NE(pix, nullptr);
+  EXPECT_EQ(width, 9000);
+  EXPECT_EQ(height, kTargetHeight);
+  EXPECT_FLOAT_EQ(scale, 3.0f);
+  pix.destroy();
+  ImageData small_image;
+  small_image.SetPix(pixCreate(3000, 1, 1));
+  pix = small_image.PreScale(kTargetHeight, kMaxHeight, &scale, &width, &height, nullptr);
+  ASSERT_NE(pix, nullptr);
+  EXPECT_EQ(width, 3000 * kTargetHeight);
+  pix.destroy();
+}
+
 TEST_F(ImagedataTest, CachesMultiDocs) {
   // This test verifies that DocumentCache works to store multiple DocumentData
   // and the two caching strategies read images in the right order.
