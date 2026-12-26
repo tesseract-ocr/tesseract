@@ -663,14 +663,22 @@ static int Main() {
             std::string fontname_for_file = tesseract::StringReplace(font_used, " ", "_");
             snprintf(tiff_name, 1024, "%s.%s.tif", FLAGS_outputbase.c_str(),
                      fontname_for_file.c_str());
-            pixWriteTiff(tiff_name, binary, IFF_TIFF_G4, "w");
+            if (pixWriteTiff(tiff_name, binary, IFF_TIFF_G4, "w") != 0) {
+              tprintf("ERROR: Failed to write page %d to file %s\n", im, tiff_name);
+              binary.destroy();
+              return EXIT_FAILURE;
+            }
             tprintf("Rendered page %d to file %s\n", im, tiff_name);
           } else {
             font_names.push_back(font_used);
           }
         } else {
           snprintf(tiff_name, 1024, "%s.tif", FLAGS_outputbase.c_str());
-          pixWriteTiff(tiff_name, binary, IFF_TIFF_G4, im == 0 ? "w" : "a");
+          if (pixWriteTiff(tiff_name, binary, IFF_TIFF_G4, im == 0 ? "w" : "a") != 0) {
+            tprintf("ERROR: Failed to write page %d to file %s\n", im, tiff_name);
+            binary.destroy();
+            return EXIT_FAILURE;
+          }
           tprintf("Rendered page %d to file %s\n", im, tiff_name);
         }
         // Make individual glyphs
