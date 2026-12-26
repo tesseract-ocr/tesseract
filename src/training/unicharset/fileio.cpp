@@ -28,7 +28,6 @@
 #include <cstdlib>
 #include <string>
 
-#include "errcode.h"
 #include "fileio.h"
 #include "host.h" // includes windows.h for BOOL, ...
 #include "tprintf.h"
@@ -42,23 +41,17 @@ FILE *File::Open(const std::string &filename, const std::string &mode) {
   return fopen(filename.c_str(), mode.c_str());
 }
 
-FILE *File::OpenOrDie(const std::string &filename, const std::string &mode) {
-  FILE *stream = fopen(filename.c_str(), mode.c_str());
-  if (stream == nullptr) {
-    tprintf("Unable to open '%s' in mode '%s': %s\n", filename.c_str(), mode.c_str(),
-            strerror(errno));
-  }
-  return stream;
-}
-
 void File::WriteStringToFileOrDie(const std::string &str, const std::string &filename) {
   FILE *stream = fopen(filename.c_str(), "wb");
   if (stream == nullptr) {
     tprintf("Unable to open '%s' for writing: %s\n", filename.c_str(), strerror(errno));
-    return;
+    exit(EXIT_FAILURE);
   }
-  fputs(str.c_str(), stream);
-  ASSERT_HOST(fclose(stream) == 0);
+  const bool write_ok = fputs(str.c_str(), stream) != EOF;
+  if (fclose(stream) != 0 || !write_ok) {
+    tprintf("Unable to write '%s': %s\n", filename.c_str(), strerror(errno));
+    exit(EXIT_FAILURE);
+  }
 }
 
 bool File::Readable(const std::string &filename) {
@@ -93,7 +86,7 @@ bool File::Delete(const char *pathname) {
   const int status = _unlink(pathname);
 #endif
   if (status != 0) {
-    tprintf("ERROR: Unable to delete file '%s$: %s\n", pathname, strerror(errno));
+    tprintf("ERROR: Unable to delete file '%s': %s\n", pathname, strerror(errno));
     return false;
   }
   return true;

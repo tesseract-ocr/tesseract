@@ -783,15 +783,8 @@ int LSTMTrainer::ReduceLayerLearningRates(TFloat factor, int num_samples,
         // Train again on the same sample, again holding back the updates.
         layer_trainer.TrainOnLine(trainingdata, true);
         // Count the sign changes in the updates in layer vs in copy_trainer.
-        float before_bad = bad_sums[ww][i];
-        float before_ok = ok_sums[ww][i];
         layer->CountAlternators(*copy_trainer.GetLayer(layers[i]),
                                 &ok_sums[ww][i], &bad_sums[ww][i]);
-        float bad_frac =
-            bad_sums[ww][i] + ok_sums[ww][i] - before_bad - before_ok;
-        if (bad_frac > 0.0f) {
-          bad_frac = (bad_sums[ww][i] - before_bad) / bad_frac;
-        }
       }
     }
     ++iteration;
@@ -805,8 +798,9 @@ int LSTMTrainer::ReduceLayerLearningRates(TFloat factor, int num_samples,
     float lr = GetLayerLearningRate(layers[i]);
     TFloat total_down = bad_sums[LR_DOWN][i] + ok_sums[LR_DOWN][i];
     TFloat total_same = bad_sums[LR_SAME][i] + ok_sums[LR_SAME][i];
-    TFloat frac_down = bad_sums[LR_DOWN][i] / total_down;
-    TFloat frac_same = bad_sums[LR_SAME][i] / total_same;
+    // The totals are zero if no sample could be used for training.
+    TFloat frac_down = total_down > 0 ? bad_sums[LR_DOWN][i] / total_down : 0;
+    TFloat frac_same = total_same > 0 ? bad_sums[LR_SAME][i] / total_same : 0;
     tprintf("Layer %d=%s: lr %g->%g%%, lr %g->%g%%", i, layer->name().c_str(),
             lr * factor, 100.0 * frac_down, lr, 100.0 * frac_same);
     if (frac_down < frac_same * kImprovementFraction) {
