@@ -1289,7 +1289,8 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
     pixDestroy(&page_pix);
   }
 
-  if (failed && retry_config != nullptr && retry_config[0] != '\0') {
+  if (failed && retry_config != nullptr && retry_config[0] != '\0' &&
+      !monitor.deadline_exceeded()) {
     // Save current config variables before switching modes.
     ParamsBackup old_vars;
     ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, tesseract_->params(), &old_vars);
