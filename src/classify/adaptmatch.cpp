@@ -565,6 +565,17 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
       }
     }
 
+    // Without a shape table the classes of inttemp are unichar ids, which
+    // the class pruner passes to the unicharset without any further check,
+    // so reject a corrupt or malicious model whose inttemp has more classes
+    // than the unicharset has characters.
+    if (shape_table_ == nullptr && PreTrainedTemplates->NumClasses > unicharset.size()) {
+      tprintf("Error: inttemp has %u classes, but the unicharset has only %zu "
+              "characters, cannot initialize the legacy engine.\n",
+              PreTrainedTemplates->NumClasses, unicharset.size());
+      return false;
+    }
+
     ASSERT_HOST(mgr->GetComponent(TESSDATA_PFFMTABLE, &fp));
     if (!ReadNewCutoffs(&fp, CharNormCutoffs)) {
       tprintf("Error: invalid pffmtable component in traineddata, "

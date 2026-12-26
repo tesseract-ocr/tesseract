@@ -384,6 +384,15 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
     delete Templates;
     return nullptr;
   }
+  // The classes of adapted templates are unichar ids, which index the
+  // unicharset without any further check.
+  if (Templates->Templates->NumClasses > unicharset.size()) {
+    tprintf("Error: adapted templates have %u classes, but the unicharset has only %zu "
+            "characters\n",
+            Templates->Templates->NumClasses, unicharset.size());
+    delete Templates;
+    return nullptr;
+  }
 
   // then read in the adaptive info for each class
   for (unsigned i = 0; i < (Templates->Templates)->NumClasses; i++) {
