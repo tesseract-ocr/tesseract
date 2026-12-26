@@ -79,10 +79,7 @@ int Dawg::check_for_words(const char *filename, const UNICHARSET &unicharset,
   UNICHAR_ID wildcard = unicharset.unichar_to_id(kWildcard);
 
   word_file = fopen(filename, "r");
-  if (word_file == nullptr) {
-    tprintf("Error: Could not open file %s\n", filename);
-    ASSERT_HOST(word_file);
-  }
+  ASSERT_HOST_MSG(word_file != nullptr, "Error: Could not open file %s\n", filename);
 
   while (fgets(string, CHARS_PER_LINE, word_file) != nullptr) {
     chomp_string(string); // remove newline
