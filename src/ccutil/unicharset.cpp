@@ -751,7 +751,9 @@ bool UNICHARSET::save_to_string(std::string &str) const {
     } else {
       std::ostringstream stream;
       stream.imbue(std::locale::classic());
-      stream << this->id_to_unichar(id) << ' ' << properties << ' '
+      // The properties are hexadecimal, see load_via_fgets.
+      stream << this->id_to_unichar(id) << ' ' << std::hex << properties
+             << std::dec << ' '
              << min_bottom << ',' << max_bottom << ',' << min_top << ','
              << max_top << ',' << width << ',' << width_sd << ',' << bearing
              << ',' << bearing_sd << ',' << advance << ',' << advance_sd << ' '
