@@ -393,11 +393,12 @@ void compute_page_skew(    // get average gradient
     }
   }
   row_count = row_index;
-  row_index = static_cast<int32_t>(row_count * textord_skew_ile);
+  // textord_skew_ile is not limited to [0, 1), so clip to get a valid index.
+  const double skew_pos = row_count * textord_skew_ile;
+  row_index = skew_pos >= 0.0 ? static_cast<int32_t>(std::min(skew_pos, row_count - 1.0)) : 0;
   gradients.resize(row_count);
   std::nth_element(gradients.begin(), gradients.begin() + row_index, gradients.end());
   page_m = gradients[row_index];
-  row_index = static_cast<int32_t>(row_count * textord_skew_ile);
   errors.resize(row_count);
   std::nth_element(errors.begin(), errors.begin() + row_index, errors.end());
   page_err = errors[row_index];
