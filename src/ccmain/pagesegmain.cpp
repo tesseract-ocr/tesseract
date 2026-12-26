@@ -240,10 +240,14 @@ int Tesseract::AutoPageSeg(PageSegMode pageseg_mode, BLOCK_LIST *blocks, TO_BLOC
       finder->SetEquationDetect(equ_detect_);
     }
 #endif // ndef DISABLED_LEGACY_ENGINE
+    // Column-by-column OCR uses a separate coordinate system for each crop.
+    // Only keep grids from whole-page segmentation.
+    auto *page_tables = textord_tablefind_recognize_tables && column_orientations_ == nullptr
+                            ? &tables
+                            : nullptr;
     result = finder->FindBlocks(pageseg_mode, to_block,
                                 photomask_pix, pix_thresholds_, pix_grey_, &pixa_debug_,
-                                &found_blocks, diacritic_blobs, to_blocks,
-                                textord_tablefind_recognize_tables ? &tables : nullptr);
+                                &found_blocks, diacritic_blobs, to_blocks, page_tables);
     if (result >= 0) {
       finder->GetDeskewVectors(&deskew_, &reskew_);
       tables_ = std::move(tables);

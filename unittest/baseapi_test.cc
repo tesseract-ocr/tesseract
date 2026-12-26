@@ -62,6 +62,9 @@ public:
   bool recognition_done() const {
     return recognition_done_;
   }
+  int auto_columns_used() const {
+    return tesseract_->auto_columns_used();
+  }
 };
 
 std::string GetCleanedTextResult(tesseract::TessBaseAPI *tess, Image pix) {
@@ -145,6 +148,16 @@ TEST_F(TesseractTest, TableCells) {
   EXPECT_FALSE(api.GetTableCellBoundingBox(0, -1, 0, &left, &top, &right, &bottom));
   EXPECT_FALSE(api.GetTableCellBoundingBox(0, 0, columns, &left, &top, &right, &bottom));
 
+  // Missing output pointers must fail without touching the supplied outputs.
+  columns = -1;
+  EXPECT_FALSE(api.GetTableSize(0, nullptr, &columns));
+  EXPECT_EQ(-1, columns);
+  left = top = right = -1;
+  EXPECT_FALSE(api.GetTableCellBoundingBox(0, 0, 0, &left, &top, &right, nullptr));
+  EXPECT_EQ(-1, left);
+  EXPECT_EQ(-1, top);
+  EXPECT_EQ(-1, right);
+
   TessBaseAPI other;
   other.InitForAnalysePage();
   bool enabled;
@@ -155,6 +168,34 @@ TEST_F(TesseractTest, TableCells) {
   api.SetRectangle(0, 0, 80, 80);
   EXPECT_EQ(0, api.GetTableCount());
   EXPECT_FALSE(api.GetTableCellBoundingBox(0, 0, 0, &left, &top, &right, &bottom));
+}
+
+TEST_F(TesseractTest, TablesAfterAutoColumnRecognition) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.SetPageSegMode(PSM_AUTO);
+  ASSERT_TRUE(api.SetVariable("textord_tablefind_recognize_tables", "1"));
+  ASSERT_TRUE(api.SetVariable("textord_auto_columns", "1"));
+
+  Pix *table = MakeTableImage();
+  Pix *page = pixCreate(2700, 900, 1);
+  pixSetResolution(page, 300, 300);
+  pixRasterop(page, 0, 0, 1200, 900, PIX_SRC, table, 0, 0);
+  pixRasterop(page, 1500, 0, 1200, 900, PIX_SRC, table, 0, 0);
+  api.SetImage(page);
+  pixDestroy(&page);
+  pixDestroy(&table);
+
+  ASSERT_EQ(0, api.Recognize(nullptr));
+  ASSERT_GE(api.auto_columns_used(), 2);
+  EXPECT_EQ(0, api.GetTableCount());
+
+  // A fresh whole-page layout can expose grids again, even with automatic
+  // column recognition enabled.
+  std::unique_ptr<PageIterator> layout(api.AnalyseLayout());
+  ASSERT_NE(nullptr, layout);
+  EXPECT_GT(api.GetTableCount(), 0);
 }
 
 TEST_F(TesseractTest, TableLayoutSurvivesCancelledOCR) {

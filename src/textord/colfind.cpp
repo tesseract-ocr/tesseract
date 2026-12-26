@@ -475,7 +475,7 @@ int ColumnFinder::FindBlocks(PageSegMode pageseg_mode,
   if (tables != nullptr) {
     for (auto &table : *tables) {
       // Undo the same reflection as for the blocks, keeping columns in
-      // left-to-right order. Rotate individual cells only when requested.
+      // left-to-right order. Save the inverse rotation for cell bounds.
       if (input_is_rtl) {
         std::reverse(table.x.begin(), table.x.end());
         for (int &x : table.x) {

@@ -588,7 +588,7 @@ int TessBaseAPI::GetTableCount() const {
 }
 
 bool TessBaseAPI::GetTableSize(int table, int *rows, int *columns) const {
-  if (table < 0 || table >= GetTableCount()) {
+  if (rows == nullptr || columns == nullptr || table < 0 || table >= GetTableCount()) {
     return false;
   }
   const auto &grid = tesseract_->tables()[table];
@@ -599,21 +599,30 @@ bool TessBaseAPI::GetTableSize(int table, int *rows, int *columns) const {
 
 bool TessBaseAPI::GetTableCellBoundingBox(int table, int row, int column, int *left, int *top,
                                          int *right, int *bottom) const {
+  if (left == nullptr || top == nullptr || right == nullptr || bottom == nullptr) {
+    return false;
+  }
   int rows, columns;
   if (!GetTableSize(table, &rows, &columns) || row < 0 || row >= rows ||
       column < 0 || column >= columns) {
+    return false;
+  }
+  const int scale = GetThresholdedImageScaleFactor();
+  if (scale <= 0) {
     return false;
   }
   const auto &grid = tesseract_->tables()[table];
   // Layout uses a bottom-left origin, so the last interval is the top row.
   TBOX box(grid.x[column], grid.y[rows - row - 1], grid.x[column + 1], grid.y[rows - row]);
   box.rotate_large(grid.rotation);
-  const int scale = GetThresholdedImageScaleFactor();
   const int height = rect_height_ * scale;
-  *left = rect_left_ + ClipToRange(box.left() / scale, 0, rect_width_);
-  *top = rect_top_ + ClipToRange((height - box.top()) / scale, 0, rect_height_);
-  *right = rect_left_ + ClipToRange((box.right() + scale - 1) / scale, 0, rect_width_);
-  *bottom = rect_top_ + ClipToRange((height - box.bottom() + scale - 1) / scale, 0, rect_height_);
+  const int clipped_left = ClipToRange(box.left() / scale, 0, rect_width_);
+  const int clipped_top = ClipToRange((height - box.top()) / scale, 0, rect_height_);
+  *left = rect_left_ + clipped_left;
+  *top = rect_top_ + clipped_top;
+  *right = rect_left_ + ClipToRange((box.right() + scale - 1) / scale, clipped_left, rect_width_);
+  *bottom =
+      rect_top_ + ClipToRange((height - box.bottom() + scale - 1) / scale, clipped_top, rect_height_);
   return true;
 }
 

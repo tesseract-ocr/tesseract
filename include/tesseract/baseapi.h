@@ -368,14 +368,18 @@ public:
    */
   int GetTableCount() const;
 
-  /** Get the dimensions of a zero-based table. Returns false for an invalid index. */
+  /**
+   * Get the dimensions of a zero-based table. Returns false without writing
+   * any outputs if the index is invalid or either output pointer is null.
+   */
   bool GetTableSize(int table, int *rows, int *columns) const;
 
   /**
    * Get a cell's bounding box in original image coordinates, as in
    * PageIterator::BoundingBox(). Rows run from top to bottom and columns
    * from left to right in the upright table. All indices are zero-based.
-   * Returns false for an invalid table, row or column.
+   * Returns false without writing any outputs if an index is invalid or
+   * any output pointer is null.
    */
   bool GetTableCellBoundingBox(int table, int row, int column, int *left, int *top,
                                int *right, int *bottom) const;
