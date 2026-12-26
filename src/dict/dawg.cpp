@@ -408,7 +408,7 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
       uint32_t j = i;
       do {
         NODE_REF nj = next_node_from_edge_rec(edges_[j]);
-        if (nj != 0 && static_cast<uint32_t>(nj) >= num_edges_) {
+        if (nj != 0 && static_cast<uint64_t>(nj) >= num_edges_) {
           tprintf("Dawg edge %u has out-of-bounds next_node\n", j);
           delete[] edges_;
           edges_ = nullptr;
@@ -431,7 +431,7 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
       }
     } else {
       NODE_REF next = next_node_from_edge_rec(edges_[i]);
-      if (next != 0 && static_cast<uint32_t>(next) >= num_edges_) {
+      if (next != 0 && static_cast<uint64_t>(next) >= num_edges_) {
         tprintf("Dawg edge %u has out-of-bounds next_node\n", i);
         delete[] edges_;
         edges_ = nullptr;
