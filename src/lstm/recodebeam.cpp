@@ -146,7 +146,11 @@ void RecodeBeamSearch::SaveMostCertainChoices(const float *outputs,
   for (int i = 0; i < num_outputs; ++i) {
     if (outputs[i] >= 0.01f) {
       const char *character;
-      if (i + 2 >= num_outputs) {
+      // The unichar id derived from the output index is bounded by the number
+      // of outputs, but the unicharset of a model may have fewer entries than
+      // the network has outputs, so check against the charset size too.
+      if (i + 2 >= num_outputs ||
+          static_cast<unsigned>(i + 2) >= charset->size()) {
         character = "";
       } else if (i > 0) {
         character = charset->id_to_unichar_ext(i + 2);
