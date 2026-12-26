@@ -332,7 +332,7 @@ static void ExtractFontProperties(const std::string &utf8_text, StringRenderer *
 
 static bool MakeIndividualGlyphs(Image pix, const std::vector<BoxChar *> &vbox,
                                  const int input_tiff_page) {
-  // If checks fail, return false without exiting text2image
+  // If checks fail, return false. text2image then ends with a failure status.
   if (!pix) {
     tprintf("ERROR: MakeIndividualGlyphs(): Input Pix* is nullptr\n");
     return false;
@@ -409,7 +409,11 @@ static bool MakeIndividualGlyphs(Image pix, const std::vector<BoxChar *> &vbox,
           "ERROR: MakeIndividualGlyphs(): Failed to write JPEG to %s,"
           " at i=%d\n",
           filename, i);
-      continue;
+      pix_glyph.destroy();
+      pix_glyph_sq.destroy();
+      pix_glyph_sq_pad.destroy();
+      pix_glyph_sq_pad_8.destroy();
+      return false;
     }
 
     pix_glyph.destroy();
@@ -685,6 +689,8 @@ static int Main() {
         if (FLAGS_output_individual_glyph_images) {
           if (!MakeIndividualGlyphs(binary, render.GetBoxes(), im)) {
             tprintf("ERROR: Individual glyphs not saved\n");
+            binary.destroy();
+            return EXIT_FAILURE;
           }
         }
         binary.destroy();
