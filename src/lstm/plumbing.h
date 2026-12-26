@@ -74,6 +74,10 @@ public:
   // Converts a float network to an int network.
   void ConvertToInt() override;
 
+  // Checks the type of the input data and sets the type of the output data.
+  // See network.h for details.
+  bool CheckIntMode(bool *int_mode) const override;
+
   // Provides a pointer to a TRand for any networks that care to use it.
   // Note that randomizer is a borrowed pointer that should outlive the network
   // and should not be deleted by any of the networks.

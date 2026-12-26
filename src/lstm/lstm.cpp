@@ -211,6 +211,28 @@ void LSTM::ConvertToInt() {
   }
 }
 
+// Checks the type of the input data and sets the type of the output data.
+// See network.h for details.
+bool LSTM::CheckIntMode(bool *int_mode) const {
+  for (int w = 0; w < WT_COUNT; ++w) {
+    if (w == GFS && !Is2D()) {
+      continue;
+    }
+    if (gate_weights_[w].is_int_mode() != *int_mode) {
+      return false;
+    }
+  }
+  if (softmax_ != nullptr) {
+    // The softmax gets data of the same type as the input, and the output
+    // is always float (see Forward).
+    if (!softmax_->CheckIntMode(int_mode)) {
+      return false;
+    }
+    *int_mode = false;
+  }
+  return true;
+}
+
 // Sets up the network for training using the given weight_range.
 void LSTM::DebugWeights() {
   for (int w = 0; w < WT_COUNT; ++w) {

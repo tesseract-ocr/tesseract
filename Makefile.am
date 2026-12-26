@@ -1285,6 +1285,7 @@ endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += matrix_deserializesize_test
 check_PROGRAMS += matrix_test
 check_PROGRAMS += multicolumn_test
+check_PROGRAMS += network_intmode_test
 if ENABLE_TRAINING
 check_PROGRAMS += networkbuilder_test
 endif # ENABLE_TRAINING
@@ -1583,6 +1584,10 @@ matrix_test_LDADD = $(TESS_LIBS)
 multicolumn_test_SOURCES = unittest/multicolumn_test.cc
 multicolumn_test_CPPFLAGS = $(unittest_CPPFLAGS)
 multicolumn_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
+
+network_intmode_test_SOURCES = unittest/network_intmode_test.cc
+network_intmode_test_CPPFLAGS = $(unittest_CPPFLAGS)
+network_intmode_test_LDADD = $(TESS_LIBS)
 
 networkbuilder_test_SOURCES = unittest/networkbuilder_test.cc
 networkbuilder_test_CPPFLAGS = $(unittest_CPPFLAGS)

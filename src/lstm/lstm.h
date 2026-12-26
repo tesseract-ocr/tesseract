@@ -90,6 +90,10 @@ public:
   // Converts a float network to an int network.
   void ConvertToInt() override;
 
+  // Checks the type of the input data and sets the type of the output data.
+  // See network.h for details.
+  bool CheckIntMode(bool *int_mode) const override;
+
   // Provides debug output on the weights.
   void DebugWeights() override;
 

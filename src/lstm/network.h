@@ -195,6 +195,17 @@ public:
   // Converts a float network to an int network.
   virtual void ConvertToInt() {}
 
+  // Checks that the network can process input data of the type given by
+  // *int_mode (int8_t if true, float if false) and sets *int_mode to the type
+  // of its output data, which is float for a softmax whatever the input is,
+  // and int8_t for any other fully connected layer with int weights.
+  // Returns false if weights would be used with data which they cannot
+  // process, or if the sub-networks of a parallel network give outputs of
+  // different types.
+  virtual bool CheckIntMode([[maybe_unused]] bool *int_mode) const {
+    return true;
+  }
+
   // Provides a pointer to a TRand for any networks that care to use it.
   // Note that randomizer is a borrowed pointer that should outlive the network
   // and should not be deleted by any of the networks.

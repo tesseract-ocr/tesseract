@@ -77,6 +77,35 @@ void Plumbing::ConvertToInt() {
   }
 }
 
+// Checks the type of the input data and sets the type of the output data.
+// See network.h for details.
+bool Plumbing::CheckIntMode(bool *int_mode) const {
+  if (type_ == NT_SERIES) {
+    // The output of each network is the input of the next one.
+    for (auto &i : stack_) {
+      if (!i->CheckIntMode(int_mode)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  // All parallel types. Each network gets the same input, and the outputs are
+  // packed into a single output, so they must all have the same type.
+  const bool input_mode = *int_mode;
+  for (size_t i = 0; i < stack_.size(); ++i) {
+    bool output_mode = input_mode;
+    if (!stack_[i]->CheckIntMode(&output_mode)) {
+      return false;
+    }
+    if (i == 0) {
+      *int_mode = output_mode;
+    } else if (output_mode != *int_mode) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Provides a pointer to a TRand for any networks that care to use it.
 // Note that randomizer is a borrowed pointer that should outlive the network
 // and should not be deleted by any of the networks.

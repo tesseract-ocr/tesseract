@@ -175,6 +175,25 @@ bool LSTMRecognizer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
   if (!fp->DeSerialize(&training_flags_)) {
     return false;
   }
+  // IntInput gives the type of the network input, int8_t or float. Each
+  // layer takes the code path for the type of its own input and passes that
+  // type on to its output, except for a softmax, which always gives float,
+  // and a fully connected layer with int weights, which always gives int8_t.
+  // The forward pass relies on that type matching the weights of each layer,
+  // and on the networks of a parallel layer giving outputs of the same type
+  // (NetworkIO::CopyPacking asserts), so a corrupt or malicious model in
+  // which they do not is rejected here. The decoder needs float output
+  // (NetworkIO::BestLabel asserts), which an int network only gives with a
+  // final softmax.
+  bool int_mode = IntInput();
+  if (!network_->CheckIntMode(&int_mode)) {
+    tprintf("Error: network mixes int8_t and float data\n");
+    return false;
+  }
+  if (int_mode) {
+    tprintf("Error: int network without a final softmax\n");
+    return false;
+  }
   if (!fp->DeSerialize(&training_iteration_)) {
     return false;
   }
