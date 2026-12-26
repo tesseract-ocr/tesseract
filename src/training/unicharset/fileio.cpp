@@ -28,7 +28,6 @@
 #include <cstdlib>
 #include <string>
 
-#include "errcode.h"
 #include "fileio.h"
 #include "host.h" // includes windows.h for BOOL, ...
 #include "tprintf.h"
@@ -55,10 +54,13 @@ void File::WriteStringToFileOrDie(const std::string &str, const std::string &fil
   FILE *stream = fopen(filename.c_str(), "wb");
   if (stream == nullptr) {
     tprintf("Unable to open '%s' for writing: %s\n", filename.c_str(), strerror(errno));
-    return;
+    exit(EXIT_FAILURE);
   }
-  fputs(str.c_str(), stream);
-  ASSERT_HOST(fclose(stream) == 0);
+  const bool write_ok = fputs(str.c_str(), stream) != EOF;
+  if (fclose(stream) != 0 || !write_ok) {
+    tprintf("Unable to write '%s': %s\n", filename.c_str(), strerror(errno));
+    exit(EXIT_FAILURE);
+  }
 }
 
 bool File::Readable(const std::string &filename) {
