@@ -1858,17 +1858,40 @@ void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES
       memset(&pruner_array[0], UINT8_MAX, templates->NumClasses * sizeof(pruner_array[0]));
       // Each entry in the pruner norm array is the MIN of all the entries of
       // the corresponding unichars in the CharNormArray.
+      // Many classes can share a font set and a font set can name the same
+      // shape many times, so compute the MIN of each font set and of each
+      // shape only once: the cost is then linear in the size of the tables
+      // rather than the product of their lengths. -1 marks a MIN not yet
+      // computed. An id which is out of range is skipped.
+      std::vector<int> font_set_min(fontset_table_.size(), -1);
+      std::vector<int> shape_min(shape_table_->NumShapes(), -1);
       for (unsigned id = 0; id < templates->NumClasses; ++id) {
         int font_set_id = templates->Class[id]->font_set_id;
-        const FontSet &fs = fontset_table_.at(font_set_id);
-        for (auto f : fs) {
-          const Shape &shape = shape_table_->GetShape(f);
-          for (int c = 0; c < shape.size(); ++c) {
-            if (char_norm_array[shape[c].unichar_id] < pruner_array[id]) {
-              pruner_array[id] = char_norm_array[shape[c].unichar_id];
+        if (font_set_id < 0 || font_set_id >= fontset_table_.size()) {
+          continue;
+        }
+        if (font_set_min[font_set_id] < 0) {
+          font_set_min[font_set_id] = UINT8_MAX;
+          const FontSet &fs = fontset_table_.at(font_set_id);
+          for (auto f : fs) {
+            if (f < 0 || static_cast<unsigned>(f) >= shape_table_->NumShapes()) {
+              continue;
+            }
+            if (shape_min[f] < 0) {
+              shape_min[f] = UINT8_MAX;
+              const Shape &shape = shape_table_->GetShape(f);
+              for (int c = 0; c < shape.size(); ++c) {
+                if (char_norm_array[shape[c].unichar_id] < shape_min[f]) {
+                  shape_min[f] = char_norm_array[shape[c].unichar_id];
+                }
+              }
+            }
+            if (shape_min[f] < font_set_min[font_set_id]) {
+              font_set_min[font_set_id] = shape_min[f];
             }
           }
         }
+        pruner_array[id] = font_set_min[font_set_id];
       }
     }
   }
