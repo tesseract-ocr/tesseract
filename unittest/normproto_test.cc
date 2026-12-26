@@ -19,6 +19,7 @@
 
 #include "classify.h"
 #include "clusttool.h" // for ReadParamDesc
+#include "featdefs.h" // for CharNormDesc
 #include "normfeat.h" // for CharNormY, CharNormRx, CharNormRy
 #include "ocrfeatures.h" // for FEATURE_DESC_STRUCT, FEATURE_STRUCT
 #include "serialis.h" // for TFile
@@ -67,6 +68,23 @@ protected:
   }
   void TearDown() override {
     RemoveTempDir(dir_);
+  }
+  // Loads the given normproto component and returns the norm match of
+  // class 'a' against a feature at the origin: 0 if some proto of 'a'
+  // has mean 0, larger otherwise.
+  float LoadAndMatch(const std::vector<char> &bytes) {
+    TFile fp;
+    EXPECT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    EXPECT_NE(classifier_.NormProtos, nullptr);
+    FEATURE_STRUCT feature(&CharNormDesc);
+    feature.Params[CharNormY] = 0.0f;
+    feature.Params[CharNormRx] = 0.0f;
+    feature.Params[CharNormRy] = 0.0f;
+    float match = classifier_.ComputeNormMatch(classifier_.unicharset.unichar_to_id("a"), feature, false);
+    classifier_.FreeNormProtos();
+    EXPECT_EQ(classifier_.NormProtos, nullptr);
+    return match;
   }
   std::string dir_;
   Classify classifier_;
@@ -266,6 +284,25 @@ TEST(PrototypeTest, RejectsTruncatedMixedPrototype) {
     ASSERT_TRUE(fp.Open(text.data(), text.size()));
     EXPECT_EQ(ReadPrototype(&fp, kNumParams), nullptr) << tail;
   }
+}
+
+// The best of all prototypes of a class counts, wherever it is in the file,
+// and a class with many prototypes must load in linear time (a quadratic
+// load of 100000 prototypes takes minutes).
+TEST_F(NormprotoTest, UsesBestOfManyPrototypes) {
+  const std::string good = "significant elliptical 1\n0 0 0 0 0\n1 1 1 1 1\n";
+  const std::string bad = "significant elliptical 1\n1 1 1 1 1\n1 1 1 1 1\n";
+  EXPECT_GT(LoadAndMatch(MakeNormproto("a 2\n" + bad + bad)), 0.0f);
+  EXPECT_EQ(LoadAndMatch(MakeNormproto("a 3\n" + good + bad + bad)), 0.0f);
+  EXPECT_EQ(LoadAndMatch(MakeNormproto("a 3\n" + bad + bad + good)), 0.0f);
+  EXPECT_EQ(LoadAndMatch(MakeNormproto("a 1\n" + good + "a 1\n" + bad)), 0.0f);
+  EXPECT_EQ(LoadAndMatch(MakeNormproto("a 1\n" + bad + "a 1\n" + good)), 0.0f);
+  const int kManyProtos = 100000;
+  std::string many = "a " + std::to_string(kManyProtos + 1) + "\n" + good;
+  for (int i = 0; i < kManyProtos; ++i) {
+    many += bad;
+  }
+  EXPECT_EQ(LoadAndMatch(MakeNormproto(many)), 0.0f);
 }
 
 } // namespace

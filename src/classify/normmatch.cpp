@@ -214,7 +214,10 @@ NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
           // ReadPrototype reported it. The rest cannot be trusted.
           break;
         }
-        Protos = push_last(Protos, Proto);
+        // ComputeNormMatch takes the minimum over the whole list, so the order
+        // does not matter. Use push, as push_last walks the list on each call
+        // and NumProtos comes from the model file.
+        Protos = push(Protos, Proto);
       }
       NormProtos->Protos[unichar_id] = Protos;
     } else {
