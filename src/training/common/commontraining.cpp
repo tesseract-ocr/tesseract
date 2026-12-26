@@ -289,6 +289,22 @@ std::unique_ptr<MasterTrainer> LoadTrainingData(const char *const *filelist, boo
       *shape_table = new ShapeTable;
       trainer->SetupFlatShapeTable(*shape_table);
       tprintf("Flat shape table summary: %s\n", (*shape_table)->SummaryStr().c_str());
+    } else {
+      // The shape table was read from a file before the unicharset was known,
+      // so DeSerialize could not check its unichar_ids. They index arrays of
+      // unicharset size later on, so reject any id that is not in the set.
+      for (unsigned s = 0; s < (*shape_table)->NumShapes(); ++s) {
+        const Shape &shape = (*shape_table)->GetShape(s);
+        for (int c = 0; c < shape.size(); ++c) {
+          if (!trainer->unicharset().contains_unichar_id(shape[c].unichar_id)) {
+            tprintf("Error: Shape %u has unichar id %d, which is not in the unicharset\n", s,
+                    shape[c].unichar_id);
+            delete *shape_table;
+            *shape_table = nullptr;
+            return {};
+          }
+        }
+      }
     }
     (*shape_table)->set_unicharset(trainer->unicharset());
   }
