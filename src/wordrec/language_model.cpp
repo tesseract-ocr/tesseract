@@ -1170,7 +1170,7 @@ void LanguageModel::FillConsistencyInfo(int curr_col, bool word_end, BLOB_CHOICE
           } else {
             temp_fid = b->fontinfo_id2();
           }
-          ASSERT_HOST(temp_fid < 0 || fontinfo_table_->size());
+          ASSERT_HOST(temp_fid < fontinfo_table_->size());
           if (temp_fid >= 0 && fontinfo_table_->at(temp_fid).get_spacing(parent_b->unichar_id(),
                                                                          unichar_id, &temp_gap)) {
             expected_gap += temp_gap;

@@ -519,6 +519,68 @@ void Classify::EndAdaptiveClassifier() {
 
 /*---------------------------------------------------------------------------*/
 /**
+ * Checks the ids read from the traineddata that the classifier and the
+ * language model later use as raw array indices: every class of the
+ * pre-trained templates refers to a font set, whose entries are shape table
+ * indices if there is a shape table and fontinfo ids otherwise, and every
+ * shape holds unichar ids and fontinfo ids. A negative fontinfo id is
+ * accepted, as it means that there is no font.
+ *
+ * @return true if all of them index their table, false otherwise.
+ */
+bool Classify::FontSetIdsInRange() {
+  const int num_fonts = fontinfo_table_.size();
+  if (shape_table_ != nullptr) {
+    const int num_unichars = unicharset.size();
+    for (unsigned s = 0; s < shape_table_->NumShapes(); ++s) {
+      // A shape marked as absent in the file is deserialized as nullptr.
+      const Shape *shape = shape_table_->MutableShape(s);
+      if (shape == nullptr) {
+        tprintf("Error: missing shape %u in shapetable\n", s);
+        return false;
+      }
+      for (int c = 0; c < shape->size(); ++c) {
+        const UnicharAndFonts &uf = (*shape)[c];
+        if (uf.unichar_id < 0 || uf.unichar_id >= num_unichars) {
+          tprintf("Error: illegal unichar id %d in shapetable\n", uf.unichar_id);
+          return false;
+        }
+        // A negative font id means no font for all the code which uses it.
+        for (int font_id : uf.font_ids) {
+          if (font_id >= num_fonts) {
+            tprintf("Error: illegal font id %d in shapetable\n", font_id);
+            return false;
+          }
+        }
+      }
+    }
+  }
+  // Older inttemps have no font sets (font_set_id < 0), which is only
+  // tolerated without a shape table.
+  const int num_ids = shape_table_ != nullptr ? shape_table_->NumShapes() : num_fonts;
+  for (unsigned id = 0; id < PreTrainedTemplates->NumClasses; ++id) {
+    int font_set_id = PreTrainedTemplates->Class[id]->font_set_id;
+    if (font_set_id < 0 && shape_table_ == nullptr) {
+      continue;
+    }
+    if (font_set_id < 0 || font_set_id >= fontset_table_.size()) {
+      tprintf("Error: illegal font set id %d in inttemp\n", font_set_id);
+      return false;
+    }
+    for (int f : fontset_table_.at(font_set_id)) {
+      // A shape id is an index, a negative font id means no font.
+      if ((f < 0 && shape_table_ != nullptr) || f >= num_ids) {
+        tprintf("Error: illegal %s id %d in inttemp font set %d\n",
+                shape_table_ != nullptr ? "shape" : "font", f, font_set_id);
+        return false;
+      }
+    }
+  }
+  return true;
+} /* FontSetIdsInRange */
+
+/*---------------------------------------------------------------------------*/
+/**
  * This routine reads in the training
  * information needed by the adaptive classifier
  * and saves it into global variables.
@@ -569,6 +631,17 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
       } else {
         shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
       }
+    }
+    // The ids in the font sets and the shape table are used as array indices
+    // without further checks, so refuse a model with any of them out of range.
+    if (!FontSetIdsInRange()) {
+      tprintf("Error: invalid inttemp or shapetable component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      delete shape_table_;
+      shape_table_ = nullptr;
+      delete PreTrainedTemplates;
+      PreTrainedTemplates = nullptr;
+      return false;
     }
 
     // Without a shape table the classes of inttemp are unichar ids, which

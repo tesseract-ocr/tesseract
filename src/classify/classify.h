@@ -232,6 +232,10 @@ public:
   // Converts a shape_table_ index to a classifier class_id index (not a
   // unichar-id!). Uses a search, so not fast.
   int ShapeIDToClassID(int shape_id) const;
+  // Returns true if every id that the font sets of PreTrainedTemplates lead
+  // to (font set ids, shape ids or fontinfo ids in the font sets, unichar ids
+  // and fontinfo ids in the shapes) is an index into its table.
+  bool FontSetIdsInRange();
   UNICHAR_ID *BaselineClassifier(TBLOB *Blob, const std::vector<INT_FEATURE_STRUCT> &int_features,
                                  const INT_FX_RESULT_STRUCT &fx_info, ADAPT_TEMPLATES_STRUCT *Templates,
                                  ADAPT_RESULTS *Results);
