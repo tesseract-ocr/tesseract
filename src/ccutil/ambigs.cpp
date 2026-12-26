@@ -145,7 +145,10 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
       std::vector<UNICHAR_ID> encoding;
       // Silently ignore invalid strings, as before, so it is safe to use a
       // universal ambigs file.
-      if (unicharset->encode_string(replacement_string.c_str(), true, &encoding, nullptr, nullptr)) {
+      // Encode with encoder_set, not unicharset: the ids index
+      // ambigs_for_adaption_ and reverse_ambigs_for_adaption_, which have no
+      // entries for the unichars that InsertIntoTable added to unicharset.
+      if (encoder_set.encode_string(replacement_string.c_str(), true, &encoding, nullptr, nullptr)) {
         for (int i = 0; i < test_ambig_part_size; ++i) {
           if (ambigs_for_adaption_[test_unichar_ids[i]] == nullptr) {
             ambigs_for_adaption_[test_unichar_ids[i]] = new UnicharIdVector();
