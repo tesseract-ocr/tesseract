@@ -51,6 +51,10 @@ namespace tesseract {
 // Largest number of channels and convolutions which a file may ask for.
 const uint32_t kMaxChannels = 4096;
 const uint32_t kNumLayers = 18;
+// Number of convolutions of the branch for images, which may follow.
+const uint32_t kNumImageLayers = 4;
+// The branch for images starts at the output of this convolution.
+const int kImageInput = 9;
 // The size of the input of the network is a multiple of this.
 const int kSizeUnit = 16;
 // The first pass looks at the page with its longer side scaled to half of
@@ -65,6 +69,18 @@ const float kGrowHorizontal = 1.25f;
 // Smallest area in pixels and width of a component which is a line.
 const int kMinArea = 6;
 const int kMinWidth = 2;
+// An image is where the branch for images says so with at least this
+// probability.
+const float kImageThreshold = 0.98f;
+// An image is at least this many line heights wide and high, and it fills at
+// least this part of its bounding box.
+const float kMinImageSize = 4.0f;
+const float kMinImageFill = 0.5f;
+// The box of an image grows by at most this many line heights on each side.
+const float kImageGrowth = 1.5f;
+// A box of an image at the edge of the page is removed if more than this part
+// of its pixels is dark.
+const float kMaxEdgeImageDark = 0.6f;
 // Distance in pixels of the points of the edges of a line.
 const int kPointStep = 24;
 // The network works on bands of this many rows of the scaled page, with a
@@ -248,10 +264,11 @@ bool NeuralLineNet::Load(const std::string &filename) {
   uint32_t num_layers = 0;
   float line_height = 0.0f;
   std::vector<NeuralConv> layers;
-  bool ok = fp.FRead(magic, 1, 8) == 8 && memcmp(magic, "TessNLin", 8) == 0 &&
-            ReadWords(&fp, &version, 1) && version == 1 &&
-            ReadWords(&fp, &line_height, 1) && ReadWords(&fp, &num_layers, 1) &&
-            num_layers == kNumLayers;
+  bool ok =
+      fp.FRead(magic, 1, 8) == 8 && memcmp(magic, "TessNLin", 8) == 0 &&
+      ReadWords(&fp, &version, 1) && version == 1 &&
+      ReadWords(&fp, &line_height, 1) && ReadWords(&fp, &num_layers, 1) &&
+      (num_layers == kNumLayers || num_layers == kNumLayers + kNumImageLayers);
   for (uint32_t i = 0; ok && i < num_layers; ++i) {
     uint32_t head[5];
     ok = ReadWords(&fp, head, 5) && head[0] >= 1 && head[0] <= kMaxChannels &&
@@ -294,8 +311,13 @@ bool NeuralLineNet::SetLayers(std::vector<NeuralConv> &&layers,
   return true;
 }
 
+bool NeuralLineNet::finds_images() const {
+  return layers_.size() == kNumLayers + kNumImageLayers;
+}
+
 bool NeuralLineNet::CheckLayers() const {
-  if (layers_.size() != kNumLayers ||
+  if ((layers_.size() != kNumLayers &&
+       layers_.size() != kNumLayers + kNumImageLayers) ||
       !(line_height_ >= 4.0f && line_height_ <= 256.0f)) {
     return false;
   }
@@ -308,7 +330,8 @@ bool NeuralLineNet::CheckLayers() const {
     const NeuralConv &conv = layers_[i];
     const bool first_down =
         std::find(down, down + 4, static_cast<int>(i)) != down + 4;
-    const bool last = i + 1 == layers_.size();
+    // The last convolution for the lines and the last one for the images.
+    const bool last = i + 1 == kNumLayers || i + 1 == layers_.size();
     if (conv.stride != (first_down ? 2 : 1) || conv.kernel != (last ? 1 : 3) ||
         conv.relu == last ||
         conv.weights.size() != static_cast<size_t>(conv.out_channels) *
@@ -318,6 +341,9 @@ bool NeuralLineNet::CheckLayers() const {
       return false;
     }
     int in_channels = i == 0 ? 1 : layers_[i - 1].out_channels;
+    if (i == kNumLayers) {
+      in_channels = layers_[kImageInput].out_channels;
+    }
     for (int s = 0; s < 3; ++s) {
       if (static_cast<int>(i) == up[s]) {
         // Input: the stage below, enlarged, and the stage of the same size.
@@ -328,39 +354,72 @@ bool NeuralLineNet::CheckLayers() const {
       return false;
     }
   }
-  for (float w : layers_.back().weights) {
-    if (!std::isfinite(w)) {
-      return false;
+  for (const NeuralConv *conv : {&layers_[kNumLayers - 1], &layers_.back()}) {
+    for (float w : conv->weights) {
+      if (!std::isfinite(w)) {
+        return false;
+      }
     }
   }
-  return true;
+  return !finds_images() || layers_.back().out_channels == 1;
+}
+
+// Number of squares of kNeuralImageCell pixels which cover size pixels.
+static int ImageCells(int size) {
+  return (size + kNeuralImageCell - 1) / kNeuralImageCell;
 }
 
 void NeuralLineNet::Forward(const float *image, int height, int width,
-                            float threshold, std::vector<uint8_t> *mask) const {
+                            float threshold, std::vector<uint8_t> *mask,
+                            std::vector<uint8_t> *image_mask) const {
   mask->resize(static_cast<size_t>(height) * width);
+  const int cells = ImageCells(width);
+  // Where the values for the images go, or nullptr if there are none.
+  uint8_t *image_cells = nullptr;
+  if (image_mask != nullptr) {
+    image_mask->resize(
+        finds_images() ? static_cast<size_t>(ImageCells(height)) * cells : 0);
+    if (!image_mask->empty()) {
+      image_cells = image_mask->data();
+    }
+  }
   if (height <= kBandRows + 2 * kBandMargin) {
-    ForwardBand(image, height, width, threshold, mask->data());
+    ForwardBand(image, height, width, threshold, mask->data(), image_cells);
     return;
   }
   // Work on bands of rows, each with some rows of its neighbours as context,
-  // so that the memory which is needed does not grow with the height.
-  std::vector<uint8_t> band_mask;
+  // so that the memory which is needed does not grow with the height. The
+  // bands start at multiples of kNeuralImageCell.
+  std::vector<uint8_t> band_mask, band_image_mask;
   for (int y0 = 0; y0 < height; y0 += kBandRows) {
     const int top = std::max(0, y0 - kBandMargin);
     const int bottom = std::min(height, y0 + kBandRows + kBandMargin);
     band_mask.resize(static_cast<size_t>(bottom - top) * width);
+    if (image_cells != nullptr) {
+      band_image_mask.resize(static_cast<size_t>(ImageCells(bottom - top)) *
+                             cells);
+    }
     ForwardBand(image + static_cast<size_t>(top) * width, bottom - top, width,
-                threshold, band_mask.data());
+                threshold, band_mask.data(),
+                image_cells != nullptr ? band_image_mask.data() : nullptr);
     const int end = std::min(height, y0 + kBandRows);
     std::copy(band_mask.begin() + static_cast<size_t>(y0 - top) * width,
               band_mask.begin() + static_cast<size_t>(end - top) * width,
               mask->begin() + static_cast<size_t>(y0) * width);
+    if (image_cells != nullptr) {
+      const size_t first = (y0 - top) / kNeuralImageCell;
+      const size_t last = ImageCells(end - top);
+      std::copy(
+          band_image_mask.begin() + first * cells,
+          band_image_mask.begin() + last * cells,
+          image_cells + static_cast<size_t>(y0 / kNeuralImageCell) * cells);
+    }
   }
 }
 
 void NeuralLineNet::ForwardBand(const float *image, int height, int width,
-                                float threshold, uint8_t *mask) const {
+                                float threshold, uint8_t *mask,
+                                uint8_t *image_mask) const {
   // The size must be a multiple of kSizeUnit: repeat the last row and column.
   const int padded_height = (height + kSizeUnit - 1) / kSizeUnit * kSizeUnit;
   const int padded_width = (width + kSizeUnit - 1) / kSizeUnit * kSizeUnit;
@@ -384,6 +443,25 @@ void NeuralLineNet::ForwardBand(const float *image, int height, int width,
   layers_[7].Forward({&c}, &tmp);
   layers_[8].Forward({&tmp}, &tmp2);
   layers_[9].Forward({&tmp2}, &d);
+  if (image_mask != nullptr) {
+    // The branch for images: sigmoid(v) > kImageThreshold.
+    NeuralPlanes image_tmp, image_tmp2;
+    layers_[kNumLayers].Forward({&d}, &image_tmp);
+    layers_[kNumLayers + 1].Forward({&image_tmp}, &image_tmp2);
+    layers_[kNumLayers + 2].Forward({&image_tmp2}, &image_tmp);
+    layers_[kNumLayers + 3].Forward({&image_tmp}, &image_tmp2);
+    const float image_limit =
+        std::log(kImageThreshold / (1.0f - kImageThreshold));
+    const int cell_rows = ImageCells(height);
+    const int cell_cols = ImageCells(width);
+    for (int y = 0; y < cell_rows; ++y) {
+      const float *row = image_tmp2.Row(0, y);
+      uint8_t *m = image_mask + static_cast<size_t>(y) * cell_cols;
+      for (int x = 0; x < cell_cols; ++x) {
+        m[x] = row[x] > image_limit;
+      }
+    }
+  }
   NeuralUpsample2(d, &big);
   d.Resize(0, 0, 0);
   layers_[10].Forward({&big, &c}, &tmp);
@@ -851,8 +929,12 @@ std::vector<int> NeuralOrderLines(std::vector<NeuralLine> *lines_ptr) {
 }
 
 bool NeuralLineFinder::Components(
-    Pix *grey, float scale, std::vector<NeuralComponent> *components) const {
+    Pix *grey, float scale, std::vector<NeuralComponent> *components,
+    std::vector<NeuralComponent> *image_components) const {
   components->clear();
+  if (image_components != nullptr) {
+    image_components->clear();
+  }
   Pix *scaled = scale == 1.0f ? pixClone(grey)
                               : pixScaleGeneral(grey, scale, scale, 0.0f, 0);
   if (scaled == nullptr) {
@@ -875,8 +957,13 @@ bool NeuralLineFinder::Components(
     }
   }
   pixDestroy(&scaled);
-  std::vector<uint8_t> mask;
-  net_.Forward(image.data(), height, width, 0.5f, &mask);
+  std::vector<uint8_t> mask, image_mask;
+  net_.Forward(image.data(), height, width, 0.5f, &mask,
+               image_components != nullptr ? &image_mask : nullptr);
+  if (!image_mask.empty()) {
+    NeuralFindComponents(image_mask, ImageCells(height), ImageCells(width),
+                         image_components);
+  }
   std::vector<NeuralComponent> all;
   NeuralFindComponents(mask, height, width, &all);
   for (NeuralComponent &comp : all) {
@@ -887,9 +974,150 @@ bool NeuralLineFinder::Components(
   return true;
 }
 
+// Returns the grey level up to which a pixel of grey is dark: the level which
+// separates the dark pixels from the light ones best (Otsu).
+static int DarkLevel(Pix *grey) {
+  const int width = pixGetWidth(grey);
+  const int height = pixGetHeight(grey);
+  const int wpl = pixGetWpl(grey);
+  const l_uint32 *data = pixGetData(grey);
+  // Every fourth pixel of every fourth row is enough.
+  double histogram[256] = {};
+  for (int y = 0; y < height; y += 4) {
+    const l_uint32 *row = data + static_cast<size_t>(y) * wpl;
+    for (int x = 0; x < width; x += 4) {
+      ++histogram[GET_DATA_BYTE(row, x)];
+    }
+  }
+  double total = 0.0;
+  double sum = 0.0;
+  for (int i = 0; i < 256; ++i) {
+    total += histogram[i];
+    sum += i * histogram[i];
+  }
+  // If several levels are equally good, the middle one is taken, so that an
+  // image with one grey level only is light if it is white.
+  double best = -1.0;
+  int first = 127;
+  int last = 127;
+  double count = 0.0;
+  double dark_sum = 0.0;
+  for (int level = 0; level < 255; ++level) {
+    count += histogram[level];
+    dark_sum += level * histogram[level];
+    const double light = total - count;
+    double between = 0.0;
+    if (count > 0.0 && light > 0.0) {
+      const double diff = dark_sum / count - (sum - dark_sum) / light;
+      between = count * light * diff * diff;
+    }
+    if (between > best) {
+      best = between;
+      first = last = level;
+    } else if (between == best) {
+      last = level;
+    }
+  }
+  return (first + last) / 2;
+}
+
+void NeuralFitImages(Pix *grey, int max_growth,
+                     std::vector<NeuralImage> *images) {
+  if (grey == nullptr || pixGetDepth(grey) != 8 || images->empty()) {
+    return;
+  }
+  const int width = pixGetWidth(grey);
+  const int height = pixGetHeight(grey);
+  const int wpl = pixGetWpl(grey);
+  const l_uint32 *data = pixGetData(grey);
+  const int dark_level = DarkLevel(grey);
+  max_growth = std::max(0, max_growth);
+  std::vector<NeuralImage> fitted;
+  std::vector<uint8_t> mask;
+  std::vector<NeuralComponent> components;
+  for (const NeuralImage &image : *images) {
+    const int left = std::max(0, static_cast<int>(std::floor(image.left)));
+    const int top = std::max(0, static_cast<int>(std::floor(image.top)));
+    const int right = std::min(width, static_cast<int>(std::ceil(image.right)));
+    const int bottom =
+        std::min(height, static_cast<int>(std::ceil(image.bottom)));
+    if (right <= left || bottom <= top) {
+      continue;
+    }
+    // The dark pixels of the box and of what is around it.
+    const int win_left = std::max(0, left - max_growth);
+    const int win_top = std::max(0, top - max_growth);
+    const int win_right = std::min(width, right + max_growth);
+    const int win_bottom = std::min(height, bottom + max_growth);
+    const int win_width = win_right - win_left;
+    const int win_height = win_bottom - win_top;
+    mask.assign(static_cast<size_t>(win_width) * win_height, 0);
+    int64_t dark = 0;
+    for (int y = win_top; y < win_bottom; ++y) {
+      const l_uint32 *row = data + static_cast<size_t>(y) * wpl;
+      uint8_t *m = mask.data() + static_cast<size_t>(y - win_top) * win_width;
+      const bool inside = y >= top && y < bottom;
+      for (int x = win_left; x < win_right; ++x) {
+        if (static_cast<int>(GET_DATA_BYTE(row, x)) <= dark_level) {
+          m[x - win_left] = 1;
+          dark += inside && x >= left && x < right;
+        }
+      }
+    }
+    const int64_t area = static_cast<int64_t>(right - left) * (bottom - top);
+    const bool at_edge =
+        left == 0 || top == 0 || right == width || bottom == height;
+    if (at_edge && dark > kMaxEdgeImageDark * area) {
+      continue;
+    }
+    // A shape which reaches the border of the window is larger than an image
+    // may grow, for example the frame of an advertisement.
+    components.clear();
+    NeuralFindComponents(mask, win_height, win_width, &components);
+    int new_left = left;
+    int new_top = top;
+    int new_right = right;
+    int new_bottom = bottom;
+    for (const NeuralComponent &comp : components) {
+      if ((comp.left == 0 && win_left > 0) || (comp.top == 0 && win_top > 0) ||
+          (comp.right == win_width && win_right < width) ||
+          (comp.bottom == win_height && win_bottom < height)) {
+        continue;
+      }
+      const int comp_left = comp.left + win_left;
+      const int comp_top = comp.top + win_top;
+      const int comp_right = comp.right + win_left;
+      const int comp_bottom = comp.bottom + win_top;
+      const int64_t overlap =
+          static_cast<int64_t>(std::max(
+              0, std::min(comp_right, right) - std::max(comp_left, left))) *
+          std::max(0, std::min(comp_bottom, bottom) - std::max(comp_top, top));
+      const int64_t comp_area = static_cast<int64_t>(comp_right - comp_left) *
+                                (comp_bottom - comp_top);
+      if (2 * overlap > comp_area) {
+        new_left = std::min(new_left, comp_left);
+        new_top = std::min(new_top, comp_top);
+        new_right = std::max(new_right, comp_right);
+        new_bottom = std::max(new_bottom, comp_bottom);
+      }
+    }
+    NeuralImage result = image;
+    result.left = std::min<float>(image.left, new_left);
+    result.top = std::min<float>(image.top, new_top);
+    result.right = std::max<float>(image.right, new_right);
+    result.bottom = std::max<float>(image.bottom, new_bottom);
+    fitted.push_back(result);
+  }
+  images->swap(fitted);
+}
+
 bool NeuralLineFinder::FindLines(Pix *pix, std::vector<NeuralLine> *lines,
-                                 float min_mask_fraction) const {
+                                 float min_mask_fraction,
+                                 std::vector<NeuralImage> *images) const {
   lines->clear();
+  if (images != nullptr) {
+    images->clear();
+  }
   last_mask_fraction_ = 0.0f;
   if (pix == nullptr || !net_.loaded()) {
     return false;
@@ -913,7 +1141,7 @@ bool NeuralLineFinder::FindLines(Pix *pix, std::vector<NeuralLine> *lines,
   const float scale1 =
       std::min(1.0f, kFirstPassSize / std::max(width, height)) * 0.5f;
   std::vector<NeuralComponent> components;
-  bool ok = Components(grey, scale1, &components);
+  bool ok = Components(grey, scale1, &components, nullptr);
   std::vector<float> thickness;
   double mask_area = 0.0;
   for (const NeuralComponent &comp : components) {
@@ -931,11 +1159,36 @@ bool NeuralLineFinder::FindLines(Pix *pix, std::vector<NeuralLine> *lines,
   const float scale =
       std::min(std::max(scale1 * core / std::max(found, 1.0f), 0.1f), 1.5f);
   last_scale_ = scale;
-  ok = ok && Components(grey, scale, &components);
-  pixDestroy(&grey);
+  std::vector<NeuralComponent> image_components;
+  ok = ok && Components(grey, scale, &components,
+                        images != nullptr ? &image_components : nullptr);
   if (!ok) {
+    pixDestroy(&grey);
     return false;
   }
+  // The components of the images are in squares of kNeuralImageCell pixels.
+  const float min_image_size =
+      kMinImageSize * net_.line_height() / kNeuralImageCell;
+  const float cell = kNeuralImageCell / scale;
+  for (const NeuralComponent &comp : image_components) {
+    const float comp_width = comp.right - comp.left;
+    const float comp_height = comp.bottom - comp.top;
+    if (comp_width >= min_image_size && comp_height >= min_image_size &&
+        comp.area >= kMinImageFill * comp_width * comp_height) {
+      NeuralImage image;
+      image.left = comp.left * cell;
+      image.top = comp.top * cell;
+      image.right = std::min<float>(comp.right * cell, width);
+      image.bottom = std::min<float>(comp.bottom * cell, height);
+      images->push_back(image);
+    }
+  }
+  if (images != nullptr) {
+    NeuralFitImages(grey,
+                    static_cast<int>(kImageGrowth * net_.line_height() / scale),
+                    images);
+  }
+  pixDestroy(&grey);
   for (const NeuralComponent &comp : components) {
     const int comp_width = comp.right - comp.left;
     const float thick = static_cast<float>(comp.area) / comp_width;

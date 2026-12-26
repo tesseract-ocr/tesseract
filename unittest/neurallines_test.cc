@@ -330,6 +330,146 @@ TEST_F(NeuralLinesTest, Baseline) {
   EXPECT_FLOAT_EQ(points[1].second, 30.0f);
 }
 
+// Adds a branch for images whose output is the same everywhere.
+static void AddImageLayers(float output, std::vector<NeuralConv> *layers) {
+  const int *c = kChannels;
+  const int shape[4][2] = {{c[2], c[3]}, {c[2], c[2]}, {c[2], c[2]}, {1, c[2]}};
+  for (int i = 0; i < 4; ++i) {
+    NeuralConv conv;
+    conv.out_channels = shape[i][0];
+    conv.in_channels = shape[i][1];
+    conv.stride = 1;
+    conv.kernel = i == 3 ? 1 : 3;
+    conv.relu = i != 3;
+    conv.weights.assign(static_cast<size_t>(conv.out_channels) *
+                            conv.in_channels * conv.kernel * conv.kernel,
+                        0.0f);
+    conv.bias.assign(conv.out_channels, 0.0f);
+    layers->push_back(std::move(conv));
+  }
+  layers->back().bias[0] = output;
+}
+
+// A network with the branch for images finds images. One which says "image"
+// everywhere gives one image which is the whole page.
+TEST_F(NeuralLinesTest, FindsImages) {
+  std::vector<NeuralConv> layers = ConstantLayers(-1.0f);
+  AddImageLayers(5.0f, &layers);
+  NeuralLineFinder finder;
+  ASSERT_TRUE(finder.net().SetLayers(std::move(layers), 16.0f));
+  EXPECT_TRUE(finder.net().finds_images());
+  // A tall page is worked on in bands, which must fit together.
+  for (int height : {617, 9000}) {
+    Pix *pix = pixCreate(803, height, 8);
+    ASSERT_NE(pix, nullptr);
+    std::vector<NeuralLine> lines;
+    std::vector<NeuralImage> images(1);
+    // A black page is no image, but the cover of a bound volume.
+    EXPECT_TRUE(finder.FindLines(pix, &lines, 0.0f, &images));
+    EXPECT_TRUE(images.empty());
+    pixSetAll(pix);
+    EXPECT_TRUE(finder.FindLines(pix, &lines, 0.0f, &images));
+    EXPECT_TRUE(lines.empty());
+    ASSERT_EQ(images.size(), 1u) << height;
+    EXPECT_EQ(images[0].left, 0.0f);
+    EXPECT_EQ(images[0].top, 0.0f);
+    EXPECT_EQ(images[0].right, 803.0f);
+    EXPECT_EQ(images[0].bottom, height);
+    // Nobody asks for the images.
+    EXPECT_TRUE(finder.FindLines(pix, &lines));
+    pixDestroy(&pix);
+  }
+  // The same network with a branch which never says "image".
+  layers = ConstantLayers(1.0f);
+  AddImageLayers(-5.0f, &layers);
+  ASSERT_TRUE(finder.net().SetLayers(std::move(layers), 16.0f));
+  Pix *pix = pixCreate(803, 617, 8);
+  std::vector<NeuralLine> lines;
+  std::vector<NeuralImage> images(1);
+  EXPECT_TRUE(finder.FindLines(pix, &lines, 0.0f, &images));
+  EXPECT_EQ(lines.size(), 1u);
+  EXPECT_TRUE(images.empty());
+  // A network without the branch finds no images.
+  ASSERT_TRUE(finder.net().SetLayers(ConstantLayers(1.0f), 16.0f));
+  EXPECT_FALSE(finder.net().finds_images());
+  images.resize(1);
+  EXPECT_TRUE(finder.FindLines(pix, &lines, 0.0f, &images));
+  EXPECT_EQ(lines.size(), 1u);
+  EXPECT_TRUE(images.empty());
+  pixDestroy(&pix);
+  // A branch which does not fit the network is not accepted.
+  layers = ConstantLayers(1.0f);
+  AddImageLayers(5.0f, &layers);
+  layers.pop_back();
+  EXPECT_FALSE(finder.net().SetLayers(std::move(layers), 16.0f));
+  layers = ConstantLayers(1.0f);
+  AddImageLayers(5.0f, &layers);
+  layers[18].in_channels = kChannels[2];
+  layers[18].weights.resize(static_cast<size_t>(layers[18].out_channels) *
+                            kChannels[2] * 9);
+  EXPECT_FALSE(finder.net().SetLayers(std::move(layers), 16.0f));
+}
+
+// Makes the pixels of a rectangle black; right and bottom are outside.
+static void DarkRect(Pix *pix, int left, int top, int right, int bottom) {
+  for (int y = top; y < bottom; ++y) {
+    for (int x = left; x < right; ++x) {
+      pixSetPixel(pix, x, y, 0);
+    }
+  }
+}
+
+static void ExpectImage(const NeuralImage &image, float left, float top,
+                        float right, float bottom) {
+  EXPECT_EQ(image.left, left);
+  EXPECT_EQ(image.top, top);
+  EXPECT_EQ(image.right, right);
+  EXPECT_EQ(image.bottom, bottom);
+}
+
+// The box of an image grows until it holds the shapes which are mostly inside
+// it, and a dark box at the edge of the page is removed.
+TEST_F(NeuralLinesTest, FitsImages) {
+  Pix *pix = pixCreate(400, 300, 8);
+  ASSERT_NE(pix, nullptr);
+  pixSetAll(pix);
+  // A drawing with an arm to the right, a letter next to it and a rule below.
+  DarkRect(pix, 100, 100, 200, 180);
+  DarkRect(pix, 200, 130, 210, 134);
+  DarkRect(pix, 212, 120, 214, 140);
+  DarkRect(pix, 0, 186, 400, 188);
+  // A dark panel, which is much larger than the box on it.
+  DarkRect(pix, 260, 10, 390, 70);
+  // The cover of the volume in the lower left corner.
+  DarkRect(pix, 0, 195, 70, 300);
+  // A small drawing at the right edge.
+  DarkRect(pix, 350, 230, 380, 260);
+  const NeuralImage drawing = {110.0f, 105.0f, 195.0f, 175.0f};
+  const NeuralImage panel = {300.0f, 20.0f, 340.0f, 60.0f};
+  const NeuralImage cover = {0.0f, 200.0f, 60.0f, 300.0f};
+  const NeuralImage at_edge = {340.0f, 220.0f, 400.0f, 280.0f};
+  std::vector<NeuralImage> images = {drawing, panel, cover, at_edge};
+  NeuralFitImages(pix, 20, &images);
+  ASSERT_EQ(images.size(), 3u);
+  ExpectImage(images[0], 100.0f, 100.0f, 210.0f, 180.0f);
+  ExpectImage(images[1], 300.0f, 20.0f, 340.0f, 60.0f);
+  ExpectImage(images[2], 340.0f, 220.0f, 400.0f, 280.0f);
+  // A box which may not grow stays as it is.
+  images = {drawing};
+  NeuralFitImages(pix, 0, &images);
+  ASSERT_EQ(images.size(), 1u);
+  ExpectImage(images[0], 110.0f, 105.0f, 195.0f, 175.0f);
+  // Nothing happens without a grey image.
+  images = {cover};
+  NeuralFitImages(nullptr, 20, &images);
+  EXPECT_EQ(images.size(), 1u);
+  Pix *binary = pixCreate(400, 300, 1);
+  NeuralFitImages(binary, 20, &images);
+  EXPECT_EQ(images.size(), 1u);
+  pixDestroy(&binary);
+  pixDestroy(&pix);
+}
+
 TEST_F(NeuralLinesTest, RejectsWrongLayers) {
   NeuralLineNet net;
   EXPECT_TRUE(net.SetLayers(ConstantLayers(1.0f), 16.0f));

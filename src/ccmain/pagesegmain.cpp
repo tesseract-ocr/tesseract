@@ -407,13 +407,14 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
     neural_line_finder_ = std::move(finder);
   }
   std::vector<NeuralLine> lines;
+  std::vector<NeuralImage> images;
   const auto start_time = std::chrono::steady_clock::now();
   // Number of quarter turns clockwise which make the page upright.
   int quarter_turns = 0;
   Image turned_pix;
   if (PSM_OSD_ENABLED(pageseg_mode)) {
     if (!neural_line_finder_->FindLines(BestPix(), &lines,
-                                        kNeuralMinMaskFraction)) {
+                                        kNeuralMinMaskFraction, &images)) {
       return false;
     }
     if (lines.empty()) {
@@ -423,12 +424,13 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
           kNeuralTurnedFactor * neural_line_finder_->last_mask_fraction());
       turned_pix = pixRotateOrth(BestPix(), 1);
       if (turned_pix != nullptr &&
-          neural_line_finder_->FindLines(turned_pix, &lines, min_fraction) &&
+          neural_line_finder_->FindLines(turned_pix, &lines, min_fraction,
+                                         &images) &&
           !lines.empty()) {
         quarter_turns = 1;
       } else {
         turned_pix.destroy();
-        if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
+        if (!neural_line_finder_->FindLines(BestPix(), &lines, 0.0f, &images)) {
           return false;
         }
       }
@@ -439,12 +441,13 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
       turned_pix.destroy();
       turned_pix = pixRotateOrth(BestPix(), quarter_turns);
       if (turned_pix == nullptr ||
-          !neural_line_finder_->FindLines(turned_pix, &lines)) {
+          !neural_line_finder_->FindLines(turned_pix, &lines, 0.0f, &images)) {
         turned_pix.destroy();
         return false;
       }
     }
-  } else if (!neural_line_finder_->FindLines(BestPix(), &lines)) {
+  } else if (!neural_line_finder_->FindLines(BestPix(), &lines, 0.0f,
+                                             &images)) {
     return false;
   }
   neural_pix_ = turned_pix;
@@ -466,10 +469,10 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
     const std::chrono::duration<double> seconds =
         std::chrono::steady_clock::now() - start_time;
     tprintf(
-        "Line detection network: %zu lines, scale %.3f, %d quarter turns, %.1f "
-        "s\n",
-        lines.size(), neural_line_finder_->last_scale(), quarter_turns,
-        seconds.count());
+        "Line detection network: %zu lines, %zu images, scale %.3f, %d quarter "
+        "turns, %.1f s\n",
+        lines.size(), images.size(), neural_line_finder_->last_scale(),
+        quarter_turns, seconds.count());
   }
   auto clip_x = [width, origin_x](float x) {
     return ClipToRange(IntCastRounded(x), 0, width) - origin_x;
@@ -593,6 +596,38 @@ bool Tesseract::NeuralSegmentPage(PageSegMode pageseg_mode,
     first = end;
   }
   binary.destroy();
+  // Each image gets a block of its own after the text. The text lines inside
+  // an image are kept, because an image may show text.
+  if (!block_it.empty()) {
+    block_it.move_to_last();
+  }
+  for (const NeuralImage &image : images) {
+    const TBOX box(clip_x(image.left), clip_y(image.bottom),
+                   clip_x(image.right), clip_y(image.top));
+    if (box.width() < 2 || box.height() < 2) {
+      continue;
+    }
+    auto *block = new BLOCK("", true, 0, 0, box.left(), box.bottom(),
+                            box.right(), box.top());
+    block->pdblk.set_poly_block(new POLY_BLOCK(box, PT_FLOWING_IMAGE));
+    block->set_right_to_left(right_to_left());
+    block->set_re_rotation(re_rotation);
+    // A block which is not text has one row with one word.
+    int32_t xstarts[2] = {box.left(), box.right()};
+    double coeffs[3] = {0.0, 0.0, static_cast<double>(box.bottom())};
+    const float box_height = box.height();
+    auto *row = new ROW(1, xstarts, coeffs, box_height / 2.0f,
+                        box_height / 4.0f, box_height / 4.0f, 0, 1);
+    C_BLOB_LIST blobs;
+    C_BLOB_IT blob_it(&blobs);
+    blob_it.add_after_then_move(C_BLOB::FakeBlob(box));
+    WERD_IT word_it(row->word_list());
+    word_it.add_after_then_move(new WERD(&blobs, 0, nullptr));
+    row->recalc_bounding_box();
+    ROW_IT row_it(block->row_list());
+    row_it.add_after_then_move(row);
+    block_it.add_after_then_move(block);
+  }
   // The skew of the page is that of the median of its wide lines.
   gradient_ = 0.0f;
   if (!slopes.empty()) {
