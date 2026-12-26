@@ -256,12 +256,20 @@ bool AddIntClass(INT_TEMPLATES_STRUCT *Templates, CLASS_ID ClassId, INT_CLASS_ST
  *
  * Globals: none
  *
- * @return Index of next free config.
+ * @return Index of next free config, or -1 if the class is full.
  */
 int AddIntConfig(INT_CLASS_STRUCT *Class) {
   int Index;
 
-  assert(Class->NumConfigs < MAX_NUM_CONFIGS);
+  // The config id indexes ConfigLengths[] and the config bit mask of each
+  // proto, which both have room for MAX_NUM_CONFIGS configs only, so reject
+  // a full class instead of writing out of bounds. The previous check was a
+  // debug-only assertion that release builds skip.
+  if (Class->NumConfigs >= MAX_NUM_CONFIGS) {
+    tesserr << "Error: class already has MAX_NUM_CONFIGS " << MAX_NUM_CONFIGS
+            << " configs in AddIntConfig\n";
+    return -1;
+  }
 
   Index = Class->NumConfigs++;
   Class->ConfigLengths[Index] = 0;
@@ -553,7 +561,15 @@ INT_TEMPLATES_STRUCT *Classify::CreateIntTemplates(CLASSES FloatProtos,
     }
 
     for (ConfigId = 0; ConfigId < FClass->NumConfigs; ConfigId++) {
-      AddIntConfig(IClass);
+      if (AddIntConfig(IClass) < 0) {
+        // The class has more configs than the int templates can hold. The
+        // template set owns IClass by now, so deleting it cleans up the
+        // classes added so far.
+        tesserr << "Error: too many configs for class "
+                << target_unicharset.id_to_unichar(ClassId) << " in CreateIntTemplates\n";
+        delete IntTemplates;
+        return nullptr;
+      }
       ConvertConfig(FClass->Configurations[ConfigId], ConfigId, IClass);
     }
   }

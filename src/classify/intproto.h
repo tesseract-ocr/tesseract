@@ -201,6 +201,9 @@ inline constexpr bool ClipMatchEvidenceOn(int D) { return (D & CLIP_MATCH_EVIDEN
 // ClassId.
 bool AddIntClass(INT_TEMPLATES_STRUCT *Templates, CLASS_ID ClassId, INT_CLASS_STRUCT *Class);
 
+// Adds a new config to Class and returns its id. Returns -1 (leaving Class
+// unchanged) if Class already has MAX_NUM_CONFIGS configs, which is all that
+// ConfigLengths[] and the config bit mask of each proto have room for.
 int AddIntConfig(INT_CLASS_STRUCT *Class);
 
 int AddIntProto(INT_CLASS_STRUCT *Class);
