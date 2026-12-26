@@ -105,9 +105,9 @@ void AppendInputNetwork(ByteWriter *w) {
   w->PutS32(0); // loss type
 }
 
-// A valid NT_MAXPOOL network with three inputs and outputs, which does not
-// scale its input.
-void AppendMaxpoolNetwork(ByteWriter *w) {
+// A valid NT_MAXPOOL network with three inputs and outputs and the given
+// scale factors, as written by Reconfig::Serialize.
+void AppendMaxpoolNetwork(ByteWriter *w, int x_scale = 1, int y_scale = 1) {
   w->PutU8(static_cast<uint32_t>(NT_MAXPOOL));
   w->PutU8(0); // training: TS_DISABLED
   w->PutU8(0); // needs_to_backprop
@@ -116,8 +116,20 @@ void AppendMaxpoolNetwork(ByteWriter *w) {
   w->PutU32(3); // no
   w->PutU32(0); // num_weights
   w->PutString(""); // name
-  w->PutS32(1); // x_scale
-  w->PutS32(1); // y_scale
+  w->PutS32(x_scale);
+  w->PutS32(y_scale);
+}
+
+// Builds a serialized parallel network of the given type holding two
+// NT_MAXPOOL networks with the given scale factors.
+std::vector<char> MakeParallelMaxpools(NetworkType type, int x_scale1, int y_scale1,
+                                       int x_scale2, int y_scale2) {
+  ByteWriter w;
+  AppendNetworkHeader(&w, type);
+  w.PutU32(2); // stack size
+  AppendMaxpoolNetwork(&w, x_scale1, y_scale1);
+  AppendMaxpoolNetwork(&w, x_scale2, y_scale2);
+  return w.data();
 }
 
 // Builds a serialized top-level network: a plumbing layer of the given
@@ -236,6 +248,20 @@ TEST_F(PlumbingTest, RejectsReversedWithTwoNetworks) {
   }
   // A Parallel runs all of its networks, so two are fine there.
   EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2, NT_MAXPOOL)));
+}
+
+// Parallel networks whose outputs differ in size: Parallel::Forward would
+// abort when packing them into a single output.
+TEST_F(PlumbingTest, RejectsParallelWithDifferentOutputSizes) {
+  for (NetworkType type : {NT_PARALLEL, NT_REPLICATED, NT_PAR_RL_LSTM, NT_PAR_2D_LSTM}) {
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 2, 1)));
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 1, 2)));
+    // Scale factors that differ only on a large enough input.
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 20000, 1, 30000, 1)));
+    // The same networks are fine when their outputs have the same size.
+    EXPECT_TRUE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 1, 1)));
+    EXPECT_TRUE(LoadsNetwork(MakeParallelMaxpools(type, 2, 3, 2, 3)));
+  }
 }
 
 // An Input network passes its data on unchanged, but its ni and no describe

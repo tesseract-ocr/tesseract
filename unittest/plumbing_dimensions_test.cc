@@ -10,6 +10,7 @@
 
 #include "include_gunit.h"
 
+#include "maxpool.h"
 #include "parallel.h"
 #include "reconfig.h"
 #include "series.h"
@@ -65,8 +66,11 @@ TEST(PlumbingDimensionsTest, RejectsParallelOutputSumOverflow) {
 }
 
 TEST(PlumbingDimensionsTest, AcceptsParallelOutputSumAtIntLimit) {
-  Reconfig first("first", 1, std::numeric_limits<int>::max() - 1, 1);
-  Reconfig second("second", 1, 1, 1);
+  // The networks of a Parallel must scale their input in the same way. A
+  // Reconfig has an output for each input which it stacks, a Maxpool has as
+  // many outputs as inputs. 65534 * 32769 is the largest int minus 1.
+  Reconfig first("first", 1, 65534, 32769);
+  Maxpool second("second", 1, 65534, 32769);
   Parallel parent("parallel", NT_PARALLEL);
   std::vector<char> data;
   ASSERT_TRUE(SerializeChildren(&data, first, second));
@@ -95,7 +99,7 @@ TEST(PlumbingDimensionsTest, AcceptsMatchingSeriesDimensions) {
 TEST(PlumbingDimensionsTest, RoundTripsValidParallelLayers) {
   Parallel original("parallel", NT_PARALLEL);
   original.AddToStack(new Reconfig("first", 2, 3, 1));
-  original.AddToStack(new Reconfig("second", 2, 2, 1));
+  original.AddToStack(new Maxpool("second", 2, 3, 1));
   std::vector<char> data;
   TFile writer;
   writer.OpenWrite(&data);

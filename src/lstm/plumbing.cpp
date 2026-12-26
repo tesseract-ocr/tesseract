@@ -20,11 +20,36 @@
 
 #include "tprintf.h"
 
+#include <cstdint> // for INT16_MAX
 #include <limits>
 
 #include <utility> // for std::move
 
 namespace tesseract {
+
+// The maximum width or height of an image (coordinates are int16_t).
+const int kMaxImageSize = INT16_MAX;
+
+// Returns true if all the networks in the stack scale the height and the width
+// of their input in the same way, whatever the size of the input is.
+static bool OutputSizesMatch(const std::vector<Network *> &stack) {
+  // A network either divides a dimension by a scale factor or reduces it to 1.
+  // Two different scale factors which leave something of the largest image
+  // give different results (and not 1) for the square of that size. The
+  // largest size itself tells a large scale factor from a reduction to 1.
+  for (int size : {kMaxImageSize, kMaxImageSize * kMaxImageSize}) {
+    StaticShape input_shape;
+    input_shape.SetShape(1, size, size, stack[0]->NumInputs());
+    StaticShape shape0 = stack[0]->OutputShape(input_shape);
+    for (auto network : stack) {
+      StaticShape shape = network->OutputShape(input_shape);
+      if (shape.height() != shape0.height() || shape.width() != shape0.width()) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 // ni_ and no_ will be set by AddToStack.
 Plumbing::Plumbing(const std::string &name) : Network(NT_PARALLEL, name, 0, 0) {}
@@ -320,6 +345,14 @@ bool Plumbing::DeSerialize(TFile *fp) {
       return false;
     }
     AddToStack(network);
+  }
+  // All parallel types pack the outputs of their networks into a single output
+  // (see Parallel::Forward), so these must all have the same size. As an Input
+  // is only accepted as the first layer, no network hides the scaling of the
+  // layers before it from this check.
+  if (type_ != NT_SERIES && !OutputSizesMatch(stack_)) {
+    tprintf("Error: the networks in %s produce outputs of different sizes\n", name_.c_str());
+    return false;
   }
   if ((network_flags_ & NF_LAYER_SPECIFIC_LR) && !fp->DeSerialize(learning_rates_)) {
     return false;
