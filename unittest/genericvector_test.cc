@@ -75,6 +75,33 @@ TEST(GenericVectorTest, RejectsNegativeCounts) {
   EXPECT_FALSE(v.read(&fp, [](TFile *f, int *p) { return f->DeSerialize(p); }));
 }
 
+// More used elements than the rest of the file can hold are rejected before
+// memory is allocated for them.
+TEST(GenericVectorTest, RejectsSizeUsedBeyondData) {
+  std::vector<char> bytes = MakeVector(50000000, 50000000, 2);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  GenericVector<int> v;
+  EXPECT_FALSE(v.read(&fp, [](TFile *f, int *p) { return f->DeSerialize(p); }));
+  EXPECT_EQ(v.size(), 0);
+  fp.Rewind();
+  EXPECT_FALSE(v.read(&fp, nullptr));
+  EXPECT_EQ(v.size(), 0);
+}
+
+// Memory is only allocated for the used elements, not for the reserved
+// number, which a file can set to any value up to the limit.
+TEST(GenericVectorTest, AcceptsLargeReservedSize) {
+  std::vector<char> bytes = MakeVector(50000000, 2, 2);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  GenericVector<int> v;
+  ASSERT_TRUE(v.read(&fp, [](TFile *f, int *p) { return f->DeSerialize(p); }));
+  EXPECT_EQ(v.size(), 2);
+  EXPECT_EQ(v[1], 1);
+  EXPECT_LT(v.size_reserved(), 1000);
+}
+
 // A consistent vector must still be accepted.
 TEST(GenericVectorTest, AcceptsConsistentVector) {
   std::vector<char> bytes = MakeVector(4, 2, 2);
