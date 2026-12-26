@@ -147,9 +147,12 @@ Image Input::PrepareLSTMInputs(const ImageData &image_data, const Network *netwo
 // If depth == 3, convert to 24 bit color, otherwise normalized grey.
 // Scale to target height, if the shape's height is > 1, or its depth if the
 // height == 1. If height == 0 then no scaling.
+// Returns false if the pix could not be converted or scaled (for example
+// because the result would be too large for Leptonica). The input is not
+// changed in that case.
 // NOTE: It isn't safe for multiple threads to call this on the same pix.
 /* static */
-void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *randomizer,
+bool Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *randomizer,
                             NetworkIO *input) {
   bool color = shape.depth() == 3;
   Image var_pix = pix;
@@ -172,6 +175,11 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
       normed_pix = pixConvertTo8(var_pix, false);
     }
   }
+  if (normed_pix == nullptr) {
+    tprintf("Image too large to convert!! Size = %dx%d\n", pixGetWidth(var_pix),
+            pixGetHeight(var_pix));
+    return false;
+  }
   int height = pixGetHeight(normed_pix);
   int target_height = shape.height();
   if (target_height == 1) {
@@ -183,6 +191,11 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     Image scaled_pix = pixScale(normed_pix, im_factor, im_factor);
     normed_pix.destroy();
     normed_pix = scaled_pix;
+    if (normed_pix == nullptr) {
+      tprintf("Image too large to scale!! Size = %dx%d to height %d\n", pixGetWidth(var_pix),
+              pixGetHeight(var_pix), target_height);
+      return false;
+    }
   }
   if (normed_pix == nullptr) {
     // The caller skips the line, as it does for too large arrays.
@@ -196,6 +209,7 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     throw;
   }
   normed_pix.destroy();
+  return true;
 }
 
 } // namespace tesseract.

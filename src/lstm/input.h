@@ -89,8 +89,11 @@ public:
   // If depth == 3, convert to 24 bit color, otherwise normalized grey.
   // Scale to target height, if the shape's height is > 1, or its depth if the
   // height == 1. If height == 0 then no scaling.
+  // Returns false if the pix could not be converted or scaled (for example
+  // because the result would be too large for Leptonica). The input is not
+  // changed in that case.
   // NOTE: It isn't safe for multiple threads to call this on the same pix.
-  static void PreparePixInput(const StaticShape &shape, const Image pix,
+  static bool PreparePixInput(const StaticShape &shape, const Image pix,
                               TRand *randomizer, NetworkIO *input);
 
 private:

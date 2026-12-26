@@ -485,7 +485,11 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
   inputs->set_int_mode(IntInput());
   SetRandomSeed();
   try {
-    Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
+    if (!Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs)) {
+      tprintf("Line cannot be recognized!!\n");
+      pix.destroy();
+      return false;
+    }
     network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
   } catch (const std::length_error &) {
     // A layer needs an array with more elements than GENERIC_2D_ARRAY can
@@ -506,7 +510,11 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
       inv_inputs.set_int_mode(IntInput());
       SetRandomSeed();
       pixInvert(pix, pix);
-      Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, &inv_inputs);
+      if (!Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, &inv_inputs)) {
+        tprintf("Line cannot be recognized!!\n");
+        pix.destroy();
+        return false;
+      }
       network_->Forward(debug, inv_inputs, nullptr, &scratch_space_, &inv_outputs);
       float inv_min, inv_mean, inv_sd;
       OutputStats(inv_outputs, &inv_min, &inv_mean, &inv_sd);
