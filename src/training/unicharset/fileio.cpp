@@ -41,15 +41,6 @@ FILE *File::Open(const std::string &filename, const std::string &mode) {
   return fopen(filename.c_str(), mode.c_str());
 }
 
-FILE *File::OpenOrDie(const std::string &filename, const std::string &mode) {
-  FILE *stream = fopen(filename.c_str(), mode.c_str());
-  if (stream == nullptr) {
-    tprintf("Unable to open '%s' in mode '%s': %s\n", filename.c_str(), mode.c_str(),
-            strerror(errno));
-  }
-  return stream;
-}
-
 void File::WriteStringToFileOrDie(const std::string &str, const std::string &filename) {
   FILE *stream = fopen(filename.c_str(), "wb");
   if (stream == nullptr) {
