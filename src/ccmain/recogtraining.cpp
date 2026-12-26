@@ -48,10 +48,8 @@ FILE *Tesseract::init_recog_training(const char *filename) {
   }
   output_fname += ".txt";
   FILE *output_file = fopen(output_fname.c_str(), "a+");
-  if (output_file == nullptr) {
-    tprintf("Error: Could not open file %s\n", output_fname.c_str());
-    ASSERT_HOST(output_file);
-  }
+  ASSERT_HOST_MSG(output_file != nullptr, "Error: Could not open file %s\n",
+                  output_fname.c_str());
   return output_file;
 }
 
@@ -97,10 +95,7 @@ void Tesseract::recog_training_segmented(const char *filename, PAGE_RES *page_re
   box_fname += ".box";
   // ReadNextBox() will close box_file
   FILE *box_file = fopen(box_fname.c_str(), "r");
-  if (box_file == nullptr) {
-    tprintf("Error: Could not open file %s\n", box_fname.c_str());
-    ASSERT_HOST(box_file);
-  }
+  ASSERT_HOST_MSG(box_file != nullptr, "Error: Could not open file %s\n", box_fname.c_str());
 
   PAGE_RES_IT page_res_it(page_res);
   std::string label;

@@ -50,11 +50,12 @@ void Tesseract::recog_word(WERD_RES *word) {
   ASSERT_HOST(static_cast<unsigned>(word->best_choice->length()) == word->box_word->length());
   // Check that the ratings matrix size matches the sum of all the
   // segmentation states.
-  if (!word->StatesAllValid()) {
+  const bool states_all_valid = word->StatesAllValid();
+  if (!states_all_valid) {
     tprintf("Not all words have valid states relative to ratings matrix!!");
     word->DebugWordChoices(true, nullptr);
-    ASSERT_HOST(word->StatesAllValid());
   }
+  ASSERT_HOST(states_all_valid);
   if (tessedit_override_permuter) {
     /* Override the permuter type if a straight dictionary check disagrees. */
     uint8_t perm_type = word->best_choice->permuter();

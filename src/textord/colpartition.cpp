@@ -1616,7 +1616,8 @@ static TO_BLOCK *MoveBlobsToBlock(bool vertical_text, int line_spacing,
     // bounds of the region.
     for (BLOBNBOX_C_IT bb_it(part->boxes()); !bb_it.empty(); bb_it.forward()) {
       BLOBNBOX *bblob = bb_it.extract();
-      if (bblob->owner() != part) {
+      const bool owned_by_part = bblob->owner() == part;
+      if (!owned_by_part) {
         tprintf("Ownership incorrect for blob:");
         bblob->bounding_box().print();
         tprintf("Part=");
@@ -1628,7 +1629,7 @@ static TO_BLOCK *MoveBlobsToBlock(bool vertical_text, int line_spacing,
           bblob->owner()->Print();
         }
       }
-      ASSERT_HOST(bblob->owner() == part);
+      ASSERT_HOST(owned_by_part);
       // Assert failure here is caused by arbitrarily changing the partition
       // type without also changing the blob type, such as in
       // InsertSmallBlobsAsUnknowns.

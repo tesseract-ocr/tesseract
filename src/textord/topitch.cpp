@@ -1697,13 +1697,14 @@ void find_repeated_chars(TO_BLOCK *block) { // Block to search.
         // repeated set will be removed from the blob list. box_it will be
         // set to point to the blob after the end of the extracted sequence.
         word = make_real_word(&box_it, blobcount, box_it.at_first(), 1);
-        if (!box_it.empty() && box_it.data()->joined_to_prev()) {
+        const bool joined_to_prev = !box_it.empty() && box_it.data()->joined_to_prev();
+        if (joined_to_prev) {
           tprintf("Bad box joined to prev at");
           box_it.data()->bounding_box().print();
           tprintf("After repeated word:");
           word->bounding_box().print();
         }
-        ASSERT_HOST(box_it.empty() || !box_it.data()->joined_to_prev());
+        ASSERT_HOST(!joined_to_prev);
         word->set_flag(W_REP_CHAR, true);
         word->set_flag(W_DONT_CHOP, true);
         word_it.add_after_then_move(word);
