@@ -221,9 +221,6 @@ void ParamUtils::SaveParams(SetParamConstraint constraint, const ParamsVectors *
   }
 }
 
-// Restores the parameter values saved by SaveParams.
-// Skip redundant writes because the backup includes globals shared by all
-// instances. Callers must still synchronize changes to global parameters.
 void ParamUtils::RestoreParams(const ParamsBackup &backup) {
   const auto restore = [](const auto &params) {
     for (const auto &[param, value] : params) {
