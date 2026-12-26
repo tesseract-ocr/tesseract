@@ -26,6 +26,8 @@
 #include "edgloop.h"
 #include "scanedg.h"
 
+#include <algorithm> // for std::find_if, std::lower_bound, std::sort
+
 #define BUCKETSIZE 16
 
 namespace tesseract {
@@ -54,6 +56,115 @@ static INT_VAR(edges_patharea_ratio, 40,
 static double_VAR(edges_childarea, 0.5, "Min area fraction of child outline");
 static double_VAR(edges_boxarea, 0.875,
                   "Min area fraction of grandchild for box");
+
+/**
+ * @name OutlineParent
+ *
+ * Tests whether outlines are inside a given parent outline, with the same
+ * result as C_OUTLINE::operator<. That walks every step of the parent for
+ * each test (C_OUTLINE::winding_number), so a long outline with thousands of
+ * other outlines under its bounding box costs minutes of CPU. Instead, the
+ * vertical steps of the parent are collected once, sorted by (y, x) and
+ * given the winding number to their left, so that each test is a binary
+ * search. The sort is only done after a few tests, so that ordinary glyphs
+ * with a handful of neighbours do not pay for it.
+ */
+
+class OutlineParent {
+public:
+  explicit OutlineParent(const C_OUTLINE &outline) : outline_(outline) {}
+
+  // Returns true if child is inside the parent, as child < parent does.
+  bool Contains(const C_OUTLINE &child) {
+    if (!child.bounding_box().overlap(outline_.bounding_box())) {
+      return false; // can't be contained
+    }
+    if (crossings_.empty()) {
+      if (++num_tests_ <= kMaxSlowTests) {
+        return child < outline_; // not worth sorting yet
+      }
+      FindCrossings();
+    }
+    int16_t count = INTERSECTING; // winding count
+    ICOORD pos = child.start_pos();
+    for (int32_t stepindex = 0;
+         stepindex < child.pathlength() &&
+         (count = WindingNumber(pos)) == INTERSECTING;
+         stepindex++) {
+      pos += child.step(stepindex); // try all points
+    }
+    if (count == INTERSECTING) {
+      // No steps, or all points on the parent: leave the rare case to the
+      // original, which then tries the other way round.
+      return child < outline_;
+    }
+    return count != 0;
+  }
+
+private:
+  // A vertical step of the parent between (x, y) and (x, y + 1).
+  struct Crossing {
+    TDimension y;
+    TDimension x;
+    int16_t count; // winding number just left of the step
+  };
+
+  // Orders crossings by row, then by column.
+  static bool Before(const Crossing &crossing, const ICOORD &point) {
+    return crossing.y != point.y() ? crossing.y < point.y()
+                                   : crossing.x < point.x();
+  }
+
+  // Collects the vertical steps of the parent and sorts them.
+  void FindCrossings() {
+    crossings_.reserve(outline_.pathlength());
+    ICOORD pos = outline_.start_pos();
+    for (int32_t stepindex = 0; stepindex < outline_.pathlength();
+         stepindex++) {
+      ICOORD stepvec = outline_.step(stepindex);
+      if (stepvec.y() > 0) {
+        crossings_.push_back({pos.y(), pos.x(), 1}); // crossing upwards
+      }
+      pos += stepvec;
+      if (stepvec.y() < 0) {
+        crossings_.push_back({pos.y(), pos.x(), -1}); // crossing back
+      }
+    }
+    std::sort(crossings_.begin(), crossings_.end(),
+              [](const Crossing &c1, const Crossing &c2) {
+                return Before(c1, ICOORD(c2.x, c2.y));
+              });
+    // Sum the counts from the right-hand end of each row, so that each
+    // crossing holds the winding number of every point to its left on
+    // the row, up to the previous crossing.
+    for (auto i = crossings_.size(); i > 1; i--) {
+      if (crossings_[i - 2].y == crossings_[i - 1].y) {
+        crossings_[i - 2].count += crossings_[i - 1].count;
+      }
+    }
+  }
+
+  // Returns the same as outline_.winding_number(point).
+  int16_t WindingNumber(const ICOORD &point) const {
+    auto crossing =
+        std::lower_bound(crossings_.begin(), crossings_.end(), point, Before);
+    if (crossing == crossings_.end() || crossing->y != point.y()) {
+      return 0; // nothing to the right on this row
+    }
+    if (crossing->x == point.x()) {
+      return INTERSECTING; // going through point
+    }
+    return crossing->count;
+  }
+
+  // Number of tests done the slow way before sorting, which costs about
+  // as much as this many walks round the parent.
+  static const int kMaxSlowTests = 16;
+
+  const C_OUTLINE &outline_;
+  int num_tests_ = 0;
+  std::vector<Crossing> crossings_; // sorted by y, then x
+};
 
 /**
  * @name OL_BUCKETS::OL_BUCKETS
@@ -128,6 +239,7 @@ int32_t OL_BUCKETS::outline_complexity(C_OUTLINE *outline, // parent outline
   int32_t child_count;      // no of children
   int32_t grandchild_count; // no of grandchildren
   C_OUTLINE_IT child_it;    // search iterator
+  OutlineParent parent(*outline);
 
   TBOX olbox = outline->bounding_box();
   xmin = (olbox.left() - bl.x()) / BUCKETSIZE;
@@ -149,7 +261,7 @@ int32_t OL_BUCKETS::outline_complexity(C_OUTLINE *outline, // parent outline
       for (child_it.mark_cycle_pt(); !child_it.cycled_list();
            child_it.forward()) {
         child = child_it.data();
-        if (child == outline || !(*child < *outline)) {
+        if (child == outline || !parent.Contains(*child)) {
           continue;
         }
         child_count++;
@@ -208,6 +320,7 @@ int32_t OL_BUCKETS::count_children( // recursive count
   int32_t child_length;     // current child
   TBOX olbox;
   C_OUTLINE_IT child_it; // search iterator
+  OutlineParent parent(*outline);
 
   olbox = outline->bounding_box();
   xmin = (olbox.left() - bl.x()) / BUCKETSIZE;
@@ -228,7 +341,7 @@ int32_t OL_BUCKETS::count_children( // recursive count
       for (child_it.mark_cycle_pt(); !child_it.cycled_list();
            child_it.forward()) {
         child = child_it.data();
-        if (child != outline && *child < *outline) {
+        if (child != outline && parent.Contains(*child)) {
           child_count++;
           if (child_count <= max_count) {
             // Avoid an integer division by zero if the parameter is not
@@ -327,6 +440,7 @@ void OL_BUCKETS::extract_children( // recursive count
   TDimension ymin, ymax;
   TBOX olbox;
   C_OUTLINE_IT child_it; // search iterator
+  OutlineParent parent(*outline);
 
   olbox = outline->bounding_box();
   xmin = (olbox.left() - bl.x()) / BUCKETSIZE;
@@ -338,7 +452,7 @@ void OL_BUCKETS::extract_children( // recursive count
       child_it.set_to_list(&buckets[yindex * bxdim + xindex]);
       for (child_it.mark_cycle_pt(); !child_it.cycled_list();
            child_it.forward()) {
-        if (*child_it.data() < *outline) {
+        if (parent.Contains(*child_it.data())) {
           it->add_after_then_move(child_it.extract());
         }
       }
