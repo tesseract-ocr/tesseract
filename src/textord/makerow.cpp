@@ -2314,6 +2314,7 @@ void assign_blobs_to_rows( // find lines
   float near_dist;              // dist to nearest row
   ICOORD testpt;                // testing only
   BLOBNBOX *blob;               // current blob
+  BLOBNBOX *prev_blob;          // last blob in dest_row
   TO_ROW *row;                  // current row
   TO_ROW *dest_row = nullptr;   // row to put blob in
                                 // iterators
@@ -2344,6 +2345,7 @@ void assign_blobs_to_rows( // find lines
   last_x = left_x;
   for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
     blob = blob_it.data();
+    prev_blob = nullptr;
     if (gradient != nullptr) {
       block_skew = (1 - 1 / g_length) * blob->bounding_box().bottom() +
                    *gradient / g_length * blob->bounding_box().left();
@@ -2406,6 +2408,12 @@ void assign_blobs_to_rows( // find lines
         }
       }
       if (overlap_result == ASSIGN) {
+        // The blob list is singly linked, so fetch its last blob before the
+        // new one is appended: a fresh iterator has the last element as prev.
+        if (!dest_row->blob_list()->empty()) {
+          BLOBNBOX_IT last_blob_it(dest_row->blob_list());
+          prev_blob = last_blob_it.data_relative(-1);
+        }
         dest_row->add_blob(blob_it.extract(), top, bottom, block->line_size);
       }
       if (overlap_result == NEW_ROW) {
@@ -2452,10 +2460,9 @@ void assign_blobs_to_rows( // find lines
         // Keep rows in order.
         row_it.add_after_then_move(row);
       }
-      BLOBNBOX_IT added_blob_it(dest_row->blob_list());
-      added_blob_it.move_to_last();
-      TBOX prev_box = added_blob_it.data_relative(-1)->bounding_box();
-      if (dest_row->blob_list()->singleton() || !prev_box.major_x_overlap(blob->bounding_box())) {
+      // prev_blob is null when blob started a new row or was its first.
+      if (prev_blob == nullptr ||
+          !prev_blob->bounding_box().major_x_overlap(blob->bounding_box())) {
         block_skew = (1 - smooth_factor) * block_skew +
                      smooth_factor * (blob->bounding_box().bottom() - dest_row->initial_min_y());
       }
