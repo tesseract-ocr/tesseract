@@ -177,12 +177,13 @@ public:
   // Returns the number of weights initialized.
   virtual int InitWeights(float range, TRand *randomizer);
   // Changes the number of outputs to the outside world to the size of the given
-  // code_map. Recursively searches the entire network for Softmax layers that
-  // have exactly old_no outputs, and operates only on those, leaving all others
-  // unchanged. This enables networks with multiple output layers to get all
-  // their softmaxes updated, but if an internal layer, uses one of those
-  // softmaxes for input, then the inputs will effectively be scrambled.
-  // TODO(rays) Fix this before any such network is implemented.
+  // code_map. Recursively searches the output layers of the network for
+  // Softmax layers that have exactly old_no outputs, and operates only on
+  // those, leaving all others unchanged. This enables networks with multiple
+  // output layers to get all their softmaxes updated. A softmax whose outputs
+  // are the inputs of another layer (any but the last network of a Series, or
+  // the softmax inside an LSTM) is left unchanged, as its consumer keeps its
+  // size, so the caller must check that the number of outputs did change.
   // The softmaxes are resized by copying the old weight matrix entries for each
   // output from code_map[output] where non-negative, and uses the mean (over
   // all outputs) of the existing weights for all outputs with negative code_map

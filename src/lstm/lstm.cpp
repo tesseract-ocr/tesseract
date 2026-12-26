@@ -191,11 +191,11 @@ int LSTM::InitWeights(float range, TRand *randomizer) {
 
 // Recursively searches the network for softmaxes with old_no outputs,
 // and remaps their outputs according to code_map. See network.h for details.
-int LSTM::RemapOutputs(int old_no, const std::vector<int> &code_map) {
-  if (softmax_ != nullptr) {
-    num_weights_ -= softmax_->num_weights();
-    num_weights_ += softmax_->RemapOutputs(old_no, code_map);
-  }
+// The outputs of softmax_ are the outputs of this layer (no_) and are fed back
+// into the gates (nf_, na_ and the gate weights are sized for them), so the
+// softmax cannot be resized on its own and is left unchanged.
+int LSTM::RemapOutputs([[maybe_unused]] int old_no,
+                       [[maybe_unused]] const std::vector<int> &code_map) {
   return num_weights_;
 }
 

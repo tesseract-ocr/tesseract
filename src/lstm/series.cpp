@@ -62,7 +62,10 @@ int Series::RemapOutputs(int old_no, const std::vector<int> &code_map) {
   num_weights_ = 0;
   tprintf("Num (Extended) outputs,weights in Series:\n");
   for (auto &i : stack_) {
-    int weights = i->RemapOutputs(old_no, code_map);
+    // Only the last network produces the outputs of the series. The outputs of
+    // any other are the inputs of the next network, which is not resized with
+    // them, so they are left unchanged.
+    int weights = i == stack_.back() ? i->RemapOutputs(old_no, code_map) : i->num_weights();
     tprintf("  %s:%d, %d\n", i->spec().c_str(), i->NumOutputs(), weights);
     num_weights_ += weights;
   }
