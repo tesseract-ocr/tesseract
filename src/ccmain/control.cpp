@@ -1158,6 +1158,11 @@ void Tesseract::AssignDiacriticsToNewBlobs(const std::vector<C_OUTLINE *> &outli
     if (debug_noise_removal) {
       tprintf("Num blobless outlines = %d\n", num_blob_outlines);
     }
+    // As with overlapping outlines, don't try to sort out too many at once:
+    // the number of trial recognitions is quadratic in the size of the group.
+    if (num_blob_outlines >= noise_maxperblob) {
+      continue;
+    }
     C_BLOB *left_blob = blob_it.data();
     TBOX left_box = left_blob->bounding_box();
     C_BLOB *right_blob = blob_it.at_last() ? nullptr : blob_it.data_relative(1);
