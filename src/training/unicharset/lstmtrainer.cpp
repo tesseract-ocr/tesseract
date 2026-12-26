@@ -783,15 +783,8 @@ int LSTMTrainer::ReduceLayerLearningRates(TFloat factor, int num_samples,
         // Train again on the same sample, again holding back the updates.
         layer_trainer.TrainOnLine(trainingdata, true);
         // Count the sign changes in the updates in layer vs in copy_trainer.
-        float before_bad = bad_sums[ww][i];
-        float before_ok = ok_sums[ww][i];
         layer->CountAlternators(*copy_trainer.GetLayer(layers[i]),
                                 &ok_sums[ww][i], &bad_sums[ww][i]);
-        float bad_frac =
-            bad_sums[ww][i] + ok_sums[ww][i] - before_bad - before_ok;
-        if (bad_frac > 0.0f) {
-          bad_frac = (bad_sums[ww][i] - before_bad) / bad_frac;
-        }
       }
     }
     ++iteration;
