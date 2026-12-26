@@ -1341,6 +1341,7 @@ check_PROGRAMS += tfile_test
 check_PROGRAMS += thresholder_test
 check_PROGRAMS += to_row_test
 check_PROGRAMS += tprintf_test
+check_PROGRAMS += unicharmap_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1766,6 +1767,10 @@ tprintf_test_LDADD = $(TESS_LIBS)
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)
 unichar_test_LDADD = $(TRAINING_LIBS) $(ICU_UC_LIBS)
+
+unicharmap_test_SOURCES = unittest/unicharmap_test.cc
+unicharmap_test_CPPFLAGS = $(unittest_CPPFLAGS)
+unicharmap_test_LDADD = $(TESS_LIBS)
 
 unicharcompress_test_SOURCES = unittest/unicharcompress_test.cc
 unicharcompress_test_CPPFLAGS = $(unittest_CPPFLAGS)

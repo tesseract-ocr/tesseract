@@ -22,6 +22,9 @@
 
 #include <tesseract/unichar.h>
 
+#include <string>
+#include <unordered_map>
+
 namespace tesseract {
 
 // A UNICHARMAP stores unique unichars. Each of them is associated with one
@@ -56,17 +59,13 @@ public:
   void clear();
 
 private:
-  // The UNICHARMAP is represented as a tree whose nodes are of type
-  // UNICHARMAP_NODE.
-  struct UNICHARMAP_NODE {
-    UNICHARMAP_NODE();
-    ~UNICHARMAP_NODE();
+  // The UNICHARMAP is represented as a hash map from the unichar
+  // representation to its id, so its size is proportional to the total
+  // length of the representations it stores.
+  std::unordered_map<std::string, UNICHAR_ID> ids;
 
-    UNICHARMAP_NODE *children;
-    UNICHAR_ID id;
-  };
-
-  UNICHARMAP_NODE *nodes;
+  // Length of the longest unichar representation in the UNICHARMAP.
+  size_t max_length = 0;
 };
 
 } // namespace tesseract
