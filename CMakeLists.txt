@@ -1004,6 +1004,8 @@ if(INSTALL_CONFIGS)
           DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/tessdata/configs)
   install(FILES ${TESSERACT_TESSCONFIGS}
           DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/tessdata/tessconfigs)
+  install(FILES tessdata/neural_lines.bin
+          DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/tessdata)
 endif()
 
 # ##############################################################################
