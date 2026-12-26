@@ -34,6 +34,11 @@ class DENORM;
 
 // Max perimeter to width ratio for a baseline position above box bottom.
 const double kMaxPerimeterWidthRatio = 8.0;
+// Max number of outlines that the list constructor nests into a hierarchy.
+// position_outline compares each outline with all those placed before it,
+// so the cost is quadratic in the list length, and nothing with this many
+// outlines is a character anyway.
+const int kMaxOutlinesToNest = 1000;
 
 /**********************************************************************
  * position_outline
@@ -156,14 +161,22 @@ static void reverse_outline_list(C_OUTLINE_LIST *list) {
  *
  * Constructor to build a C_BLOB from a list of C_OUTLINEs.
  * The C_OUTLINEs are not copied so the source list is emptied.
- * The C_OUTLINEs are nested correctly in the blob.
+ * The C_OUTLINEs are nested correctly in the blob, unless there are more
+ * than kMaxOutlinesToNest of them, in which case they all stay at the
+ * top level.
  **********************************************************************/
 
 C_BLOB::C_BLOB(C_OUTLINE_LIST *outline_list) {
-  for (C_OUTLINE_IT ol_it(outline_list); !ol_it.empty(); ol_it.forward()) {
-    C_OUTLINE *outline = ol_it.extract();
-    // Position this outline in appropriate position in the hierarchy.
-    position_outline(outline, &outlines);
+  if (outline_list->length() > kMaxOutlinesToNest) {
+    // Too many to nest in reasonable time: keep them all at the top level.
+    C_OUTLINE_IT ol_it(&outlines);
+    ol_it.add_list_after(outline_list);
+  } else {
+    for (C_OUTLINE_IT ol_it(outline_list); !ol_it.empty(); ol_it.forward()) {
+      C_OUTLINE *outline = ol_it.extract();
+      // Position this outline in appropriate position in the hierarchy.
+      position_outline(outline, &outlines);
+    }
   }
   CheckInverseFlagAndDirection();
 }
