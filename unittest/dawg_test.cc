@@ -107,4 +107,25 @@ TEST_F(DawgTest, TestMatching) {
   EXPECT_TRUE(trie.prefix_in_dawg(space_apos, true));
 }
 
+// The pattern unichars which initialize_patterns adds to the unicharset must
+// fit into the edges of the trie for any size of the original unicharset.
+TEST_F(DawgTest, TestPatternsGrowUnicharset) {
+  for (size_t size = 120; size <= 130; ++size) {
+    UNICHARSET unicharset;
+    for (char32 c = 0x4e00; unicharset.size() < size; ++c) {
+      unicharset.unichar_insert(UNICHAR::UTF32ToUTF8({c}).c_str());
+    }
+    tesseract::Trie trie(tesseract::DAWG_TYPE_PATTERN, "patterns", USER_PATTERN_PERM,
+                         unicharset.size(), 0);
+    trie.initialize_patterns(&unicharset);
+    for (size_t id = 0; id < unicharset.size(); ++id) {
+      WERD_CHOICE word(&unicharset);
+      word.append_unichar_id(id, 1, 0.0f, 0.0f);
+      EXPECT_FALSE(trie.word_in_dawg(word)) << "size " << size << ", id " << id;
+      EXPECT_TRUE(trie.add_word_to_dawg(word));
+      EXPECT_TRUE(trie.word_in_dawg(word)) << "size " << size << ", id " << id;
+    }
+  }
+}
+
 } // namespace tesseract
