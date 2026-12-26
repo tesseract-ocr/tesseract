@@ -100,6 +100,8 @@ public:
   // im_box and rerotation are used to map blob coordinates onto the
   // nontext_map, which is used to prevent the spread of text neighbourhoods
   // into images.
+  // Since a change of type can spread to the neighbours, the partitions are
+  // revisited until nothing changes any more.
   // Returns true if anything was changed.
   bool GridSmoothNeighbours(BlobTextFlowType source_type, Image nontext_map,
                             const TBOX &im_box, const FCOORD &rerotation);
