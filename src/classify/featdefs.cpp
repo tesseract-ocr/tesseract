@@ -179,7 +179,8 @@ CHAR_DESC_STRUCT *ReadCharDescription(const FEATURE_DEFS_STRUCT &FeatureDefs, FI
 
   auto CharDesc = new CHAR_DESC_STRUCT(FeatureDefs);
   for (; NumSetsToRead > 0; NumSetsToRead--) {
-    tfscanf(File, "%s", ShortName);
+    // The width keeps a long name in the file within ShortName.
+    tfscanf(File, "%79s", ShortName);
     int Type = ShortNameToFeatureType(FeatureDefs, ShortName);
     CharDesc->FeatureSets[Type] = ReadFeatureSet(File, FeatureDefs.FeatureDesc[Type]);
   }
