@@ -1443,6 +1443,10 @@ void TableFinder::GridMergeTableRegions() {
       neighbor_found = false;
       GridSearch<ColSegment, ColSegment_CLIST, ColSegment_C_IT> rectsearch(
           &table_grid_);
+      // A region is in every grid cell it covers, so test each neighbor only
+      // once. RemoveBBox() clears the returned set, so after a merge the
+      // remaining neighbors are still tested against the grown box.
+      rectsearch.SetUniqueMode(true);
       rectsearch.StartRectSearch(search_region);
       ColSegment *neighbor = nullptr;
       while ((neighbor = rectsearch.NextRectSearch()) != nullptr) {
@@ -1491,11 +1495,11 @@ bool TableFinder::BelongToOneTable(const TBOX &box1, const TBOX &box2) {
   if (box1.overlap(box2)) {
     return true;
   }
-  // Check for ColPartitions spanning both table regions
-  TBOX bbox = box1.bounding_union(box2);
-  // Start a rect search on bbox
+  // Check for ColPartitions spanning both table regions. Such a partition
+  // overlaps each of them and is in every grid cell it covers, so searching
+  // the smaller region is enough to find it.
   ColPartitionGridSearch rectsearch(&clean_part_grid_);
-  rectsearch.StartRectSearch(bbox);
+  rectsearch.StartRectSearch(box1.area() <= box2.area() ? box1 : box2);
   ColPartition *part = nullptr;
   while ((part = rectsearch.NextRectSearch()) != nullptr) {
     const TBOX &part_box = part->bounding_box();
