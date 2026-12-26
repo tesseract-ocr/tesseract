@@ -336,6 +336,11 @@ bool UnicharCompress::DeSerialize(TFile *fp) {
     return false;
   }
   ComputeCodeRange();
+  // A recoder without a single non-empty code cannot encode or decode
+  // anything, so it can only come from a corrupt model. Reject it.
+  if (code_range_ <= 0) {
+    return false;
+  }
   SetupDecoder();
   return true;
 }
@@ -410,14 +415,17 @@ void UnicharCompress::SetupDecoder() {
   is_valid_start_.resize(code_range_);
   for (unsigned c = 0; c < encoder_.size(); ++c) {
     const RecodedCharID &code = encoder_[c];
+    uint32_t len = code.length();
+    if (len == 0) {
+      // An empty code has no first value and can never be decoded, so it
+      // must be skipped before code(0) is used. A (corrupt) recoder holding
+      // only empty codes has code_range_ == 0 and is_valid_start_ is empty.
+      continue;
+    }
     decoder_[code] = c;
     ASSERT_HOST(code(0) >= 0 && code(0) < code_range_);
     is_valid_start_[code(0)] = true;
     RecodedCharID prefix = code;
-    uint32_t len = code.length();
-    if (len == 0) {
-      continue;
-    }
     --len;
     prefix.Truncate(len);
     auto final_it = final_codes_.find(prefix);

@@ -75,6 +75,21 @@ TEST(RecoderTest, RejectsHugeCode) {
   EXPECT_FALSE(recoder.DeSerialize(&fp));
 }
 
+// A recoder holding only empty codes also keeps code_range_ at 0. Such a
+// recoder can never decode anything, so it is rejected at load instead of
+// failing the code(0) assertion in SetupDecoder.
+TEST(RecoderTest, RejectsOnlyEmptyCodes) {
+  ByteWriter w;
+  w.PutU32(1); // number of codes
+  w.PutU8(1); // self_normalized_
+  w.PutU32(0); // length_
+  const std::vector<char> &bytes = w.data();
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  UnicharCompress recoder;
+  EXPECT_FALSE(recoder.DeSerialize(&fp));
+}
+
 // A valid recoder must still be accepted and usable.
 TEST(RecoderTest, AcceptsValidCodes) {
   std::vector<char> bytes = MakeRecoder({0, 1});
