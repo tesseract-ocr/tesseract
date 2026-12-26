@@ -97,6 +97,37 @@ std::vector<char> MakeLstmNetwork(int ni, int no, int32_t na,
   return w.data();
 }
 
+// A serialized 1-D NT_LSTM_SOFTMAX_ENCODED network with ni inputs, ns
+// states and no outputs, whose gates are sized for a feedback width of
+// nf: header, na_ = ni + nf + ns, the four gates (ns x na_ + 1), then
+// the nested NT_SOFTMAX layer (ns inputs, no outputs).
+std::vector<char> MakeEncodedSoftmaxLstmNetwork(int ni, int ns, int no, int nf) {
+  const int32_t na = ni + nf + ns;
+  ByteWriter w;
+  w.PutU8(static_cast<uint32_t>(NT_LSTM_SOFTMAX_ENCODED));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ni));
+  w.PutU32(static_cast<uint32_t>(no));
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  w.PutS32(na);
+  for (int g = 0; g < 4; ++g) {
+    PutGateMatrix(&w, ns, na + 1);
+  }
+  w.PutU8(static_cast<uint32_t>(NT_SOFTMAX));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ns));
+  w.PutU32(static_cast<uint32_t>(no));
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  PutGateMatrix(&w, no, ns + 1);
+  return w.data();
+}
+
 // Builds the input a standalone LSTM layer would receive: one row of
 // the given width with ni features.
 NetworkIO MakeInput(int ni, int width) {
@@ -187,6 +218,37 @@ TEST(LstmLayerTest, RejectsZeroStates) {
   Network *net = Network::CreateFromFile(&fp);
   EXPECT_EQ(net, nullptr);
   delete net;
+}
+
+// A binary-encoded softmax LSTM with no outputs must be rejected. On
+// unpatched code nf_ = ceil_log2(0) is undefined (__builtin_clz(0)), so
+// whatever value the compiled code happens to produce is accepted by the
+// na_ check, and Forward then copies nf_ floats out of the empty
+// softmax_output buffer (heap out-of-bounds read). Any nf in 0..31 could be
+// the one the build produces, so try them all.
+TEST(LstmLayerTest, RejectsEncodedSoftmaxWithoutOutputs) {
+  for (int nf = 0; nf < 32; ++nf) {
+    std::vector<char> bytes = MakeEncodedSoftmaxLstmNetwork(1, 4, 0, nf);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    Network *net = Network::CreateFromFile(&fp);
+    if (net == nullptr) {
+      continue; // Fixed: the layer without outputs is rejected at load.
+    }
+    RunForward(net, 1, 2);
+    FAIL() << "crafted softmax LSTM layer with no outputs was accepted for nf=" << nf;
+  }
+}
+
+// A consistent binary-encoded softmax LSTM layer (3 outputs, so nf_ = 2)
+// must still be accepted and usable.
+TEST(LstmLayerTest, AcceptsEncodedSoftmaxLayer) {
+  std::vector<char> bytes = MakeEncodedSoftmaxLstmNetwork(1, 4, 3, 2);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  ASSERT_NE(net, nullptr);
+  RunForward(net, 1, 2);
 }
 
 // A fully consistent 1-D LSTM layer must still be accepted and usable.

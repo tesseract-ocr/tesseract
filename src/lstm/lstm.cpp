@@ -75,6 +75,11 @@ const TFloat kErrClip = 1.0f;
 
 // Calculate ceil(log2(n)).
 static inline uint32_t ceil_log2(uint32_t n) {
+  // __builtin_clz(0) and _BitScanReverse(&l2, 0) are undefined, so handle
+  // n == 0 (and the trivial n == 1) before the intrinsics.
+  if (n <= 1) {
+    return 0;
+  }
   // l2 = (unsigned)log2(n).
 #if defined(__GNUC__)
   // Use fast inline assembler code for gcc or clang.
@@ -84,10 +89,6 @@ static inline uint32_t ceil_log2(uint32_t n) {
   unsigned long l2 = 0;
   _BitScanReverse(&l2, n);
 #else
-  if (n == 0)
-    return UINT_MAX;
-  if (n == 1)
-    return 0;
   uint32_t val = n;
   uint32_t l2 = 0;
   while (val > 1) {
@@ -274,6 +275,13 @@ bool LSTM::Serialize(TFile *fp) const {
 
 bool LSTM::DeSerialize(TFile *fp) {
   if (!fp->DeSerialize(&na_)) {
+    return false;
+  }
+  // A softmax LSTM feeds its nf_ softmax outputs back into the input of the
+  // next time step, and the forward pass relies on nf_ <= no_ when it copies
+  // them out of the softmax output buffer. With no outputs there is nothing
+  // to feed back, so reject the corrupt model.
+  if ((type_ == NT_LSTM_SOFTMAX || type_ == NT_LSTM_SOFTMAX_ENCODED) && no_ < 1) {
     return false;
   }
   if (type_ == NT_LSTM_SOFTMAX) {
