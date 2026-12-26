@@ -202,4 +202,33 @@ TEST_F(StridemapTest, Scaling) {
 #endif
 }
 
+// A size that is less than the scale factor must not be reduced to 0: an
+// iteration over an empty map visits positions that do not exist, and does
+// not end.
+TEST_F(StridemapTest, ScalingKeepsMapNonEmpty) {
+  StrideMap single_map;
+  single_map.SetStride({{1, 5}});
+  single_map.ScaleXY(1, 2);
+  EXPECT_EQ(single_map.Size(FD_HEIGHT), 1);
+  EXPECT_EQ(single_map.Size(FD_WIDTH), 5);
+  EXPECT_EQ(single_map.Width(), 5);
+
+  StrideMap stride_map;
+  stride_map.SetStride({{1, 5}, {4, 1}});
+  stride_map.ScaleXY(2, 3);
+  EXPECT_EQ(stride_map.Size(FD_BATCH), 2);
+  EXPECT_EQ(stride_map.Size(FD_HEIGHT), 1);
+  EXPECT_EQ(stride_map.Size(FD_WIDTH), 2);
+  EXPECT_EQ(stride_map.Width(), 4);
+  // The first image is 1x2, the second 1x1.
+  std::vector<int> expected_t = {0, 1, 2};
+  StrideMap::Index index(stride_map);
+  size_t pos = 0;
+  do {
+    ASSERT_LT(pos, expected_t.size());
+    EXPECT_EQ(index.t(), expected_t[pos++]);
+  } while (index.Increment());
+  EXPECT_EQ(pos, expected_t.size());
+}
+
 } // namespace tesseract

@@ -95,6 +95,12 @@ void Reconfig::Forward(bool /*debug*/, const NetworkIO &input,
     StrideMap::Index src_index(input.stride_map(), dest_index.index(FD_BATCH),
                                dest_index.index(FD_HEIGHT) * y_scale_,
                                dest_index.index(FD_WIDTH) * x_scale_);
+    // If the input is smaller than the scale, there are outputs with no input.
+    StrideMap::Index src_last(src_index);
+    if (!src_last.AddOffset(x_scale_ - 1, FD_WIDTH) ||
+        !src_last.AddOffset(y_scale_ - 1, FD_HEIGHT)) {
+      output->ZeroTimeStep(out_t);
+    }
     // Stack x_scale_ groups of y_scale_ inputs together.
     for (int x = 0; x < x_scale_; ++x) {
       for (int y = 0; y < y_scale_; ++y) {

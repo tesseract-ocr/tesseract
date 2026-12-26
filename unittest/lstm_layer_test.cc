@@ -128,6 +128,22 @@ std::vector<char> MakeEncodedSoftmaxLstmNetwork(int ni, int ns, int no, int nf) 
   return w.data();
 }
 
+// A serialized NT_RECONFIG or NT_MAXPOOL network.
+std::vector<char> MakeReconfigNetwork(NetworkType type, int ni, int x_scale, int y_scale) {
+  ByteWriter w;
+  w.PutU8(static_cast<uint32_t>(type));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ni));
+  w.PutU32(static_cast<uint32_t>(type == NT_MAXPOOL ? ni : ni * x_scale * y_scale)); // no
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  w.PutS32(x_scale);
+  w.PutS32(y_scale);
+  return w.data();
+}
+
 // Builds the input a standalone LSTM layer would receive: one row of
 // the given width with ni features.
 NetworkIO MakeInput(int ni, int width) {
@@ -505,6 +521,75 @@ TEST(NestedNetworkTest, RejectsTooDeepNesting) {
   EXPECT_EQ(WriteAndRead(*nested), nullptr);
   // The count of the levels starts again after a rejected network.
   EXPECT_NE(WriteAndRead(*MakeNestedNetwork(kMaxNetworkNestingDepth)), nullptr);
+}
+
+// Runs a Reconfig or Maxpool layer with 2 inputs on one row of 3 time steps
+// with the values 1..6.
+void RunReconfig(NetworkType type, int x_scale, int y_scale, NetworkIO *output) {
+  std::vector<char> bytes = MakeReconfigNetwork(type, 2, x_scale, y_scale);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  ASSERT_NE(net, nullptr);
+  NetworkIO input = MakeInput(2, 3);
+  for (int t = 0; t < 3; ++t) {
+    input.f(t)[0] = 2 * t + 1;
+    input.f(t)[1] = 2 * t + 2;
+  }
+  NetworkScratch scratch;
+  net->Forward(false, input, nullptr, &scratch, output);
+  delete net;
+}
+
+// The scales come from the model, and nothing relates them to the size of the
+// input. Without the limit in StrideMap::ScaleXY a y_scale of 2 reduced the
+// height of 1 to 0, and Forward wrote all time steps to the empty output.
+TEST(LstmLayerTest, ReconfigScaleExceedsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_RECONFIG, 1, 2, &output);
+  ASSERT_EQ(output.Width(), 3);
+  ASSERT_EQ(output.NumFeatures(), 4);
+  for (int t = 0; t < 3; ++t) {
+    EXPECT_EQ(output.f(t)[0], 2 * t + 1);
+    EXPECT_EQ(output.f(t)[1], 2 * t + 2);
+    // There is no second row.
+    EXPECT_EQ(output.f(t)[2], 0);
+    EXPECT_EQ(output.f(t)[3], 0);
+  }
+  RunReconfig(NT_RECONFIG, 4, 1, &output);
+  ASSERT_EQ(output.Width(), 1);
+  ASSERT_EQ(output.NumFeatures(), 8);
+  for (int i = 0; i < 8; ++i) {
+    EXPECT_EQ(output.f(0)[i], i < 6 ? i + 1 : 0);
+  }
+}
+
+// As above. Without it Forward wrote to the unallocated maxes_.
+TEST(LstmLayerTest, MaxpoolScaleExceedsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_MAXPOOL, 1, 2, &output);
+  ASSERT_EQ(output.Width(), 3);
+  ASSERT_EQ(output.NumFeatures(), 2);
+  for (int t = 0; t < 3; ++t) {
+    EXPECT_EQ(output.f(t)[0], 2 * t + 1);
+    EXPECT_EQ(output.f(t)[1], 2 * t + 2);
+  }
+  // The time must depend on the size of the input, not on the scales.
+  RunReconfig(NT_MAXPOOL, 30000, 30000, &output);
+  ASSERT_EQ(output.Width(), 1);
+  EXPECT_EQ(output.f(0)[0], 5);
+  EXPECT_EQ(output.f(0)[1], 6);
+}
+
+// A size that is a multiple of the scale is not affected.
+TEST(LstmLayerTest, ReconfigScaleFitsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_RECONFIG, 3, 1, &output);
+  ASSERT_EQ(output.Width(), 1);
+  ASSERT_EQ(output.NumFeatures(), 6);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(output.f(0)[i], i + 1);
+  }
 }
 
 } // namespace

@@ -111,7 +111,8 @@ public:
 
   // Sets up the stride for the given array of height, width pairs.
   void SetStride(const std::vector<std::pair<int, int>> &h_w_pairs);
-  // Scales width and height dimensions by the given factors.
+  // Scales width and height dimensions by the given factors. A size that is
+  // less than its factor is reduced to 1, not 0.
   void ScaleXY(int x_factor, int y_factor);
   // Reduces width to 1, across the batch, whatever the input size.
   void ReduceWidthTo1();

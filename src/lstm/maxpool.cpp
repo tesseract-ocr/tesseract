@@ -74,10 +74,12 @@ void Maxpool::Forward(bool /*debug*/, const NetworkIO &input,
     for (int i = 0; i < ni_; ++i) {
       max_line[i] = in_t;
     }
-    for (int x = 0; x < x_scale_; ++x) {
-      for (int y = 0; y < y_scale_; ++y) {
+    // The loops stop at the edge of the input, which can be smaller than the
+    // scale.
+    for (int x = 0; x < x_scale_ && src_x + x <= max_x; ++x) {
+      for (int y = 0; y < y_scale_ && src_y + y <= max_y; ++y) {
         // The first input of the group was already copied to the output.
-        if ((x != 0 || y != 0) && src_x + x <= max_x && src_y + y <= max_y) {
+        if (x != 0 || y != 0) {
           output->MaxpoolTimeStep(out_t, input, in_t + x + y * t_step_y, max_line);
         }
       }
