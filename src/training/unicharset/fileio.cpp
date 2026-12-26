@@ -95,7 +95,7 @@ bool File::Delete(const char *pathname) {
   const int status = _unlink(pathname);
 #endif
   if (status != 0) {
-    tprintf("ERROR: Unable to delete file '%s$: %s\n", pathname, strerror(errno));
+    tprintf("ERROR: Unable to delete file '%s': %s\n", pathname, strerror(errno));
     return false;
   }
   return true;
