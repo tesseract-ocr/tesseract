@@ -16,7 +16,8 @@
 
 #include "include_gunit.h"
 
-#include "serialis.h" // for TFile
+#include "matchdefs.h" // for MAX_NUM_CLASSES
+#include "serialis.h"   // for TFile
 #include "unicharcompress.h"
 
 #include <cstdint>
@@ -100,6 +101,50 @@ TEST(RecoderTest, AcceptsValidCodes) {
   EXPECT_EQ(recoder.code_range(), 2);
   EXPECT_TRUE(recoder.IsValidFirstCode(0));
   EXPECT_TRUE(recoder.IsValidFirstCode(1));
+}
+
+// There is at most one code per unichar-id plus one for the null char, so a
+// recoder with more codes than MAX_NUM_CLASSES + 1 cannot belong to any
+// unicharset and must be rejected before the decoder is built from it.
+TEST(RecoderTest, RejectsTooManyCodes) {
+  std::vector<char> bytes = MakeRecoder(std::vector<int32_t>(MAX_NUM_CLASSES + 2, 0));
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  UnicharCompress recoder;
+  EXPECT_FALSE(recoder.DeSerialize(&fp));
+}
+
+// Codes that are a prefix of another code, or that differ from it in more
+// than one position, are different keys and must decode to their own
+// unichar-ids.
+TEST(RecoderTest, DecodesSimilarCodes) {
+  std::vector<RecodedCharID> codes(5);
+  codes[0].Set(0, 0);
+  codes[1].Set(0, 1);
+  codes[2].Set(0, 1);
+  codes[2].Set(1, 0);
+  codes[3].Set3(128, 1, 0);
+  codes[4].Set3(256, 2, 0);
+  UnicharCompress recoder;
+  recoder.SetupDirect(codes);
+  for (size_t i = 0; i < codes.size(); ++i) {
+    EXPECT_EQ(recoder.DecodeUnichar(codes[i]), static_cast<int>(i));
+  }
+  RecodedCharID unknown;
+  unknown.Set3(128, 1, 1);
+  EXPECT_EQ(recoder.DecodeUnichar(unknown), INVALID_UNICHAR_ID);
+  unknown.Set3(1, 0, 0);
+  EXPECT_EQ(recoder.DecodeUnichar(unknown), INVALID_UNICHAR_ID);
+  // The prefix maps must tell the single codes apart from the prefixes of
+  // the longer codes.
+  RecodedCharID empty;
+  ASSERT_NE(recoder.GetFinalCodes(empty), nullptr);
+  EXPECT_EQ(recoder.GetFinalCodes(empty)->size(), 2u);
+  ASSERT_NE(recoder.GetNextCodes(empty), nullptr);
+  EXPECT_EQ(recoder.GetNextCodes(empty)->size(), 3u);
+  ASSERT_NE(recoder.GetFinalCodes(codes[1]), nullptr);
+  EXPECT_EQ(recoder.GetFinalCodes(codes[1])->size(), 1u);
+  EXPECT_EQ(recoder.GetNextCodes(codes[0]), nullptr);
 }
 
 } // namespace

@@ -21,6 +21,8 @@
 #include "unicharcompress.h"
 #include <algorithm>
 #include <memory>
+#include <unordered_map>
+#include "matchdefs.h" // for MAX_NUM_CLASSES
 #include "tprintf.h"
 
 namespace tesseract {
@@ -335,6 +337,14 @@ bool UnicharCompress::DeSerialize(TFile *fp) {
   if (!fp->DeSerialize(encoder_)) {
     return false;
   }
+  // There is one code per unichar-id, plus one for the null char if the
+  // unicharset has no special codes, and a unicharset is capped at
+  // MAX_NUM_CLASSES entries when it is loaded. A bigger recoder cannot belong
+  // to any unicharset, so reject it before building the decoder from it.
+  if (encoder_.size() > static_cast<size_t>(MAX_NUM_CLASSES) + 1) {
+    tprintf("Error: recoder has %zu codes, more than MAX_NUM_CLASSES + 1\n", encoder_.size());
+    return false;
+  }
   ComputeCodeRange();
   // A recoder without a single non-empty code cannot encode or decode
   // anything, so it can only come from a corrupt model. Reject it.
@@ -408,7 +418,7 @@ void UnicharCompress::ComputeCodeRange() {
   ++code_range_;
 }
 
-// Initializes the decoding hash_map from the encoding array.
+// Initializes the decoding map from the encoding array.
 void UnicharCompress::SetupDecoder() {
   Cleanup();
   is_valid_start_.clear();

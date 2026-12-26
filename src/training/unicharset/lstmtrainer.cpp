@@ -26,6 +26,7 @@
 #include <iomanip>             // for std::setprecision
 #include <locale>              // for std::locale::classic
 #include <string>
+#include <unordered_map>
 #include "lstmtrainer.h"
 
 #include "boxread.h"

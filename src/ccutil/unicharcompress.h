@@ -21,8 +21,9 @@
 #ifndef TESSERACT_CCUTIL_UNICHARCOMPRESS_H_
 #define TESSERACT_CCUTIL_UNICHARCOMPRESS_H_
 
+#include <algorithm>
 #include <array>
-#include <unordered_map>
+#include <map>
 #include <vector>
 
 #include "serialis.h"
@@ -107,16 +108,19 @@ public:
     }
     return true;
   }
-  // Hash functor for RecodedCharID.
-  struct RecodedCharIDHash {
-    uint64_t operator()(const RecodedCharID &code) const {
-      uint64_t result = 0;
-      for (uint32_t i = 0; i < code.length_; ++i) {
-        result ^= static_cast<uint64_t>(code(i)) << (7 * i);
+  // Lexicographic order over code_[0..length_), so a RecodedCharID can be the
+  // key of a std::map. The codes come from the model file, so a hash map
+  // would let a hostile model choose keys that all land in one bucket and
+  // make the decoder setup quadratic in the number of codes.
+  bool operator<(const RecodedCharID &other) const {
+    uint32_t len = std::min(length_, other.length_);
+    for (uint32_t i = 0; i < len; ++i) {
+      if (code_[i] != other.code_[i]) {
+        return code_[i] < other.code_[i];
       }
-      return result;
     }
-  };
+    return length_ < other.length_;
+  }
 
 private:
   // True if this code is self-normalizing, ie is the master entry for indices
@@ -245,7 +249,7 @@ private:
   void DefragmentCodeValues(int encoded_null);
   // Computes the value of code_range_ from the encoder_.
   void ComputeCodeRange();
-  // Initializes the decoding hash_map from the encoder_ array.
+  // Initializes the decoding map from the encoder_ array.
   void SetupDecoder();
   // Frees allocated memory.
   void Cleanup();
@@ -254,17 +258,15 @@ private:
   // encoder_ is the only part that is serialized. The rest is computed on load.
   std::vector<RecodedCharID> encoder_;
   // Decoder converts the output of encoder back to a unichar-id.
-  std::unordered_map<RecodedCharID, int, RecodedCharID::RecodedCharIDHash> decoder_;
+  std::map<RecodedCharID, int> decoder_;
   // True if the index is a valid single or start code.
   std::vector<bool> is_valid_start_;
   // Maps a prefix code to a list of valid next codes.
   // The map owns the vectors.
-  std::unordered_map<RecodedCharID, std::vector<int> *, RecodedCharID::RecodedCharIDHash>
-      next_codes_;
+  std::map<RecodedCharID, std::vector<int> *> next_codes_;
   // Maps a prefix code to a list of valid final codes.
   // The map owns the vectors.
-  std::unordered_map<RecodedCharID, std::vector<int> *, RecodedCharID::RecodedCharIDHash>
-      final_codes_;
+  std::map<RecodedCharID, std::vector<int> *> final_codes_;
   // Max of any value in encoder_ + 1.
   int code_range_;
 };
