@@ -40,11 +40,11 @@ const char kMinUnicharset[] =
     "NULL 1 0,255,0,255,0,0,0,0,0,0 Latin 2 0 2\n"
     "a 1 0,255,0,255,0,0,0,0,0,0 Latin 2 0 2\n";
 
-// Builds a normproto component: a sample-size line (5), five parameter
-// description lines, then the given raw proto lines.
-std::vector<char> MakeNormproto(const std::string &lines) {
-  std::string data = "5\n";
-  for (int i = 0; i < 5; ++i) {
+// Builds a normproto component: a sample-size line (5 by default), as many
+// parameter description lines, then the given raw proto lines.
+std::vector<char> MakeNormproto(const std::string &lines, int num_params = 5) {
+  std::string data = std::to_string(num_params) + "\n";
+  for (int i = 0; i < num_params; ++i) {
     data += "e e 0 1\n";
   }
   data += lines;
@@ -303,6 +303,43 @@ TEST_F(NormprotoTest, UsesBestOfManyPrototypes) {
     many += bad;
   }
   EXPECT_EQ(LoadAndMatch(MakeNormproto(many)), 0.0f);
+}
+
+// ComputeNormMatch uses the means and the weights up to the index CharNormRy.
+TEST_F(NormprotoTest, RejectsTooFewParams) {
+  std::vector<char> bytes =
+      MakeNormproto("a 1\nsignificant elliptical 1\n0.1 0.2 0.3\n0.1 0.1 0.1\n", 3);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  EXPECT_EQ(classifier_.ReadNormProtos(&fp), nullptr);
+  // Four parameters are enough.
+  bytes = MakeNormproto("a 1\nsignificant elliptical 1\n0.1 0.2 0.3 0.4\n0.1 0.1 0.1 0.1\n", 4);
+  TFile fp2;
+  ASSERT_TRUE(fp2.Open(bytes.data(), bytes.size()));
+  classifier_.NormProtos = classifier_.ReadNormProtos(&fp2);
+  EXPECT_NE(classifier_.NormProtos, nullptr);
+  classifier_.FreeNormProtos();
+}
+
+// A spherical prototype has one variance and no weight for each dimension,
+// which ComputeNormMatch uses, and a prototype which ends early has neither.
+// Both are skipped.
+TEST_F(NormprotoTest, SkipsPrototypeWithoutWeights) {
+  const FEATURE_DESC_STRUCT kFeatureDesc = {CharNormRy + 1, "cn", nullptr};
+  const FEATURE_STRUCT feature(&kFeatureDesc);
+  const UNICHAR_ID id = classifier_.unicharset.unichar_to_id("a");
+  for (const char *lines : {"a 1\nsignificant spherical 1\n0.1 0.2 0.3 0.4 0.5\n0.0001\n",
+                            "a 1\nsignificant elliptical 1\n0.1 0.2\n0.1 0.1 0.1 0.1 0.1\n",
+                            "a 1\nsignificant elliptical 1\n0.1 0.2 0.3 0.4 0.5\n0.1 0.1\n"}) {
+    std::vector<char> bytes = MakeNormproto(lines);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    classifier_.NormProtos = classifier_.ReadNormProtos(&fp);
+    ASSERT_NE(classifier_.NormProtos, nullptr);
+    // No prototype: the worst match.
+    EXPECT_EQ(classifier_.ComputeNormMatch(id, feature, false), 1.0f) << lines;
+    classifier_.FreeNormProtos();
+  }
 }
 
 } // namespace

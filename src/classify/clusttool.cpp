@@ -253,11 +253,17 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
   Proto->NumSamples = SampleCount;
 
   Proto->Mean.resize(N);
-  ReadNFloats(fp, N, &Proto->Mean[0]);
+  if (!ReadNFloats(fp, N, &Proto->Mean[0])) {
+    delete Proto;
+    return nullptr;
+  }
 
   switch (Proto->Style) {
     case PROTOSTYLE::spherical:
-      ReadNFloats(fp, 1, &(Proto->Variance.Spherical));
+      if (!ReadNFloats(fp, 1, &(Proto->Variance.Spherical))) {
+        delete Proto;
+        return nullptr;
+      }
       Proto->Magnitude.Spherical = 1.0 / sqrt(2.0 * M_PI * Proto->Variance.Spherical);
       Proto->TotalMagnitude = std::pow(Proto->Magnitude.Spherical, static_cast<float>(N));
       Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
@@ -266,7 +272,11 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
       break;
     case PROTOSTYLE::elliptical:
       Proto->Variance.Elliptical = new float[N];
-      ReadNFloats(fp, N, Proto->Variance.Elliptical);
+      if (!ReadNFloats(fp, N, Proto->Variance.Elliptical)) {
+        delete[] Proto->Variance.Elliptical;
+        delete Proto;
+        return nullptr;
+      }
       Proto->Magnitude.Elliptical = new float[N];
       Proto->Weight.Elliptical = new float[N];
       Proto->TotalMagnitude = 1.0;

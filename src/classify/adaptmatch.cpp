@@ -586,6 +586,12 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
 
     ASSERT_HOST(mgr->GetComponent(TESSDATA_NORMPROTO, &fp));
     NormProtos = ReadNormProtos(&fp);
+    if (NormProtos == nullptr) {
+      tprintf("Error: invalid normproto component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      EndAdaptiveClassifier(); // Don't leak what was loaded so far.
+      return false;
+    }
     static_classifier_ = new TessClassifier(false, this);
   }
 
