@@ -105,14 +105,35 @@ void AppendInputNetwork(ByteWriter *w) {
   w->PutS32(0); // loss type
 }
 
+// A valid NT_MAXPOOL network with three inputs and outputs, which does not
+// scale its input.
+void AppendMaxpoolNetwork(ByteWriter *w) {
+  w->PutU8(static_cast<uint32_t>(NT_MAXPOOL));
+  w->PutU8(0); // training: TS_DISABLED
+  w->PutU8(0); // needs_to_backprop
+  w->PutU32(0); // network_flags
+  w->PutU32(3); // ni
+  w->PutU32(3); // no
+  w->PutU32(0); // num_weights
+  w->PutString(""); // name
+  w->PutS32(1); // x_scale
+  w->PutS32(1); // y_scale
+}
+
 // Builds a serialized top-level network: a plumbing layer of the given
-// type with the given (corrupt) stack size of NT_INPUT children.
-std::vector<char> MakePlumbingNetwork(NetworkType type, uint32_t stack_size) {
+// type with the given (corrupt) stack size of children of the type
+// child_type, which is NT_INPUT or NT_MAXPOOL.
+std::vector<char> MakePlumbingNetwork(NetworkType type, uint32_t stack_size,
+                                      NetworkType child_type = NT_INPUT) {
   ByteWriter w;
   AppendNetworkHeader(&w, type);
   w.PutU32(stack_size); // Plumbing::DeSerialize reads this as uint32
   for (uint32_t i = 0; i < stack_size; ++i) {
-    AppendInputNetwork(&w);
+    if (child_type == NT_INPUT) {
+      AppendInputNetwork(&w);
+    } else {
+      AppendMaxpoolNetwork(&w);
+    }
   }
   return w.data();
 }
@@ -210,11 +231,49 @@ TEST_F(PlumbingTest, RejectsSingleNetworkSeries) {
 // promises to the next layer, which then reads past the end of it.
 TEST_F(PlumbingTest, RejectsReversedWithTwoNetworks) {
   for (auto type : {NT_XREVERSED, NT_YREVERSED, NT_XYTRANSPOSE}) {
-    EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(type, 1)));
-    EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(type, 2)));
+    EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(type, 1, NT_MAXPOOL)));
+    EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(type, 2, NT_MAXPOOL)));
   }
   // A Parallel runs all of its networks, so two are fine there.
-  EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2)));
+  EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2, NT_MAXPOOL)));
+}
+
+// An Input network passes its data on unchanged, but its ni and no describe
+// the image, so the layers next to it would read or write out of bounds if
+// it is not the first network of a Series.
+TEST_F(PlumbingTest, RejectsInputWhichIsNotFirst) {
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_SERIES, 2)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 1)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_XREVERSED, 1)));
+  // Series(Input, Maxpool) loads at the top level and as the first network
+  // of a Series, but not as the second one, even if its number of inputs
+  // matches the outputs of the network before it.
+  ByteWriter inner;
+  AppendNetworkHeader(&inner, NT_SERIES);
+  inner.PutU32(2);
+  AppendInputNetwork(&inner);
+  AppendMaxpoolNetwork(&inner);
+  EXPECT_TRUE(LoadsNetwork(inner.data()));
+  ByteWriter first;
+  AppendNetworkHeader(&first, NT_SERIES);
+  first.PutU32(2);
+  first.PutBytes(inner.data());
+  AppendMaxpoolNetwork(&first);
+  EXPECT_TRUE(LoadsNetwork(first.data()));
+  ByteWriter second;
+  AppendNetworkHeader(&second, NT_SERIES);
+  second.PutU32(2);
+  AppendMaxpoolNetwork(&second);
+  second.PutBytes(inner.data());
+  EXPECT_FALSE(LoadsNetwork(second.data()));
+  // The same Series with a Maxpool in the place of the Input loads.
+  ByteWriter control;
+  AppendNetworkHeader(&control, NT_SERIES);
+  control.PutU32(2);
+  AppendMaxpoolNetwork(&control);
+  control.PutBytes(MakePlumbingNetwork(NT_SERIES, 2, NT_MAXPOOL));
+  EXPECT_TRUE(LoadsNetwork(control.data()));
 }
 
 // A valid network but a unicharset without the special codes, as in

@@ -304,6 +304,21 @@ bool Plumbing::DeSerialize(TFile *fp) {
       delete network;
       return false;
     }
+    // An Input layer passes its data on unchanged, but its ni and no are the
+    // height and depth of the image, so the size checks above say nothing
+    // about the data which it passes on: the layers next to it would read
+    // or write out of bounds. Accept it only at the head of the network, as
+    // the first network of a Series (which may itself be first in a Series).
+    const Network *first = network;
+    while (first->IsPlumbingType()) {
+      first = static_cast<const Plumbing *>(first)->stack_[0];
+    }
+    if (first->type() == NT_INPUT && (type_ != NT_SERIES || i > 0)) {
+      tprintf("Error: Input layer %s is not at the head of the network\n",
+              first->name().c_str());
+      delete network;
+      return false;
+    }
     AddToStack(network);
   }
   if ((network_flags_ & NF_LAYER_SPECIFIC_LR) && !fp->DeSerialize(learning_rates_)) {

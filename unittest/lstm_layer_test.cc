@@ -22,6 +22,7 @@
 #include "input.h"
 #include "intsimdmatrix.h"
 #include "lstm.h"
+#include "maxpool.h"
 #include "network.h" // for Network, NetworkType
 #include "networkio.h"
 #include "networkscratch.h"
@@ -492,12 +493,10 @@ TEST(InputLayerTest, RejectsInputsWhichDifferFromHeight) {
   }
 }
 
-// Returns an Input layer which is wrapped in the given number of nested
+// Returns a Maxpool layer which is wrapped in the given number of nested
 // Parallel networks.
 std::unique_ptr<Network> MakeNestedNetwork(int depth) {
-  StaticShape shape;
-  shape.SetShape(1, 36, 0, 1);
-  std::unique_ptr<Network> network(new Input("Input", shape));
+  std::unique_ptr<Network> network(new Maxpool("Maxpool", 1, 1, 1));
   for (int i = 0; i < depth; ++i) {
     auto *parallel = new Parallel("Parallel", NT_PARALLEL);
     parallel->AddToStack(network.release());
