@@ -429,6 +429,59 @@ TEST_F(ResultIteratorTest, RestartParagraphTest) {
   delete it;
 }
 
+// Tests that copying a layout-only iterator (no recognition, so symbols are
+// blobs) preserves its position within the word at every symbol.
+TEST_F(ResultIteratorTest, CopyLayoutIteratorTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("phototest.tif");
+  PageIterator *it = api_.AnalyseLayout();
+  ASSERT_NE(it, nullptr);
+  PageIterator assigned(*it);
+  bool has_next = true;
+  while (has_next) {
+    int left;
+    int top;
+    int right;
+    int bottom;
+    ASSERT_TRUE(it->BoundingBox(tesseract::RIL_SYMBOL, &left, &top, &right, &bottom));
+
+    PageIterator copy(*it);
+    EXPECT_EQ(it->Cmp(copy), 0);
+    int copy_left;
+    int copy_top;
+    int copy_right;
+    int copy_bottom;
+    ASSERT_TRUE(copy.BoundingBox(tesseract::RIL_SYMBOL, &copy_left, &copy_top, &copy_right,
+                                 &copy_bottom));
+    EXPECT_EQ(left, copy_left);
+    EXPECT_EQ(top, copy_top);
+    EXPECT_EQ(right, copy_right);
+    EXPECT_EQ(bottom, copy_bottom);
+    EXPECT_EQ(it->IsAtBeginningOf(tesseract::RIL_WORD), copy.IsAtBeginningOf(tesseract::RIL_WORD));
+    EXPECT_EQ(it->IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL),
+              copy.IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL));
+    EXPECT_EQ(it->IsAtFinalElement(tesseract::RIL_TEXTLINE, tesseract::RIL_SYMBOL),
+              copy.IsAtFinalElement(tesseract::RIL_TEXTLINE, tesseract::RIL_SYMBOL));
+
+    assigned = *it;
+    EXPECT_EQ(it->Cmp(assigned), 0);
+    ASSERT_TRUE(assigned.BoundingBox(tesseract::RIL_SYMBOL, &copy_left, &copy_top, &copy_right,
+                                     &copy_bottom));
+    EXPECT_EQ(left, copy_left);
+    EXPECT_EQ(top, copy_top);
+    EXPECT_EQ(right, copy_right);
+    EXPECT_EQ(bottom, copy_bottom);
+
+    // Stepping the copy must land where stepping the original lands.
+    has_next = it->Next(tesseract::RIL_SYMBOL);
+    EXPECT_EQ(copy.Next(tesseract::RIL_SYMBOL), has_next);
+    if (has_next) {
+      EXPECT_EQ(it->Cmp(copy), 0);
+    }
+  }
+  delete it;
+}
+
 // Tests image rebuild on the UNLV page numbered 8087_054.3G.tif. (Dubrovnik)
 TEST_F(ResultIteratorTest, GreyTest) {
   REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");

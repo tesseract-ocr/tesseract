@@ -61,7 +61,7 @@ PageIterator::~PageIterator() {
 PageIterator::PageIterator(const PageIterator &src)
     : page_res_(src.page_res_),
       tesseract_(src.tesseract_),
-      word_(nullptr),
+      word_(src.word_),
       word_length_(src.word_length_),
       blob_index_(src.blob_index_),
       cblob_it_(nullptr),
@@ -74,7 +74,12 @@ PageIterator::PageIterator(const PageIterator &src)
       rect_width_(src.rect_width_),
       rect_height_(src.rect_height_) {
   it_ = new PAGE_RES_IT(*src.it_);
-  BeginWord(src.blob_index_);
+  // Copy the position within the word instead of recomputing it with
+  // BeginWord(), which walks the blob list of an unrecognized word and makes
+  // callers that copy at every symbol, like IsAtFinalElement(), quadratic.
+  if (src.cblob_it_ != nullptr) {
+    cblob_it_ = new C_BLOB_IT(*src.cblob_it_);
+  }
 }
 
 const PageIterator &PageIterator::operator=(const PageIterator &src) {
@@ -90,7 +95,18 @@ const PageIterator &PageIterator::operator=(const PageIterator &src) {
   rect_height_ = src.rect_height_;
   delete it_;
   it_ = new PAGE_RES_IT(*src.it_);
-  BeginWord(src.blob_index_);
+  word_ = src.word_;
+  word_length_ = src.word_length_;
+  blob_index_ = src.blob_index_;
+  if (src.cblob_it_ != nullptr) {
+    if (cblob_it_ == nullptr) {
+      cblob_it_ = new C_BLOB_IT;
+    }
+    *cblob_it_ = *src.cblob_it_;
+  } else {
+    delete cblob_it_;
+    cblob_it_ = nullptr;
+  }
   return *this;
 }
 
