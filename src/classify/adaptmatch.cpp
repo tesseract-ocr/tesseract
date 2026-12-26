@@ -771,6 +771,15 @@ void Classify::InitAdaptedClass(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, A
     return;
   }
 
+  // The proto bit vector of the new config is sized for proto ids that start
+  // at 0 and the config is stored as config 0, so the integer class has to be
+  // as empty as the adapted class.
+  IClass = ClassForClassId(Templates->Templates, ClassId);
+  if (IClass->NumProtos != 0 || IClass->NumConfigs != 0) {
+    delete Features;
+    return;
+  }
+
   Config = new TEMP_CONFIG_STRUCT(NumFeatures - 1, FontinfoId);
   TempConfigFor(Class, 0) = Config;
 
@@ -778,8 +787,6 @@ void Classify::InitAdaptedClass(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, A
   if (Templates == AdaptedTemplates) {
     BaselineCutoffs[ClassId] = CharNormCutoffs[ClassId];
   }
-
-  IClass = ClassForClassId(Templates->Templates, ClassId);
 
   for (Fid = 0; Fid < Features->NumFeatures; Fid++) {
     Pid = AddIntProto(IClass);

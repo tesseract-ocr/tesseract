@@ -400,7 +400,9 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
     // config, so the adapted class must have the same number: no config is
     // missing before that slot, and the slot is free.
     const ADAPT_CLASS_STRUCT *Class = Templates->Class[i];
-    const int NumConfigs = Templates->Templates->Class[i]->NumConfigs;
+    const INT_CLASS_STRUCT *IClass = Templates->Templates->Class[i];
+    const int NumConfigs = IClass->NumConfigs;
+    int NumPermConfigs = 0;
     for (int j = 0; j < MAX_NUM_CONFIGS; j++) {
       const bool has_config = ConfigIsPermanent(Class, j) ? PermConfigFor(Class, j) != nullptr
                                                           : TempConfigFor(Class, j) != nullptr;
@@ -409,6 +411,19 @@ ADAPT_TEMPLATES_STRUCT *Classify::ReadAdaptedTemplates(TFile *fp) {
         delete Templates;
         return nullptr;
       }
+      if (has_config && ConfigIsPermanent(Class, j)) {
+        NumPermConfigs++;
+      }
+    }
+    // The number of permanent configs is stored, too, and tells whether the
+    // class is empty. An empty class is filled by InitAdaptedClass, which
+    // numbers the new protos from 0 and uses config 0, so its integer class
+    // must be empty, too.
+    if (Class->NumPermConfigs != NumPermConfigs ||
+        (IsEmptyAdaptedClass(Class) && (IClass->NumProtos != 0 || NumConfigs != 0))) {
+      tprintf("Inconsistent adapted templates (class %u)!\n", i);
+      delete Templates;
+      return nullptr;
     }
   }
   return (Templates);
