@@ -1312,8 +1312,12 @@ void LanguageModel::UpdateBestChoice(ViterbiStateEntry *vse,
       word->print_state("New state ");
     }
     // Update hyphen state if we are dealing with a dictionary word.
+    // GenerateDawgInfo() leaves dawg_args_.active_dawgs set only if it took
+    // the hyphenated word exit for this entry; NoDangerousAmbig() may have
+    // since rewritten the last unichar of word into a hyphen, so do not rely
+    // on the word alone.
     if (vse->dawg_info != nullptr) {
-      if (dict_->has_hyphen_end(*word)) {
+      if (dawg_args_.active_dawgs != nullptr && dict_->has_hyphen_end(*word)) {
         dict_->set_hyphen_word(*word, *(dawg_args_.active_dawgs));
       } else {
         dict_->reset_hyphen_vars(true);
