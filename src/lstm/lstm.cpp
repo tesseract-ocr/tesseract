@@ -485,7 +485,12 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
   NetworkScratch::FloatVec softmax_output;
   NetworkScratch::IO int_output;
   if (softmax_ != nullptr) {
-    softmax_output.Init(no_, scratch);
+    // The integer SIMD matrix multiply writes a rounded number of outputs.
+    int softmax_ro = no_;
+    if (input.int_mode() && IntSimdMatrix::intSimdMatrix) {
+      softmax_ro = IntSimdMatrix::intSimdMatrix->RoundOutputs(softmax_ro);
+    }
+    softmax_output.Init(no_, softmax_ro, scratch);
     ZeroVector<TFloat>(no_, softmax_output);
     int rounded_softmax_inputs = gate_weights_[CI].RoundInputs(ns_);
     if (input.int_mode()) {
