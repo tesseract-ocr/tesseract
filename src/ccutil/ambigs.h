@@ -32,6 +32,7 @@
 #  include "unicharset.h"
 
 #  include <array>
+#  include <set>
 #  include <string>
 
 namespace tesseract {
@@ -140,6 +141,15 @@ ELISTIZEH(AmbigSpec)
 // wrong ngram starts with unichar id i.
 using UnicharAmbigsVector = std::vector<AmbigSpec_LIST *>;
 
+// Set of AmbigSpecs ordered by AmbigSpec::compare_ambig_specs, i.e. in the
+// order of the AmbigSpec_LISTs of an AMBIG_TABLE taken one after the other.
+struct AmbigSpecLess {
+  bool operator()(const AmbigSpec *s1, const AmbigSpec *s2) const {
+    return AmbigSpec::compare_ambig_specs(s1, s2) < 0;
+  }
+};
+using AmbigSpecSet = std::set<AmbigSpec *, AmbigSpecLess>;
+
 class UnicharAmbigs {
 public:
   UnicharAmbigs() = default;
@@ -238,10 +248,9 @@ private:
   bool ParseAmbiguityLine(int line_num, int version, int debug_level, const UNICHARSET &unicharset,
                           char *buffer, int *test_ambig_part_size, UNICHAR_ID *test_unichar_ids,
                           int *replacement_ambig_part_size, std::string &replacement_string, int *type);
-  bool InsertIntoTable(UnicharAmbigsVector &table, int test_ambig_part_size,
-                       UNICHAR_ID *test_unichar_ids, int replacement_ambig_part_size,
-                       const std::string &replacement_string, int type, AmbigSpec *ambig_spec,
-                       UNICHARSET *unicharset);
+  bool InsertIntoSet(AmbigSpecSet &specs, int test_ambig_part_size, UNICHAR_ID *test_unichar_ids,
+                     int replacement_ambig_part_size, const std::string &replacement_string,
+                     int type, AmbigSpec *ambig_spec, UNICHARSET *unicharset);
 
   UnicharAmbigsVector dang_ambigs_;
   UnicharAmbigsVector replace_ambigs_;

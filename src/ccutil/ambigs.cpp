@@ -53,6 +53,34 @@ AmbigSpec::AmbigSpec() : correct_ngram_id(INVALID_UNICHAR_ID), type(NOT_AMBIG), 
   correct_fragments[0] = INVALID_UNICHAR_ID;
 }
 
+// Moves the AmbigSpecs from the AmbigSpec_LISTs of the table into the set.
+static void MoveToSet(UnicharAmbigsVector &table, AmbigSpecSet &specs) {
+  for (auto *lst : table) {
+    if (lst == nullptr) {
+      continue;
+    }
+    AmbigSpec_IT it(lst);
+    for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
+      // The lists are sorted and unique, so each spec goes at the end.
+      specs.insert(specs.end(), it.extract());
+    }
+  }
+}
+
+// Moves the AmbigSpecs from the set into the AmbigSpec_LISTs of the table,
+// which leaves every AmbigSpec_LIST sorted by AmbigSpec.wrong_ngram.
+static void MoveToTable(AmbigSpecSet &specs, UnicharAmbigsVector &table) {
+  for (auto *spec : specs) {
+    AmbigSpec_LIST *&lst = table[spec->wrong_ngram[0]];
+    if (lst == nullptr) {
+      lst = new AmbigSpec_LIST();
+    }
+    AmbigSpec_IT it(lst);
+    it.add_to_end(spec);
+  }
+  specs.clear();
+}
+
 // Initializes the ambigs by adding a nullptr pointer to each table.
 void UnicharAmbigs::InitUnicharAmbigs(const UNICHARSET &unicharset, bool use_ambigs_for_adaption) {
   for (unsigned i = 0; i < unicharset.size(); ++i) {
@@ -94,6 +122,14 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
   int line_num = 0;
   int type = NOT_AMBIG;
 
+  // Collect the ambiguities in sets while reading, as a sorted insertion
+  // into an AmbigSpec_LIST takes time linear in its length. The tables may
+  // already hold the universal ambigs, so start from their contents.
+  AmbigSpecSet replace_specs;
+  AmbigSpecSet dang_specs;
+  MoveToSet(replace_ambigs_, replace_specs);
+  MoveToSet(dang_ambigs_, dang_specs);
+
   // Determine the version of the ambigs file. A file without a version line
   // (or with an unusable first line) is read as version 0 from the start; the
   // loop below rejects any line it cannot parse, so this is not an error.
@@ -125,11 +161,11 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
                             replacement_string, &type)) {
       continue;
     }
-    // Construct AmbigSpec and add it to the appropriate AmbigSpec_LIST.
+    // Construct AmbigSpec and add it to the appropriate AmbigSpecSet.
     auto *ambig_spec = new AmbigSpec();
-    if (!InsertIntoTable((type == REPLACE_AMBIG) ? replace_ambigs_ : dang_ambigs_,
-                         test_ambig_part_size, test_unichar_ids.data(), replacement_ambig_part_size,
-                         replacement_string, type, ambig_spec, unicharset)) {
+    if (!InsertIntoSet((type == REPLACE_AMBIG) ? replace_specs : dang_specs, test_ambig_part_size,
+                       test_unichar_ids.data(), replacement_ambig_part_size, replacement_string,
+                       type, ambig_spec, unicharset)) {
       continue;
     }
 
@@ -147,7 +183,7 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
       // universal ambigs file.
       // Encode with encoder_set, not unicharset: the ids index
       // ambigs_for_adaption_ and reverse_ambigs_for_adaption_, which have no
-      // entries for the unichars that InsertIntoTable added to unicharset.
+      // entries for the unichars that InsertIntoSet added to unicharset.
       if (encoder_set.encode_string(replacement_string.c_str(), true, &encoding, nullptr, nullptr)) {
         for (int i = 0; i < test_ambig_part_size; ++i) {
           if (ambigs_for_adaption_[test_unichar_ids[i]] == nullptr) {
@@ -171,6 +207,10 @@ void UnicharAmbigs::LoadUnicharAmbigs(const UNICHARSET &encoder_set, TFile *ambi
     }
   }
   delete[] buffer;
+
+  // Fill in the AmbigSpec_LISTs from the sets.
+  MoveToTable(replace_specs, replace_ambigs_);
+  MoveToTable(dang_specs, dang_ambigs_);
 
   // Fill in reverse_ambigs_for_adaption from ambigs_for_adaption vector.
   if (use_ambigs_for_adaption) {
@@ -369,10 +409,10 @@ bool UnicharAmbigs::ParseAmbiguityLine(int line_num, int version, int debug_leve
   return true;
 }
 
-bool UnicharAmbigs::InsertIntoTable(UnicharAmbigsVector &table, int test_ambig_part_size,
-                                    UNICHAR_ID *test_unichar_ids, int replacement_ambig_part_size,
-                                    const std::string &replacement_string, int type, AmbigSpec *ambig_spec,
-                                    UNICHARSET *unicharset) {
+bool UnicharAmbigs::InsertIntoSet(AmbigSpecSet &specs, int test_ambig_part_size,
+                                  UNICHAR_ID *test_unichar_ids, int replacement_ambig_part_size,
+                                  const std::string &replacement_string, int type,
+                                  AmbigSpec *ambig_spec, UNICHARSET *unicharset) {
   // The unicharset cannot store an ngram with more than UNICHAR_LEN bytes, so
   // there would be no valid id for it.
   if (replacement_string.size() > UNICHAR_LEN) {
@@ -421,12 +461,9 @@ bool UnicharAmbigs::InsertIntoTable(UnicharAmbigsVector &table, int test_ambig_p
   }
   ambig_spec->correct_fragments[i] = INVALID_UNICHAR_ID;
 
-  // Add AmbigSpec for this ambiguity to the corresponding AmbigSpec_LIST.
-  // Keep AmbigSpec_LISTs sorted by AmbigSpec.wrong_ngram.
-  if (table[test_unichar_ids[0]] == nullptr) {
-    table[test_unichar_ids[0]] = new AmbigSpec_LIST();
-  }
-  if (table[test_unichar_ids[0]]->add_sorted(AmbigSpec::compare_ambig_specs, true, ambig_spec)) {
+  // Add AmbigSpec for this ambiguity to the set, unless an identical one
+  // is already there.
+  if (specs.insert(ambig_spec).second) {
     return true;
   }
   delete ambig_spec;
