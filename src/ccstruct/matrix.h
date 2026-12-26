@@ -153,6 +153,13 @@ public:
     const int new_size = static_cast<int>(total);
     if (new_size > size_allocated_) {
       delete[] array_;
+      // Leave the array empty while reallocating: if new[] throws
+      // (std::bad_alloc), neither the destructor nor a later resize
+      // must see the deleted array_ and the old size_allocated_.
+      array_ = nullptr;
+      dim1_ = 0;
+      dim2_ = 0;
+      size_allocated_ = 0;
       array_ = new T[new_size];
       size_allocated_ = new_size;
     }
