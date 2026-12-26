@@ -678,18 +678,18 @@ void UNICHARSET::unichar_insert(const char *const unichar_repr,
         encode_string(str, true, &encoding, nullptr, nullptr)) {
       return;
     }
+    // Reject an over-long representation before a slot exists for it:
+    // a slot that is never registered in ids leaves unichars and ids out of
+    // step, and callers rely on an insert either adding exactly one unichar
+    // or being a no-op.
+    if (cleaned.size() > UNICHAR_LEN) {
+      fprintf(stderr, "Utf8 buffer too big, size>%d for %s\n", UNICHAR_LEN,
+              unichar_repr);
+      return;
+    }
     unichars.emplace_back();
     auto &u = unichars.back();
-    int index = 0;
-    do {
-      if (index >= UNICHAR_LEN) {
-        fprintf(stderr, "Utf8 buffer too big, size>%d for %s\n", UNICHAR_LEN,
-                unichar_repr);
-        return;
-      }
-      u.representation[index++] = *str++;
-    } while (*str != '\0');
-    u.representation[index] = '\0';
+    strcpy(u.representation, str);
     this->set_script(unichars.size() - 1, null_script);
     // If the given unichar_repr represents a fragmented character, set
     // fragment property to a pointer to CHAR_FRAGMENT class instance with
