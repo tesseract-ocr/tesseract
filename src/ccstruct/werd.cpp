@@ -27,6 +27,8 @@
 
 #include "helpers.h"
 
+#include <algorithm> // for std::sort, std::binary_search
+
 namespace tesseract {
 
 #define FIRST_COLOUR ScrollView::RED       ///< first rainbow colour
@@ -378,19 +380,98 @@ int word_comparator(const WERD *word1, const WERD *word2) {
   return word1->bounding_box().left() - word2->bounding_box().left();
 }
 
+// Cell size in pixels of the finest level of a CBlobIndex.
+const int kMinCellSize = 32;
+
+CBlobIndex::CBlobIndex(C_BLOB_LIST *blobs) : list_(blobs) {
+  C_BLOB_IT blob_it(blobs);
+  for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
+    C_BLOB *blob = blob_it.extract();
+    blobs_.push_back(blob);
+    boxes_.push_back(blob->bounding_box());
+    if (boxes_.back().null_box()) {
+      tprintf("Bounding box couldn't be ascertained\n");
+    }
+    grid_box_ += boxes_.back();
+  }
+  taken_.resize(blobs_.size(), false);
+  // Double the cell size from level to level until a cell can hold any blob.
+  int max_size = std::max(grid_box_.width(), grid_box_.height());
+  for (int cell_size = kMinCellSize;; cell_size *= 2) {
+    Level level;
+    level.cell_size = cell_size;
+    level.width = grid_box_.width() / cell_size + 1;
+    level.height = grid_box_.height() / cell_size + 1;
+    level.cells.resize(static_cast<size_t>(level.width) * level.height);
+    levels_.push_back(std::move(level));
+    if (cell_size >= max_size) {
+      break;
+    }
+  }
+  for (size_t i = 0; i < boxes_.size(); ++i) {
+    const TBOX &box = boxes_[i];
+    auto level = levels_.begin();
+    while (level->cell_size < std::max(box.width(), box.height())) {
+      ++level;
+    }
+    int x = ClipToRange((box.left() - grid_box_.left()) / level->cell_size, 0, level->width - 1);
+    int y =
+        ClipToRange((box.bottom() - grid_box_.bottom()) / level->cell_size, 0, level->height - 1);
+    level->cells[static_cast<size_t>(y) * level->width + x].push_back(i);
+  }
+}
+
+CBlobIndex::~CBlobIndex() {
+  C_BLOB_IT blob_it(list_);
+  for (size_t i = 0; i < blobs_.size(); ++i) {
+    if (!taken_[i]) {
+      blob_it.add_to_end(blobs_[i]);
+    }
+  }
+}
+
+std::vector<int> CBlobIndex::Overlapping(const TBOX &box) const {
+  std::vector<int> result;
+  if (!box.overlap(grid_box_)) {
+    return result;
+  }
+  for (const auto &level : levels_) {
+    // A blob of this level that overlaps box has its bottom-left corner at
+    // most cell_size to the left of and below box.
+    int x_min = ClipToRange((box.left() - level.cell_size - grid_box_.left()) / level.cell_size, 0,
+                            level.width - 1);
+    int x_max = ClipToRange((box.right() - grid_box_.left()) / level.cell_size, 0, level.width - 1);
+    int y_min = ClipToRange((box.bottom() - level.cell_size - grid_box_.bottom()) / level.cell_size,
+                            0, level.height - 1);
+    int y_max =
+        ClipToRange((box.top() - grid_box_.bottom()) / level.cell_size, 0, level.height - 1);
+    for (int y = y_min; y <= y_max; ++y) {
+      for (int x = x_min; x <= x_max; ++x) {
+        for (int index : level.cells[static_cast<size_t>(y) * level.width + x]) {
+          if (box.overlap(boxes_[index])) {
+            result.push_back(index);
+          }
+        }
+      }
+    }
+  }
+  std::sort(result.begin(), result.end());
+  return result;
+}
+
 /**
  *  WERD::ConstructWerdWithNewBlobs()
  *
  * This method returns a new werd constructed using the blobs in the input
- * all_blobs list, which correspond to the blobs in this werd object. The
- * blobs used to construct the new word are consumed and removed from the
- * input all_blobs list.
+ * all_blobs index, which correspond to the blobs in this werd object. The
+ * blobs used to construct the new word are consumed and taken from the
+ * input all_blobs index.
  * Returns nullptr if the word couldn't be constructed.
  * Returns original blobs for which no matches were found in the output list
  * orphan_blobs (appends).
  */
 
-WERD *WERD::ConstructWerdWithNewBlobs(C_BLOB_LIST *all_blobs, C_BLOB_LIST *orphan_blobs) {
+WERD *WERD::ConstructWerdWithNewBlobs(CBlobIndex *all_blobs, C_BLOB_LIST *orphan_blobs) {
   C_BLOB_LIST current_blob_list;
   C_BLOB_IT werd_blobs_it(&current_blob_list);
   // Add the word's c_blobs.
@@ -399,6 +480,8 @@ WERD *WERD::ConstructWerdWithNewBlobs(C_BLOB_LIST *all_blobs, C_BLOB_LIST *orpha
   // New blob list. These contain the blobs which will form the new word.
   C_BLOB_LIST new_werd_blobs;
   C_BLOB_IT new_blobs_it(&new_werd_blobs);
+  // Indices in all_blobs of the blobs of new_werd_blobs.
+  std::vector<int> new_blob_indices;
 
   // not_found_blobs contains the list of current word's blobs for which a
   // corresponding blob wasn't found in the input all_blobs list.
@@ -412,23 +495,20 @@ WERD *WERD::ConstructWerdWithNewBlobs(C_BLOB_LIST *all_blobs, C_BLOB_LIST *orpha
     TBOX werd_blob_box = werd_blob->bounding_box();
     bool found = false;
     // Now find the corresponding blob for this blob in the all_blobs
-    // list. For now, follow the inefficient method of pairwise
-    // comparisons. Ideally, one can pre-bucket the blobs by row.
-    C_BLOB_IT all_blobs_it(all_blobs);
-    for (all_blobs_it.mark_cycle_pt(); !all_blobs_it.cycled_list(); all_blobs_it.forward()) {
-      C_BLOB *a_blob = all_blobs_it.data();
-      // Compute the overlap of the two blobs. If major, a_blob should
-      // be added to the new blobs list.
-      TBOX a_blob_box = a_blob->bounding_box();
-      if (a_blob_box.null_box()) {
-        tprintf("Bounding box couldn't be ascertained\n");
+    // index. Only blobs whose bounding boxes overlap can match.
+    for (int index : all_blobs->Overlapping(werd_blob_box)) {
+      if (all_blobs->taken(index)) {
+        continue;
       }
+      // Compute the overlap of the two blobs. If major, the blob should
+      // be added to the new blobs list.
+      const TBOX &a_blob_box = all_blobs->box(index);
       if (werd_blob_box.contains(a_blob_box) || werd_blob_box.major_overlap(a_blob_box)) {
         // Old blobs are from minimal splits, therefore are expected to be
         // bigger. The new small blobs should cover a significant portion.
         // This is it.
-        all_blobs_it.extract();
-        new_blobs_it.add_after_then_move(a_blob);
+        new_blobs_it.add_after_then_move(all_blobs->Take(index));
+        new_blob_indices.push_back(index);
         found = true;
       }
     }
@@ -441,15 +521,17 @@ WERD *WERD::ConstructWerdWithNewBlobs(C_BLOB_LIST *all_blobs, C_BLOB_LIST *orpha
   // Iterate over all not found blobs. Some of them may be due to
   // under-segmentation (which is OK, since the corresponding blob is already
   // in the list in that case.
+  std::sort(new_blob_indices.begin(), new_blob_indices.end());
   not_found_it.move_to_first();
   for (not_found_it.mark_cycle_pt(); !not_found_it.cycled_list(); not_found_it.forward()) {
     C_BLOB *not_found = not_found_it.data();
     TBOX not_found_box = not_found->bounding_box();
-    C_BLOB_IT existing_blobs_it(new_blobs_it);
-    for (existing_blobs_it.mark_cycle_pt(); !existing_blobs_it.cycled_list();
-         existing_blobs_it.forward()) {
-      C_BLOB *a_blob = existing_blobs_it.data();
-      TBOX a_blob_box = a_blob->bounding_box();
+    for (int index : all_blobs->Overlapping(not_found_box)) {
+      // Only the blobs of new_werd_blobs count.
+      if (!std::binary_search(new_blob_indices.begin(), new_blob_indices.end(), index)) {
+        continue;
+      }
+      const TBOX &a_blob_box = all_blobs->box(index);
       if ((not_found_box.major_overlap(a_blob_box) || a_blob_box.major_overlap(not_found_box)) &&
           not_found_box.y_overlap_fraction(a_blob_box) > 0.8) {
         // Already taken care of.
