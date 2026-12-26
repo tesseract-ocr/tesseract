@@ -798,8 +798,9 @@ int LSTMTrainer::ReduceLayerLearningRates(TFloat factor, int num_samples,
     float lr = GetLayerLearningRate(layers[i]);
     TFloat total_down = bad_sums[LR_DOWN][i] + ok_sums[LR_DOWN][i];
     TFloat total_same = bad_sums[LR_SAME][i] + ok_sums[LR_SAME][i];
-    TFloat frac_down = bad_sums[LR_DOWN][i] / total_down;
-    TFloat frac_same = bad_sums[LR_SAME][i] / total_same;
+    // The totals are zero if no sample could be used for training.
+    TFloat frac_down = total_down > 0 ? bad_sums[LR_DOWN][i] / total_down : 0;
+    TFloat frac_same = total_same > 0 ? bad_sums[LR_SAME][i] / total_same : 0;
     tprintf("Layer %d=%s: lr %g->%g%%, lr %g->%g%%", i, layer->name().c_str(),
             lr * factor, 100.0 * frac_down, lr, 100.0 * frac_same);
     if (frac_down < frac_same * kImprovementFraction) {
