@@ -123,6 +123,11 @@ public:
   // Returns the number of blanks before the current word.
   int BlanksBeforeWord() const;
 
+  // Returns false if there is no space between the previous word and the
+  // current one. That is the case for words of languages like Chinese,
+  // Japanese and Thai, which are written without spaces between the words.
+  bool HasSpaceBeforeWord() const;
+
   // Returns true if the current word is numeric.
   bool WordIsNumeric() const;
 
