@@ -62,7 +62,9 @@ jobs:
           #   • email local-part matches GitHub numeric noreply pattern
           #     <ID+handle@users.noreply.github.com>
           #   • name contains a digit
-          #   • name contains a hyphen (username-style, e.g. "markbus-ai")
+          #   • name is a single word AND contains a hyphen (username-style,
+          #     e.g. "markbus-ai"; a hyphen in a name of several words, like
+          #     "Jean-Pierre Dupont" or "Kim Min-jun", is accepted)
           #   • name is a single word AND starts with a lowercase letter
           #     (single capitalized words like "Voltaire" or "Cher" are accepted)
           looks_like_username() {
@@ -80,9 +82,9 @@ jobs:
               reasons+=("the name contains a digit")
             fi
 
-            # Name contains a hyphen (username pattern)
-            if [[ "$name" == *"-"* ]]; then
-              reasons+=("the name contains a hyphen")
+            # Single word with a hyphen → username-style handle
+            if [[ "$name" != *" "* && "$name" == *"-"* ]]; then
+              reasons+=("the name is a single word with a hyphen")
             fi
 
             # Single word starting with lowercase → username-style handle
