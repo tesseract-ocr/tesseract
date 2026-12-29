@@ -394,7 +394,6 @@ double ErrorCounter::ReportErrors(int report_level, CountTypes boosting_mode,
   }
   if (report_level > 0) {
     // Report the totals.
-    std::string total_report;
     if (any_results) {
       tprintf("TOTAL Scaled Err=%.4g%%, %s\n", scaled_error_ * 100.0, total_report.c_str());
     }
