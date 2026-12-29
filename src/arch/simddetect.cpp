@@ -175,6 +175,10 @@ bool SIMDDetect::neon_available_;
 bool SIMDDetect::neon_dotprod_available_;
 #elif defined(HAVE_RVV)
 bool SIMDDetect::rvv_available_;
+#elif defined(HAVE_VSX)
+// The code was built for a CPU with VSX (all 64 bit little endian POWER CPUs
+// have it), so there is nothing to detect.
+bool SIMDDetect::vsx_available_ = true;
 #else
 // If true, then AVX has been detected.
 bool SIMDDetect::avx_available_;
@@ -308,6 +312,13 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
     }
   }
 #endif
+#if defined(FAST_FLOAT) && defined(HAVE_VSX)
+  if (m == &IntSimdMatrix::intSimdMatrixVSX) {
+    TanhVector = TanhVectorVSX;
+    LogisticVector = LogisticVectorVSX;
+    FloatToInt8Vector = FloatToInt8VectorVSX;
+  }
+#endif
   RowDotProductsFunction rows = RowDotProductsGeneric;
   CrossDotProductsFunction cross = CrossDotProductsGeneric;
 #if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
@@ -327,6 +338,11 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
   if (f == DotProductAVX512F) {
     rows = RowDotProductsAVX512F;
     cross = CrossDotProductsAVX512F;
+  }
+#endif
+#if defined(FAST_FLOAT) && defined(HAVE_VSX)
+  if (f == DotProductVSX) {
+    rows = RowDotProductsVSX;
   }
 #endif
   DotProduct = f;
@@ -546,6 +562,10 @@ SIMDDetect::SIMDDetect() {
   } else if (rvv_available_) {
     SetDotProduct(DotProductGeneric, &IntSimdMatrix::intSimdMatrixRVV);
 #endif
+#if defined(HAVE_VSX)
+  } else if (vsx_available_) {
+    SetDotProduct(DotProductVSX, &IntSimdMatrix::intSimdMatrixVSX);
+#endif
   }
 
 }
@@ -606,6 +626,12 @@ void SIMDDetect::Update() {
                                       : &IntSimdMatrix::intSimdMatrixNEON);
     dotproduct_method = "neon";
 #endif
+#if defined(HAVE_VSX)
+  } else if (dotproduct == "vsx" && vsx_available_) {
+    // VSX selected by config variable.
+    SetDotProduct(DotProductVSX, &IntSimdMatrix::intSimdMatrixVSX);
+    dotproduct_method = "vsx";
+#endif
   } else if (dotproduct == "std::inner_product") {
     // std::inner_product selected by config variable.
     SetDotProduct(DotProductStdInnerProduct, IntSimdMatrix::intSimdMatrix);
@@ -633,6 +659,9 @@ void SIMDDetect::Update() {
 #endif
 #if defined(HAVE_NEON) || defined(__aarch64__)
         " neon"
+#endif
+#if defined(HAVE_VSX)
+        " vsx"
 #endif
         " std::inner_product.\n");
   }
