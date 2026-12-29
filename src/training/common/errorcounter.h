@@ -186,7 +186,7 @@ private:
   static bool ReportString(bool even_if_empty, const Counts &counts, std::string &report);
 
   // Computes the error rates and returns in rates which is an array of size
-  // CT_SIZE. Returns false if there is no data, leaving rates unchanged.
+  // CT_SIZE. The rates are always set. Returns false if there is no data.
   static bool ComputeRates(const Counts &counts, double rates[CT_SIZE]);
 
   // Total scaled error used by boosting algorithms.
