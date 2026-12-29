@@ -126,5 +126,9 @@ foreach(test_source IN LISTS TEST_SOURCES)
   add_test(NAME ${test_name} COMMAND ${test_name})
 endforeach()
 
+add_test(NAME print_parameters_test COMMAND tesseract --print-parameters)
+set_tests_properties(print_parameters_test PROPERTIES
+                     PASS_REGULAR_EXPRESSION "^Variable name\tValue\tDescription\r?\n")
+
 # Discover tests gtest_discover_tests(apiexample_test baseapi_test
 # baseapi_thread_test) add_test(baseapi_gtests baseapi_test.cc)
