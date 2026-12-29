@@ -11,11 +11,12 @@
 // limitations under the License.
 
 #include "ccutil.h"
+#include "tesserrstream.h"  // for tesserr
 #include "tprintf.h"  // for tprintf
 
 #include <cstdlib>
-#include <cstring>    // for std::strrchrA
-#include <filesystem> // for std::filesystem
+#include <string>       // for std::wstring
+#include <system_error> // for std::error_code, std::system_error
 
 namespace tesseract {
 
@@ -33,68 +34,107 @@ CCUtil::CCUtil()
 CCUtil::~CCUtil() = default;
 
 /**
- * @brief CCUtil::main_setup - set location of tessdata and name of image
+ * @brief Finds the path to the tessdata directory.
  *
- * @param argv0 - paths to the directory with language files and config files.
- * An actual value of argv0 is used if not nullptr, otherwise TESSDATA_PREFIX is
- * used if not nullptr, next try to use compiled in -DTESSDATA_PREFIX. If
- * previous is not successful - use current directory.
- * @param basename - name of image
+ * Order of precedence:
+ * 1. `datapath`, if not empty (used as is; for an in-memory Init it holds the
+ *    language, not a path, so it is deliberately not validated).
+ * 2. `TESSDATA_PREFIX` environment variable, if it names an existing directory.
+ * 3. Windows only: the "tessdata" directory next to the executable.
+ * 4. Compile-time `TESSDATA_PREFIX`.
+ * 5. The current directory (".").
+ *
+ * Never throws: all filesystem queries use the std::error_code overloads.
  */
-void CCUtil::main_setup(const std::string &argv0, const std::string &basename) {
-  imagebasename = basename; /**< name of image */
-
-  const char *tessdata_prefix = getenv("TESSDATA_PREFIX");
-
-  // Ignore TESSDATA_PREFIX if there is no matching filesystem entry.
-  if (tessdata_prefix != nullptr && !std::filesystem::exists(tessdata_prefix)) {
-    tprintf("Warning: TESSDATA_PREFIX %s does not exist, ignore it\n", tessdata_prefix);
-    tessdata_prefix = nullptr;
+static std::filesystem::path find_data_path(const std::string &datapath) {
+  // If datapath is set, always use it even if it is not a valid directory
+  if (!datapath.empty()) {
+    try {
+      return std::filesystem::path(datapath);
+    } catch (const std::system_error &) {
+      tprintf("Warning: datapath cannot be represented as a filesystem path, ignoring.\n");
+    }
   }
 
-  if (!argv0.empty()) {
-    /* Use tessdata prefix from the command line. */
-    datadir = argv0;
-  } else if (tessdata_prefix) {
-    /* Use tessdata prefix from the environment. */
-    datadir = tessdata_prefix;
-#if defined(_WIN32)
-  } else if (datadir.empty() || !std::filesystem::exists(datadir)) {
-    /* Look for tessdata in directory of executable. */
-    char path[_MAX_PATH];
-    DWORD length = GetModuleFileName(nullptr, path, sizeof(path));
-    if (length > 0 && length < sizeof(path)) {
-      char *separator = std::strrchr(path, '\\');
-      if (separator != nullptr) {
-        *separator = '\0';
-        std::string subdir = path;
-        subdir += "/tessdata";
-        if (std::filesystem::exists(subdir)) {
-          datadir = subdir;
+  // Check environment variable if datapath is not specified
+  if (const char *tessdata_prefix = std::getenv("TESSDATA_PREFIX")) {
+    try {
+      std::filesystem::path path(tessdata_prefix);
+      std::error_code ec;
+      if (std::filesystem::is_directory(path, ec)) {
+        return path;
+      }
+    } catch (const std::system_error &) {
+      // Ignore environment values that cannot be represented as paths.
+    }
+    tprintf("Warning: TESSDATA_PREFIX %s is not a directory or cannot be used as one, "
+            "ignoring.\n",
+            tessdata_prefix);
+  }
+
+#ifdef _WIN32
+  // GetModuleFileNameW truncates the path and returns the buffer size when it
+  // does not fit, so retry with a larger buffer instead of giving up.
+  std::wstring module_path(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD length =
+        GetModuleFileNameW(nullptr, module_path.data(), static_cast<DWORD>(module_path.size()));
+    if (length == 0) {
+      break; // No executable path available.
+    }
+    if (length < module_path.size()) {
+      module_path.resize(length);
+      auto tessdata_subdir = std::filesystem::path(module_path).parent_path() / "tessdata";
+      std::error_code ec;
+      if (std::filesystem::is_directory(tessdata_subdir, ec)) {
+        try {
+          // path::string() throws for characters outside the active code page
+          // (no UTF-8 manifest). Old ANSI code silently fell back; do the same.
+          (void)tessdata_subdir.string();
+          return tessdata_subdir;
+        } catch (const std::system_error &) {
         }
       }
+      break;
     }
-#endif /* _WIN32 */
+    module_path.resize(module_path.size() * 2);
   }
+#endif
 
-  // datadir may still be empty:
-  if (datadir.empty()) {
-#if defined(TESSDATA_PREFIX)
-    // Use tessdata prefix which was compiled in.
-    datadir = TESSDATA_PREFIX "/tessdata/";
-    // Note that some software (for example conda) patches TESSDATA_PREFIX
-    // in the binary, so it might be shorter. Recalculate its length.
-    datadir.resize(std::strlen(datadir.c_str()));
+  // Fallback to compile-time or current directory
+#ifdef TESSDATA_PREFIX
+  // Some software (for example conda) patches TESSDATA_PREFIX in the binary,
+  // so it might be shorter. The std::string constructor already stops at the
+  // patched NUL terminator.
+  std::string prefix = TESSDATA_PREFIX "/tessdata/";
+  try {
+    return std::filesystem::path(prefix);
+  } catch (const std::system_error &) {
+    return std::filesystem::path(".");
+  }
 #else
-    datadir = "./";
-#endif /* TESSDATA_PREFIX */
-  }
-
-  // check for missing directory separator
-  const char lastchar = datadir.back();
-  if (lastchar != '/' && lastchar != '\\') {
-    datadir += '/';
-  }
+  return std::filesystem::path("."); // as before ("./"), no throw, stays relative
+#endif
 }
 
+/**
+ * @brief CCUtil::main_setup - set location of tessdata and name of image
+ *
+ * @param datapath directory with language files and config files; when empty,
+ *                 a default location is determined by find_data_path.
+ * @param basename name of image
+ */
+void CCUtil::main_setup(const std::string &datapath,
+                        const std::string &basename) {
+  imagebasename = basename; /**< name of image */
+  // "/ """ keeps a trailing separator so that GetDatapath() stays compatible
+  // with clients that concatenate file names onto it.
+  datadir = find_data_path(datapath) / "";
+  try {
+    datadir_string = datadir.string();
+  } catch (const std::system_error &) {
+    // GetDatapath() reports an empty path instead of throwing.
+    datadir_string.clear();
+  }
+}
 } // namespace tesseract

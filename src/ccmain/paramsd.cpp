@@ -297,10 +297,8 @@ ParamsEditor::ParamsEditor(tesseract::Tesseract *tess, ScrollView *sv) {
 
   SVMenuNode *svMenuRoot = BuildListOfAllLeaves(tess);
 
-  std::string paramfile;
-  paramfile = tess->datadir;
-  paramfile += VARDIR;   // parameters dir
-  paramfile += "edited"; // actual name
+  // Config file written by the parameter editor.
+  std::string paramfile = (tess->datadir / VARDIR / "edited").string();
 
   SVMenuNode *std_menu = svMenuRoot->AddChild("Build Config File");
 

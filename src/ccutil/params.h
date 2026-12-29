@@ -68,7 +68,8 @@ public:
   // Blank lines and lines beginning # are ignored.
   // Values may have any whitespace after the name and are the rest of line.
   static bool ReadParamsFile(const char *file, // filename to read
-                             SetParamConstraint constraint, ParamsVectors *member_params);
+                             SetParamConstraint constraint, ParamsVectors *member_params,
+                             bool *opened = nullptr);
 
   // Read parameters from the given file pointer.
   static bool ReadParamsFromFp(SetParamConstraint constraint, TFile *fp,

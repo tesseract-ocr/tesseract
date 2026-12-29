@@ -106,6 +106,16 @@ public:
   void SetInputImage(Pix *pix);
   Pix *GetInputImage();
   int GetSourceYResolution();
+
+  /**
+   * Returns the tessdata directory resolved by the most recent Init() attempt,
+   * including a trailing directory separator. A failed Init() attempt is also
+   * reflected in the returned string.
+   *
+   * The returned string is owned by the API and remains valid until the next
+   * call to Init() or End(). Returns an empty string if Init() has not been
+   * called yet.
+   */
   const char *GetDatapath();
 
   /** Set the name of the bonus output files. Needed only for debugging. */
@@ -171,7 +181,9 @@ public:
    * NOTE that the only members that may be called before Init are those
    * listed above here in the class definition.
    *
-   * The datapath must be the name of the tessdata directory.
+   * The datapath must be the name of the tessdata directory. If it is nullptr
+   * or empty, the directory is resolved from TESSDATA_PREFIX or the location
+   * of the executable.
    * The language is (usually) an ISO 639-3 string. If it is nullptr or empty,
    * no language data is loaded: this is enough for page layout analysis, but
    * Recognize fails (returns -1) until Init is called with a language.
@@ -795,7 +807,7 @@ protected:
   PAGE_RES *page_res_;               ///< The page-level data.
   std::string input_file_;           ///< Name used by training code.
   std::string output_file_;          ///< Name used by debug code.
-  std::string datapath_;             ///< Current location of tessdata.
+  std::string datapath_;             ///< Requested location of tessdata.
   std::string language_;             ///< Last initialized language.
   OcrEngineMode last_oem_requested_; ///< Last ocr language mode requested.
   bool recognition_done_;            ///< page_res_ contains recognition data.
