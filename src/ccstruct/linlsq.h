@@ -22,7 +22,10 @@
 #include "points.h" // for FCOORD
 
 #include <algorithm> // for std::nth_element
+#include <cmath> // for std::fmod
 #include <cstdint> // for int32_t
+#include <type_traits> // for std::is_floating_point_v
+#include <vector> // for std::vector
 
 namespace tesseract {
 
@@ -104,9 +107,27 @@ private:
   double sigyy;        // sum y squared
 };
 
+// Returns the given value reduced to the range [0, modulus) for a positive
+// modulus. Helper function for MedianOfCircularValues.
+template <typename T>
+T ReduceCircularValue(T value, T modulus) {
+  if constexpr (std::is_floating_point_v<T>) {
+    value = std::fmod(value, modulus);
+  } else {
+    value %= modulus;
+  }
+  if (value < 0) {
+    value += modulus;
+  }
+  return value;
+}
+
 // Returns the median value of the vector, given that the values are
 // circular, with the given modulus. Values may be signed or unsigned,
 // eg range from -pi to pi (modulus 2pi) or from 0 to 2pi (modulus 2pi).
+// They need not even be in a single range of the size of the modulus, as
+// they are compared by their values modulo the modulus. The value returned
+// is always one of the values in the vector, as it was passed.
 // NOTE that the array is shuffled, but the time taken is linear.
 // An assumption is made that most of the values are spread over no more than
 // half the range, but wrap-around is accounted for if the median is near
@@ -115,25 +136,34 @@ private:
 // T must be an integer or float/double type.
 template <typename T>
 T MedianOfCircularValues(T modulus, std::vector<T> &v) {
-  LLSQ stats;
+  auto median_index = v.size() / 2;
+  if (modulus < 0) {
+    modulus = -modulus;
+  }
+  if (!(modulus > 0)) {
+    // Without a modulus the values are not circular.
+    std::nth_element(v.begin(), v.begin() + median_index, v.end());
+    return v[median_index];
+  }
+  // The circle of values has to be cut at some point to get an order. A cut
+  // inside the cluster of values would put its two parts at both ends of the
+  // order, so there are two candidates, half the range apart: 0, and half the
+  // modulus. A cluster which is spread over less than half the range contains
+  // at most one of them, and the values in the order of the other one have
+  // the smaller variance.
   T halfrange = static_cast<T>(modulus / 2);
-  auto num_elements = v.size();
-  for (auto i : v) {
-    stats.add(i, i + halfrange);
+  auto key = [modulus](T value, T offset) {
+    return ReduceCircularValue<T>(ReduceCircularValue(value, modulus) + offset,
+                                  modulus);
+  };
+  LLSQ stats;
+  for (auto value : v) {
+    stats.add(key(value, 0), key(value, halfrange));
   }
-  bool offset_needed = stats.y_variance() < stats.x_variance();
-  if (offset_needed) {
-    for (auto i : v) {
-      i += halfrange;
-    }
-  }
-  auto median_index = num_elements / 2;
-  std::nth_element(v.begin(), v.begin() + median_index, v.end());
-  if (offset_needed) {
-    for (auto i : v) {
-      i -= halfrange;
-    }
-  }
+  T offset = stats.y_variance() < stats.x_variance() ? halfrange : 0;
+  std::nth_element(
+      v.begin(), v.begin() + median_index, v.end(),
+      [key, offset](T a, T b) { return key(a, offset) < key(b, offset); });
   return v[median_index];
 }
 
