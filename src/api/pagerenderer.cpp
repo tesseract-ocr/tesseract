@@ -827,8 +827,8 @@ char *TessBaseAPI::GetPAGEText(ETEXT_DESC *monitor, int /*page_number*/) {
   if (input_name != nullptr) {
     page_start_str << HOcrEscape(input_name);
   }
-  page_start_str << "\" " << "imageWidth=\"" << rect_width_ << "\" "
-                 << "imageHeight=\"" << rect_height_ << "\">\n";
+  page_start_str << "\" " << "imageWidth=\"" << image_width_ << "\" "
+                 << "imageHeight=\"" << image_height_ << "\">\n";
   std::size_t ro_id = std::hash<std::string>{}(input_name ? input_name : "");
   reading_order_str << "\t\t<ReadingOrder>\n"
                     << "\t\t\t<OrderedGroup id=\"ro" << ro_id

@@ -197,10 +197,11 @@ char *TessBaseAPI::GetAltoText(ETEXT_DESC *monitor, int page_number) {
   std::stringstream alto_str;
   // Use "C" locale (needed for int values larger than 999).
   alto_str.imbue(std::locale::classic());
-  alto_str << "\t\t<Page WIDTH=\"" << rect_width_ << "\" HEIGHT=\"" << rect_height_
-           << "\" PHYSICAL_IMG_NR=\"" << page_number << "\""
+  alto_str << "\t\t<Page WIDTH=\"" << image_width_ << "\" HEIGHT=\""
+           << image_height_ << "\" PHYSICAL_IMG_NR=\"" << page_number << "\""
            << " ID=\"page_" << page_number << "\">\n"
-           << "\t\t\t<PrintSpace HPOS=\"0\" VPOS=\"0\""
+           << "\t\t\t<PrintSpace HPOS=\"" << rect_left_ << "\" VPOS=\""
+           << rect_top_ << "\""
            << " WIDTH=\"" << rect_width_ << "\""
            << " HEIGHT=\"" << rect_height_ << "\">\n";
 
