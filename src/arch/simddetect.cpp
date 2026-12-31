@@ -577,7 +577,7 @@ void SIMDDetect::Update() {
   // value of the config variable if that value is not empty.
   // This function is called for each model which is loaded, so the variable
   // must keep a value which selects the same code again. An unsupported value
-  // is ignored like "auto".
+  // is ignored like "auto", and so is code which the CPU cannot run.
   const char *dotproduct_method = "auto";
   if (dotproduct == "auto") {
     // Automatic detection. Nothing to be done.
@@ -590,25 +590,25 @@ void SIMDDetect::Update() {
     SetDotProduct(DotProductNative, IntSimdMatrix::intSimdMatrix);
     dotproduct_method = "native";
 #if defined(HAVE_AVX2)
-  } else if (dotproduct == "avx2") {
+  } else if (dotproduct == "avx2" && avx2_available_) {
     // AVX2 selected by config variable.
     SetDotProduct(DotProductAVX, &IntSimdMatrix::intSimdMatrixAVX2);
     dotproduct_method = "avx2";
 #endif
 #if defined(HAVE_AVX)
-  } else if (dotproduct == "avx") {
+  } else if (dotproduct == "avx" && avx_available_) {
     // AVX selected by config variable.
     SetDotProduct(DotProductAVX, &IntSimdMatrix::intSimdMatrixSSE);
     dotproduct_method = "avx";
 #endif
 #if defined(HAVE_FMA)
-  } else if (dotproduct == "fma") {
+  } else if (dotproduct == "fma" && fma_available_) {
     // FMA selected by config variable.
     SetDotProduct(DotProductFMA, IntSimdMatrix::intSimdMatrix);
     dotproduct_method = "fma";
 #endif
 #if defined(HAVE_SSE4_1)
-  } else if (dotproduct == "sse") {
+  } else if (dotproduct == "sse" && sse_available_) {
     // SSE selected by config variable.
     SetDotProduct(DotProductSSE, &IntSimdMatrix::intSimdMatrixSSE);
     dotproduct_method = "sse";
