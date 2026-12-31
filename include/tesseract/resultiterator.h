@@ -131,6 +131,16 @@ public:
       const std::vector<StrongScriptDirection> &word_dirs,
       std::vector<int> *reading_order);
 
+  /**
+   * Given the directions (UNICHARSET::Direction values) of the symbols of a
+   * word in left-to-right (visual) order, returns the reading order of the
+   * symbols in a right-to-left context: runs of left-to-right letters and of
+   * numbers (European or Arabic-Indic digits) keep their order, all other
+   * symbols are read from right to left.
+   */
+  static void CalculateRtlBlobOrder(std::vector<int> letter_types,
+                                    std::vector<int> *blob_indices);
+
   static const int kMinorRunStart;
   static const int kMinorRunEnd;
   static const int kComplexWord;

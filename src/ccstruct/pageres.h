@@ -425,8 +425,7 @@ public:
         continue; // Ignore illegal chars.
       }
       UNICHARSET::Direction dir = uch_set->get_direction(unichar_id);
-      if (dir == UNICHARSET::U_LEFT_TO_RIGHT ||
-          dir == UNICHARSET::U_ARABIC_NUMBER) {
+      if (dir == UNICHARSET::U_LEFT_TO_RIGHT) {
         return true;
       }
     }
