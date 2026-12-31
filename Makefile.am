@@ -132,6 +132,7 @@ libtesseract_la_LDFLAGS += -version-info $(GENERIC_LIBRARY_VERSION)
 
 # Rules for src/api.
 
+noinst_HEADERS += src/api/pdf_bidi.h
 noinst_HEADERS += src/api/pdf_ttf.h
 
 libtesseract_la_SOURCES += src/api/baseapi.cpp

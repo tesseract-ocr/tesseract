@@ -20,6 +20,7 @@
 #  include "config_auto.h"
 #endif
 
+#include "pdf_bidi.h"
 #include "pdf_ttf.h"
 #include "tprintf.h"
 #include "helpers.h" // for Swap, copy_string
@@ -32,10 +33,12 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>   // for std::ifstream
+#include <iterator>  // for std::begin, std::end
 #include <locale>    // for std::locale::classic
 #include <memory>    // std::unique_ptr
 #include <sstream>   // for std::stringstream
 #include <string_view>
+#include <vector>
 
 using namespace std::literals;
 
@@ -184,6 +187,10 @@ namespace tesseract {
 // If the font is 10 pts, nominal character width is 5 pts
 static const int kCharWidth = 2;
 
+// Glyph of the glyphless font which takes no space, for combining marks
+// and other characters without width (see IsZeroWidth).
+static const int kZeroWidthGlyph = 2;
+
 // Used for memory allocation. A codepoint must take no more than this
 // many bytes, when written in the PDF way. e.g. "<0063>" for the
 // letter 'c'
@@ -230,9 +237,11 @@ static long dist2(int x1, int y1, int x2, int y2) {
 // onto the (straight) line baseline. All numbers are in the native
 // PDF coordinate system, which has the origin in the bottom left and
 // the unit is points, which is 1/72 inch. Tesseract reports baselines
-// left-to-right no matter what the reading order is. We need the
-// word baseline in reading order, so we do that conversion here. Returns
-// the word's baseline origin and length.
+// left-to-right no matter what the reading order is. The text layer is
+// written left-to-right too (see VisualOrder), except for right-to-left
+// words with pdf_rtl_logical_order, which need the word baseline in reading
+// order, so we do that conversion here. Returns the word's baseline origin
+// and length.
 static void GetWordBaseline(int writing_direction, int ppi, int height, int word_x1, int word_y1,
                             int word_x2, int word_y2, int line_x1, int line_y1, int line_x2,
                             int line_y2, double *x0, double *y0, double *length) {
@@ -265,13 +274,16 @@ static void GetWordBaseline(int writing_direction, int ppi, int height, int word
 }
 
 // Compute coefficients for an affine matrix describing the rotation
-// of the text. If the text is right-to-left such as Arabic or Hebrew,
-// we reflect over the Y-axis. This matrix will set the coordinate
-// system for placing text in the PDF file.
+// of the text. This matrix will set the coordinate system for placing
+// text in the PDF file. Right-to-left text is written in visual order
+// (see VisualOrder), so it is not reflected, except for right-to-left
+// words with pdf_rtl_logical_order, which are reflected over the Y-axis.
 //
 //                           RTL
 // [ x' ] = [ a b ][ x ] = [-1 0 ] [ cos sin ][ x ]
 // [ y' ]   [ c d ][ y ]   [ 0 1 ] [-sin cos ][ y ]
+//
+// TODO(jbreiden) Consider using the vertical PDF writing mode.
 static void AffineMatrix(int writing_direction, int line_x1, int line_y1, int line_x2, int line_y2,
                          double *a, double *b, double *c, double *d) {
   double theta =
@@ -280,16 +292,9 @@ static void AffineMatrix(int writing_direction, int line_x1, int line_y1, int li
   *b = sin(theta);
   *c = -sin(theta);
   *d = cos(theta);
-  switch (writing_direction) {
-    case WRITING_DIRECTION_RIGHT_TO_LEFT:
-      *a = -*a;
-      *b = -*b;
-      break;
-    case WRITING_DIRECTION_TOP_TO_BOTTOM:
-      // TODO(jbreiden) Consider using the vertical PDF writing mode.
-      break;
-    default:
-      break;
+  if (writing_direction == WRITING_DIRECTION_RIGHT_TO_LEFT) {
+    *a = -*a;
+    *b = -*b;
   }
 }
 
@@ -329,15 +334,40 @@ static bool CodepointToUtf16be(int code, char utf16[kMaxBytesPerCodepoint]) {
   return true;
 }
 
+// Text extraction in PDF viewers (search, copy and paste, screen readers)
+// works on the positions of the glyphs: a line is put together from glyphs
+// which follow each other from left to right, and the Unicode Bidirectional
+// Algorithm (UAX #9) then turns that visual order into reading order. This
+// is how PDF files from word processors and browsers are made, so the text
+// layer is written the same way: the characters of a word, and the words
+// of a line with right-to-left text, from left to right. A reflected text
+// matrix with characters in reading order, as used before, is reversed
+// again by most viewers (https://github.com/tesseract-ocr/tesseract/issues/238).
+
+// Characters which take no space: combining marks and format characters
+// such as ZERO WIDTH NON-JOINER. Text extraction (e.g. in pdf.js) assumes
+// that and would see a gap after each of them otherwise. Only the BMP is
+// covered, because other characters are written as two UTF-16 codes.
+static bool IsZeroWidth(char32 code, BidiType type) {
+  return code <= 0xFFFF && (type == kNSM || type == kBN);
+}
+
 char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double height) {
   double ppi = api->GetSourceYResolution();
+
+  // The text layer of Tesseract 5.5 and earlier: right-to-left words in
+  // reading order with a reflected text matrix. Viewers which reorder the
+  // text themselves (e.g. PDFium) handle that too; most others do not.
+  bool rtl_logical_order = false;
+  api->GetBoolVariable("pdf_rtl_logical_order", &rtl_logical_order);
 
   // These initial conditions are all arbitrary and will be overwritten
   double old_x = 0.0, old_y = 0.0;
   int old_fontsize = 0;
-  tesseract::WritingDirection old_writing_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+  tesseract::WritingDirection old_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+  // Words without a strong direction get the direction of the word before
+  tesseract::WritingDirection previous_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
   bool new_block = true;
-  int fontsize = 0;
   double a = 1;
   double b = 0;
   double c = 0;
@@ -362,6 +392,27 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
   int line_y1 = 0;
   int line_x2 = 0;
   int line_y2 = 0;
+
+  // The words of a text line are collected and written when the line is
+  // complete, because a line with right-to-left text is written in visual
+  // order.
+  struct PdfWord {
+    double x, y;   // origin of the word's baseline
+    double length; // length of the word's baseline
+    int fontsize;
+    std::vector<char32> codes;   // in reading order
+    std::vector<BidiType> types; // of the codes
+    bool space_after;            // the last code is the space after the word
+    std::string text;            // UTF-16BE representation
+    int text_len;     // characters which take space, without the space after the word
+    bool has_text;    // characters other than the space after the word
+    bool rtl;         // right-to-left text or paragraph
+    bool space_first; // the space after the word comes first in visual order
+    tesseract::WritingDirection direction; // for the text matrix
+  };
+  std::vector<PdfWord> line;
+  bool vertical_line = false;
+  bool paragraph_rtl_line = false;
 
   const std::unique_ptr</*non-const*/ ResultIterator> res_it(api->GetIterator());
   while (!res_it->Empty(RIL_BLOCK)) {
@@ -388,108 +439,231 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
       continue;
     }
 
-    // Writing direction changes at a per-word granularity
-    tesseract::WritingDirection writing_direction;
+    // Vertical text keeps the order of the recognized text.
+    bool vertical;
     {
       tesseract::Orientation orientation;
+      tesseract::WritingDirection writing_direction;
       tesseract::TextlineOrder textline_order;
       float deskew_angle;
       res_it->Orientation(&orientation, &writing_direction, &textline_order, &deskew_angle);
-      if (writing_direction != WRITING_DIRECTION_TOP_TO_BOTTOM) {
-        switch (res_it->WordDirection()) {
-          case DIR_LEFT_TO_RIGHT:
-            writing_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
-            break;
-          case DIR_RIGHT_TO_LEFT:
-            writing_direction = WRITING_DIRECTION_RIGHT_TO_LEFT;
-            break;
-          default:
-            writing_direction = old_writing_direction;
-        }
+      vertical = writing_direction == WRITING_DIRECTION_TOP_TO_BOTTOM;
+    }
+    const bool paragraph_rtl = !res_it->ParagraphIsLtr();
+
+    PdfWord word;
+    word.direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+    if (rtl_logical_order && !vertical) {
+      switch (res_it->WordDirection()) {
+        case DIR_LEFT_TO_RIGHT:
+          word.direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+          break;
+        case DIR_RIGHT_TO_LEFT:
+          word.direction = WRITING_DIRECTION_RIGHT_TO_LEFT;
+          break;
+        default:
+          word.direction = previous_direction;
       }
+      previous_direction = word.direction;
     }
 
     // Where is word origin and how long is it?
-    double x, y, word_length;
     {
       int word_x1, word_y1, word_x2, word_y2;
       res_it->Baseline(RIL_WORD, &word_x1, &word_y1, &word_x2, &word_y2);
-      GetWordBaseline(writing_direction, ppi, height, word_x1, word_y1, word_x2, word_y2, line_x1,
-                      line_y1, line_x2, line_y2, &x, &y, &word_length);
+      GetWordBaseline(word.direction, ppi, height, word_x1, word_y1, word_x2, word_y2, line_x1,
+                      line_y1, line_x2, line_y2, &word.x, &word.y, &word.length);
     }
 
-    if (writing_direction != old_writing_direction || new_block) {
-      AffineMatrix(writing_direction, line_x1, line_y1, line_x2, line_y2, &a, &b, &c, &d);
-      pdf_str << " " << prec(a) // . This affine matrix
-              << " " << prec(b) // . sets the coordinate
-              << " " << prec(c) // . system for all
-              << " " << prec(d) // . text that follows.
-              << " " << prec(x) // .
-              << " " << prec(y) // .
-              << (" Tm ");      // Place cursor absolutely
-      new_block = false;
-    } else {
-      double dx = x - old_x;
-      double dy = y - old_y;
-      pdf_str << " " << prec(dx * a + dy * b) << " " << prec(dx * c + dy * d)
-              << (" Td "); // Relative moveto
-    }
-    old_x = x;
-    old_y = y;
-    old_writing_direction = writing_direction;
-
-    // Adjust font size on a per word granularity. Pay attention to
-    // fontsize, old_fontsize, and pdf_str. We've found that for
+    // Adjust font size on a per word granularity. We've found that for
     // in Arabic, Tesseract will happily return a fontsize of zero,
     // so we make up a default number to protect ourselves.
     {
       bool bold, italic, underlined, monospace, serif, smallcaps;
       int font_id;
       res_it->WordFontAttributes(&bold, &italic, &underlined, &monospace, &serif, &smallcaps,
-                                 &fontsize, &font_id);
+                                 &word.fontsize, &font_id);
       const int kDefaultFontsize = 8;
-      if (fontsize <= 0) {
-        fontsize = kDefaultFontsize;
-      }
-      if (fontsize != old_fontsize) {
-        pdf_str << "/f-0-0 " << fontsize << " Tf ";
-        old_fontsize = fontsize;
-#ifdef DEBUG_PDF
-        pdf_str << "\n";
-#endif
+      if (word.fontsize <= 0) {
+        word.fontsize = kDefaultFontsize;
       }
     }
 
     bool last_word_in_line = res_it->IsAtFinalElement(RIL_TEXTLINE, RIL_WORD);
     bool last_word_in_block = res_it->IsAtFinalElement(RIL_BLOCK, RIL_WORD);
-    std::string pdf_word;
-    int pdf_word_len = 0;
+    std::vector<char32> &codes = word.codes;
     do {
       const std::unique_ptr<const char[]> grapheme(res_it->GetUTF8Text(RIL_SYMBOL));
       if (grapheme && grapheme[0] != '\0') {
-        std::vector<char32> unicodes = UNICHAR::UTF8ToUTF32(grapheme.get());
-        char utf16[kMaxBytesPerCodepoint];
-        for (char32 code : unicodes) {
-          if (CodepointToUtf16be(code, utf16)) {
-            pdf_word += utf16;
-            pdf_word_len++;
+        for (char32 code : UNICHAR::UTF8ToUTF32(grapheme.get())) {
+          // The result iterator adds directional marks (LRM, RLM, ALM)
+          // for plain text. The text layer is in visual order instead.
+          if (rtl_logical_order || (code != 0x200E && code != 0x200F && code != 0x061C)) {
+            codes.push_back(code);
           }
         }
       }
       res_it->Next(RIL_SYMBOL);
     } while (!res_it->Empty(RIL_BLOCK) && !res_it->IsAtBeginningOf(RIL_WORD));
-    if (res_it->IsAtBeginningOf(RIL_WORD)) {
-      pdf_word += "0020";
+    // The space after the word is written, but not counted for the
+    // stretch, so that it falls into the gap before the next word.
+    word.space_after = res_it->IsAtBeginningOf(RIL_WORD);
+    if (word.space_after) {
+      codes.push_back(' ');
     }
-    if (word_length > 0 && pdf_word_len > 0) {
-      double h_stretch = kCharWidth * prec(100.0 * word_length / (fontsize * pdf_word_len));
-      pdf_str << h_stretch << " Tz"; // horizontal stretch
-      pdf_str
-          << " [ <" << pdf_word // UTF-16BE representation
-          << "> ] TJ";          // show the text
+    word.rtl = paragraph_rtl;
+    for (char32 code : codes) {
+      word.types.push_back(GetBidiType(code));
+      const BidiType type = word.types.back();
+      word.rtl = word.rtl || type == kR || type == kAL || type == kAN;
+    }
+    if (line.empty()) {
+      paragraph_rtl_line = paragraph_rtl;
+    }
+    line.push_back(word);
+    vertical_line = vertical;
+
+    if (last_word_in_line || last_word_in_block) {
+      // The bidi algorithm runs on the whole line, so that the characters
+      // between two words get their direction from both words, and then gives
+      // the order of the characters of each word.
+      std::vector<int> levels;
+      if (!vertical_line && !rtl_logical_order) {
+        std::vector<BidiType> types;
+        for (const auto &w : line) {
+          types.insert(types.end(), w.types.begin(), w.types.end());
+        }
+        levels = BidiLevels(types, paragraph_rtl_line);
+      }
+      size_t start = 0;
+      for (auto &w : line) {
+        const int n = w.codes.size();
+        std::vector<int> order(n);
+        for (int i = 0; i < n; ++i) {
+          order[i] = i;
+        }
+        w.space_first = false;
+        if (!levels.empty()) {
+          const std::vector<int> word_levels(levels.begin() + start, levels.begin() + start + n);
+          order = VisualOrder(word_levels);
+          if (w.space_after && n > 1) {
+            // The space is written at the side of the word where it is shown,
+            // which is the left side in a right-to-left run. Within a word of
+            // both directions it goes to the side of its own direction.
+            auto space = std::find(order.begin(), order.end(), n - 1);
+            w.space_first = space == order.begin() ||
+                            (space + 1 != order.end() && word_levels[n - 1] % 2 == 1);
+            order.erase(space);
+            order.insert(w.space_first ? order.begin() : order.end(), n - 1);
+          }
+        }
+        start += n;
+        w.text_len = 0;
+        w.has_text = false;
+        char utf16[kMaxBytesPerCodepoint];
+        for (int i : order) {
+          if (CodepointToUtf16be(w.codes[i], utf16)) {
+            w.text += utf16;
+            if (!(w.space_after && i == n - 1)) {
+              w.has_text = true;
+              if (!IsZeroWidth(w.codes[i], w.types[i])) {
+                w.text_len++;
+              }
+            }
+          }
+        }
+      }
+
+      double la, lb, lc, ld;
+      AffineMatrix(WRITING_DIRECTION_LEFT_TO_RIGHT, line_x1, line_y1, line_x2, line_y2, &la, &lb,
+                   &lc, &ld);
+      auto position = [la, lb](const PdfWord &w) { return w.x * la + w.y * lb; };
+      const bool rtl_line =
+          !vertical_line && !rtl_logical_order &&
+          std::any_of(line.begin(), line.end(), [](const PdfWord &w) { return w.rtl; });
+      if (rtl_line) {
+        // Text extraction puts a line together only from glyphs which follow
+        // each other from left to right, in one font size and without large
+        // steps back; otherwise the line falls apart into pieces which are
+        // then joined in visual order. So the words of the line are written
+        // from left to right, in one font size, and a word ends a little
+        // before the next one even if their boxes overlap (as they can in
+        // connected scripts). The space written before a word of a
+        // right-to-left run is not taken into account: it starts one
+        // character before the word and can step back over the end of the
+        // word before. Extractors accept such a small step back, like the
+        // one after each space of left-to-right text, but shortening the
+        // word before by one more character makes gaps which pdf.js takes
+        // as breaks in the line.
+        std::stable_sort(line.begin(), line.end(), [&position](const PdfWord &l, const PdfWord &r) {
+          return position(l) < position(r);
+        });
+        std::vector<int> sizes;
+        for (const auto &w : line) {
+          sizes.push_back(w.fontsize);
+        }
+        std::nth_element(sizes.begin(), sizes.begin() + sizes.size() / 2, sizes.end());
+        const int fontsize = sizes[sizes.size() / 2];
+        for (size_t k = 0; k < line.size(); ++k) {
+          line[k].fontsize = fontsize;
+          if (k + 1 < line.size()) {
+            const double limit = position(line[k + 1]) - 0.15 * fontsize - position(line[k]);
+            if (line[k].length > limit) {
+              line[k].length = std::max(limit, 0.5 * line[k].length);
+            }
+          }
+        }
+      }
+      for (const auto &w : line) {
+        double x = w.x;
+        double y = w.y;
+        // A word of combining marks only is still written (with no width).
+        const int text_len = std::max(w.text_len, 1);
+        if (w.space_first && w.length > 0 && w.has_text) {
+          // Start one character earlier, so that the space is in the gap
+          // before the word and the word's characters cover the word.
+          const double advance = w.length / text_len;
+          x -= advance * la;
+          y -= advance * lb;
+        }
+        if (w.direction != old_direction || new_block) {
+          AffineMatrix(w.direction, line_x1, line_y1, line_x2, line_y2, &a, &b, &c, &d);
+          pdf_str << " " << prec(a) // . This affine matrix
+                  << " " << prec(b) // . sets the coordinate
+                  << " " << prec(c) // . system for all
+                  << " " << prec(d) // . text that follows.
+                  << " " << prec(x) // .
+                  << " " << prec(y) // .
+                  << (" Tm ");      // Place cursor absolutely
+          new_block = false;
+        } else {
+          double dx = x - old_x;
+          double dy = y - old_y;
+          pdf_str << " " << prec(dx * a + dy * b) << " " << prec(dx * c + dy * d)
+                  << (" Td "); // Relative moveto
+        }
+        old_x = x;
+        old_y = y;
+        old_direction = w.direction;
+
+        if (w.fontsize != old_fontsize) {
+          pdf_str << "/f-0-0 " << w.fontsize << " Tf ";
+          old_fontsize = w.fontsize;
 #ifdef DEBUG_PDF
-      pdf_str << "\n";
+          pdf_str << "\n";
 #endif
+        }
+        if (w.length > 0 && w.has_text) {
+          double h_stretch = kCharWidth * prec(100.0 * w.length / (w.fontsize * text_len));
+          pdf_str << h_stretch << " Tz"; // horizontal stretch
+          pdf_str << " [ <" << w.text    // UTF-16BE representation
+                  << "> ] TJ";           // show the text
+#ifdef DEBUG_PDF
+          pdf_str << "\n";
+#endif
+        }
+      }
+      line.clear();
     }
     if (last_word_in_line) {
       pdf_str << " \n";
@@ -499,6 +673,47 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
     }
   }
   return copy_string(pdf_str.str());
+}
+
+// Returns true if glyph kZeroWidthGlyph of the given TrueType font exists
+// and has no advance width. A pdf.ttf from an older tessdata directory
+// lacks it; the built-in font is used instead then.
+static bool HasZeroWidthGlyph(const uint8_t *font, size_t size) {
+  // Written so that no sum can wrap around, also where size_t has 32 bits.
+  auto u16 = [font, size](size_t pos) {
+    return size >= 2 && pos <= size - 2 ? (font[pos] << 8) | font[pos + 1] : -1;
+  };
+  auto u32 = [&u16](size_t pos) {
+    const int hi = u16(pos);
+    const int lo = u16(pos + 2);
+    return hi < 0 || lo < 0 ? size_t(0) : (size_t(hi) << 16) | size_t(lo);
+  };
+  int num_glyphs = -1;
+  int num_metrics = -1;
+  size_t hmtx = 0;
+  const int num_tables = u16(4);
+  for (int i = 0; i < num_tables; i++) {
+    const size_t record = 12 + 16 * i;
+    if (record + 16 > size) {
+      return false;
+    }
+    const std::string tag(reinterpret_cast<const char *>(font + record), 4);
+    const size_t offset = u32(record + 8);
+    if (offset > size) {
+      return false;
+    }
+    if (tag == "maxp") {
+      num_glyphs = u16(offset + 4);
+    } else if (tag == "hhea") {
+      num_metrics = u16(offset + 34);
+    } else if (tag == "hmtx") {
+      hmtx = offset;
+    }
+  }
+  if (num_glyphs <= kZeroWidthGlyph || num_metrics <= 0 || hmtx == 0) {
+    return false;
+  }
+  return u16(hmtx + 4 * std::min(kZeroWidthGlyph, num_metrics - 1)) == 0;
 }
 
 bool TessPDFRenderer::BeginDocumentHandler() {
@@ -548,8 +763,15 @@ bool TessPDFRenderer::BeginDocumentHandler() {
             "  /Subtype /CIDFontType2\n"
             "  /Type /Font\n"
             "  /DW "
-         << (1000 / kCharWidth)
-         << "\n"
+         << (1000 / kCharWidth) << "\n";
+  // Characters without width (see IsZeroWidth) use a glyph without width.
+  stream << "  /W [";
+  for (const auto &range : kBidiRanges) {
+    if (IsZeroWidth(range.hi, range.type)) {
+      stream << " " << range.lo << " " << range.hi << " 0";
+    }
+  }
+  stream << " ]\n"
             ">>\n"
             "endobj\n";
   AppendPDFObject(stream.str().c_str());
@@ -559,6 +781,13 @@ bool TessPDFRenderer::BeginDocumentHandler() {
   const std::unique_ptr<unsigned char[]> cidtogidmap(new unsigned char[kCIDToGIDMapSize]);
   for (int i = 0; i < kCIDToGIDMapSize; i++) {
     cidtogidmap[i] = (i % 2) ? 1 : 0;
+  }
+  for (const auto &range : kBidiRanges) {
+    if (IsZeroWidth(range.hi, range.type)) {
+      for (char32 cid = range.lo; cid <= range.hi; cid++) {
+        cidtogidmap[2 * cid + 1] = kZeroWidthGlyph;
+      }
+    }
   }
   size_t len = kCIDToGIDMapSize;
 #ifndef NO_PDF_COMPRESSION
@@ -692,11 +921,11 @@ bool TessPDFRenderer::BeginDocumentHandler() {
   std::ifstream input(stream.str().c_str(), std::ios::in | std::ios::binary);
   std::vector<unsigned char> buffer(std::istreambuf_iterator<char>(input), {});
   auto size = buffer.size();
-  if (size) {
+  if (size && HasZeroWidthGlyph(buffer.data(), size)) {
     font = buffer.data();
   } else {
 #if !defined(NDEBUG)
-    tprintf("Cannot open file \"%s\"!\nUsing internal glyphless font.\n", stream.str().c_str());
+    tprintf("Cannot use file \"%s\"!\nUsing internal glyphless font.\n", stream.str().c_str());
 #endif
     font = pdf_ttf;
     size = sizeof(pdf_ttf);
