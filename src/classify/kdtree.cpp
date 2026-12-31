@@ -52,6 +52,10 @@ static int NextLevel(KDTREE *tree, int level) {
 template <typename Key, typename Value>
 class MinK {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  MinK(const MinK &) = delete;
+  MinK &operator=(const MinK &) = delete;
+
   MinK(Key max_key, int k);
   ~MinK();
 
@@ -127,6 +131,10 @@ bool MinK<Key, Value>::insert(Key key, Value value) {
  */
 class KDTreeSearch {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  KDTreeSearch(const KDTreeSearch &) = delete;
+  KDTreeSearch &operator=(const KDTreeSearch &) = delete;
+
   KDTreeSearch(KDTREE *tree, float *query_point, int k_closest);
   ~KDTreeSearch();
 

@@ -33,6 +33,10 @@ namespace tesseract {
 // pixGenHalftoneMask as it is better at line-drawings, graphs and charts.
 class CCNonTextDetect : public BlobGrid {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  CCNonTextDetect(const CCNonTextDetect &) = delete;
+  CCNonTextDetect &operator=(const CCNonTextDetect &) = delete;
+
   CCNonTextDetect(int gridsize, const ICOORD &bleft, const ICOORD &tright);
   ~CCNonTextDetect() override;
 
