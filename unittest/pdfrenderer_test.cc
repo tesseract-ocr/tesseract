@@ -12,6 +12,7 @@
 #include <tesseract/renderer.h>
 
 #include "include_gunit.h"
+#include "../src/api/pdf_bidi.h"
 
 #include <allheaders.h> // for zlibUncompress
 
@@ -454,6 +455,51 @@ TEST(PDFRendererTest, NumbersInRightToLeftText) {
     }
   }
   EXPECT_GT(num_numbers, 3);
+}
+
+// Returns the characters of the word at [start, start + length) of a line in
+// visual order, as the PDF renderer writes them: the bidi levels come from
+// the whole line.
+static std::u32string WordInLine(const std::u32string &line, size_t start, size_t length,
+                                 bool rtl) {
+  std::vector<BidiType> types;
+  for (char32_t c : line) {
+    types.push_back(GetBidiType(c));
+  }
+  const std::vector<int> levels = BidiLevels(types, rtl);
+  const std::vector<int> order =
+      VisualOrder(std::vector<int>(levels.begin() + start, levels.begin() + start + length));
+  std::u32string word;
+  for (int i : order) {
+    word += line[start + i];
+  }
+  return word;
+}
+
+// Punctuation and spaces between two words get their direction from both.
+TEST(PDFRendererTest, NeutralsBetweenWords) {
+  // "Hello, World" in a right-to-left paragraph: the comma and the space are
+  // on the right of "Hello".
+  const std::u32string hebrew = U"\u05e9\u05dc\u05d5\u05dd Hello, World \u05e2\u05d5\u05dc\u05dd";
+  EXPECT_EQ(WordInLine(hebrew, 5, 7, true), U"Hello, ");
+  // "Hello, " followed by right-to-left text: the space is on the left.
+  EXPECT_EQ(WordInLine(U"Hello, \u05e9\u05dc\u05d5\u05dd", 0, 7, true), U" ,Hello");
+  // Two right-to-left words in a left-to-right paragraph: the comma and the
+  // space are between them, on the left of the first word.
+  const std::u32string latin = U"abc \u05e9\u05dc\u05d5\u05dd, \u05e2\u05d5\u05dc\u05dd def";
+  EXPECT_EQ(WordInLine(latin, 4, 6, false), U" ,\u05dd\u05d5\u05dc\u05e9");
+  EXPECT_EQ(WordInLine(latin, 10, 5, false), U"\u05dd\u05dc\u05d5\u05e2 ");
+}
+
+// A number after Arabic letters is an Arabic number (rule W2), also as a
+// word of its own.
+TEST(PDFRendererTest, NumbersAfterArabicWords) {
+  const std::u32string marhaba = U"\u0645\u0631\u062d\u0628\u0627 ";
+  EXPECT_EQ(WordInLine(marhaba + U"50% x", 6, 4, true), U" %50");
+  EXPECT_EQ(WordInLine(marhaba + U"\u06f5\u06f0\u066a x", 6, 4, true), U" \u066a\u06f5\u06f0");
+  EXPECT_EQ(WordInLine(marhaba + U"20-21 x", 6, 6, true), U" 21-20");
+  // A number of its own after left-to-right text stays as it is.
+  EXPECT_EQ(WordInLine(U"abc 50% x", 4, 4, true), U"50% ");
 }
 
 } // namespace tesseract
