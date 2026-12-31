@@ -305,9 +305,13 @@ TEST(PDFRendererTest, CombiningMarksHaveNoWidth) {
 // text matrix is reflected.
 static void RenderRightToLeft(const char *image, const char *language,
                               std::vector<std::string> *lines,
-                              std::vector<std::vector<char32>> *pdf_lines) {
+                              std::vector<std::vector<char32>> *pdf_lines,
+                              bool logical_order = false) {
   TessBaseAPI api;
   ASSERT_EQ(api.Init(TESSDATA_DIR, language), 0);
+  if (logical_order) {
+    ASSERT_TRUE(api.SetVariable("pdf_rtl_logical_order", "1"));
+  }
   Pix *src = pixRead((std::string(TESTING_DIR) + "/" + image).c_str());
   ASSERT_NE(src, nullptr);
   api.SetImage(src);
@@ -358,7 +362,10 @@ static void RenderRightToLeft(const char *image, const char *language,
   while (tokens >> token) {
     if (token == "Tm") {
       ASSERT_GE(operands.size(), 6U);
-      EXPECT_GT(std::stod(operands[operands.size() - 6]), 0) << "Reflected text matrix";
+      // Only the old layout reflects the text matrix of right-to-left words
+      if (!logical_order) {
+        EXPECT_GT(std::stod(operands[operands.size() - 6]), 0) << "Reflected text matrix";
+      }
       end_line();
     } else if (token == "Td") {
       ASSERT_GE(operands.size(), 2U);
@@ -391,6 +398,28 @@ TEST(PDFRendererTest, RightToLeftTextInVisualOrder) {
   for (const auto &visual : pdf_lines) {
     const std::vector<char32> logical(visual.rbegin(), visual.rend());
     logical_lines.push_back(NormalizeSpaces(UNICHAR::UTF32ToUTF8(logical)));
+  }
+  EXPECT_EQ(logical_lines, lines);
+}
+
+// Tests that pdf_rtl_logical_order writes the old layout: right-to-left words
+// in reading order with a reflected text matrix, so that the characters of
+// each line in the order of the content stream give the recognized line.
+TEST(PDFRendererTest, RightToLeftTextInLogicalOrder) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "heb");
+  std::vector<std::string> lines;
+  std::vector<std::vector<char32>> pdf_lines;
+  ASSERT_NO_FATAL_FAILURE(RenderRightToLeft("hebrew.png", "heb", &lines, &pdf_lines, true));
+  ASSERT_GT(lines.size(), 3U);
+  std::vector<std::string> logical_lines;
+  for (const auto &text : pdf_lines) {
+    std::vector<char32> codes;
+    for (char32 code : text) {
+      if (code != 0x200E && code != 0x200F) { // directional marks
+        codes.push_back(code);
+      }
+    }
+    logical_lines.push_back(NormalizeSpaces(UNICHAR::UTF32ToUTF8(codes)));
   }
   EXPECT_EQ(logical_lines, lines);
 }

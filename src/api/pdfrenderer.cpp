@@ -236,12 +236,18 @@ static long dist2(int x1, int y1, int x2, int y2) {
 // onto the (straight) line baseline. All numbers are in the native
 // PDF coordinate system, which has the origin in the bottom left and
 // the unit is points, which is 1/72 inch. Tesseract reports baselines
-// left-to-right no matter what the reading order is, and the text layer
-// is written left-to-right too (see VisualOrder). Returns the word's
-// baseline origin and length.
-static void GetWordBaseline(int ppi, int height, int word_x1, int word_y1, int word_x2, int word_y2,
-                            int line_x1, int line_y1, int line_x2, int line_y2, double *x0,
-                            double *y0, double *length) {
+// left-to-right no matter what the reading order is. The text layer is
+// written left-to-right too (see VisualOrder), except for right-to-left
+// words with pdf_rtl_logical_order, which need the word baseline in reading
+// order, so we do that conversion here. Returns the word's baseline origin
+// and length.
+static void GetWordBaseline(int writing_direction, int ppi, int height, int word_x1, int word_y1,
+                            int word_x2, int word_y2, int line_x1, int line_y1, int line_x2,
+                            int line_y2, double *x0, double *y0, double *length) {
+  if (writing_direction == WRITING_DIRECTION_RIGHT_TO_LEFT) {
+    std::swap(word_x1, word_x2);
+    std::swap(word_y1, word_y2);
+  }
   double word_length;
   double x, y;
   {
@@ -268,21 +274,27 @@ static void GetWordBaseline(int ppi, int height, int word_x1, int word_y1, int w
 
 // Compute coefficients for an affine matrix describing the rotation
 // of the text. This matrix will set the coordinate system for placing
-// text in the PDF file. Right-to-left text is not reflected: its
-// characters are written in visual order instead (see VisualOrder).
+// text in the PDF file. Right-to-left text is written in visual order
+// (see VisualOrder), so it is not reflected, except for right-to-left
+// words with pdf_rtl_logical_order, which are reflected over the Y-axis.
 //
-// [ x' ] = [ a b ][ x ] = [ cos sin ][ x ]
-// [ y' ]   [ c d ][ y ]   [-sin cos ][ y ]
+//                           RTL
+// [ x' ] = [ a b ][ x ] = [-1 0 ] [ cos sin ][ x ]
+// [ y' ]   [ c d ][ y ]   [ 0 1 ] [-sin cos ][ y ]
 //
 // TODO(jbreiden) Consider using the vertical PDF writing mode.
-static void AffineMatrix(int line_x1, int line_y1, int line_x2, int line_y2, double *a, double *b,
-                         double *c, double *d) {
+static void AffineMatrix(int writing_direction, int line_x1, int line_y1, int line_x2, int line_y2,
+                         double *a, double *b, double *c, double *d) {
   double theta =
       atan2(static_cast<double>(line_y1 - line_y2), static_cast<double>(line_x2 - line_x1));
   *a = cos(theta);
   *b = sin(theta);
   *c = -sin(theta);
   *d = cos(theta);
+  if (writing_direction == WRITING_DIRECTION_RIGHT_TO_LEFT) {
+    *a = -*a;
+    *b = -*b;
+  }
 }
 
 // There are some really awkward PDF viewers in the wild, such as
@@ -605,9 +617,18 @@ static std::vector<int> VisualOrder(std::vector<BidiType> t, bool rtl) {
 char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double height) {
   double ppi = api->GetSourceYResolution();
 
+  // The text layer of Tesseract 5.5 and earlier: right-to-left words in
+  // reading order with a reflected text matrix. Viewers which reorder the
+  // text themselves (e.g. PDFium) handle that too; most others do not.
+  bool rtl_logical_order = false;
+  api->GetBoolVariable("pdf_rtl_logical_order", &rtl_logical_order);
+
   // These initial conditions are all arbitrary and will be overwritten
   double old_x = 0.0, old_y = 0.0;
   int old_fontsize = 0;
+  tesseract::WritingDirection old_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+  // Words without a strong direction get the direction of the word before
+  tesseract::WritingDirection previous_direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
   bool new_block = true;
   double a = 1;
   double b = 0;
@@ -646,6 +667,7 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
     bool has_text;    // characters other than the space after the word
     bool rtl;         // right-to-left text or paragraph
     bool space_first; // the space after the word comes first in visual order
+    tesseract::WritingDirection direction; // for the text matrix
   };
   std::vector<PdfWord> line;
   bool vertical_line = false;
@@ -688,12 +710,27 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
     const bool paragraph_rtl = !res_it->ParagraphIsLtr();
 
     PdfWord word;
+    word.direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+    if (rtl_logical_order && !vertical) {
+      switch (res_it->WordDirection()) {
+        case DIR_LEFT_TO_RIGHT:
+          word.direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
+          break;
+        case DIR_RIGHT_TO_LEFT:
+          word.direction = WRITING_DIRECTION_RIGHT_TO_LEFT;
+          break;
+        default:
+          word.direction = previous_direction;
+      }
+      previous_direction = word.direction;
+    }
+
     // Where is word origin and how long is it?
     {
       int word_x1, word_y1, word_x2, word_y2;
       res_it->Baseline(RIL_WORD, &word_x1, &word_y1, &word_x2, &word_y2);
-      GetWordBaseline(ppi, height, word_x1, word_y1, word_x2, word_y2, line_x1, line_y1, line_x2,
-                      line_y2, &word.x, &word.y, &word.length);
+      GetWordBaseline(word.direction, ppi, height, word_x1, word_y1, word_x2, word_y2, line_x1,
+                      line_y1, line_x2, line_y2, &word.x, &word.y, &word.length);
     }
 
     // Adjust font size on a per word granularity. We've found that for
@@ -719,7 +756,7 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
         for (char32 code : UNICHAR::UTF8ToUTF32(grapheme.get())) {
           // The result iterator adds directional marks (LRM, RLM, ALM)
           // for plain text. The text layer is in visual order instead.
-          if (code != 0x200E && code != 0x200F && code != 0x061C) {
+          if (rtl_logical_order || (code != 0x200E && code != 0x200F && code != 0x061C)) {
             codes.push_back(code);
           }
         }
@@ -744,11 +781,11 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
     for (int i = 0; i < n; ++i) {
       order[i] = i;
     }
-    if (!vertical) {
+    if (!vertical && !rtl_logical_order) {
       order = VisualOrder(types, paragraph_rtl);
     }
     // In a right-to-left paragraph the space after the word is on its left.
-    word.space_first = !vertical && paragraph_rtl && space_after;
+    word.space_first = !vertical && !rtl_logical_order && paragraph_rtl && space_after;
     word.text_len = 0;
     word.has_text = false;
     {
@@ -770,10 +807,12 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
 
     if (last_word_in_line || last_word_in_block) {
       double la, lb, lc, ld;
-      AffineMatrix(line_x1, line_y1, line_x2, line_y2, &la, &lb, &lc, &ld);
+      AffineMatrix(WRITING_DIRECTION_LEFT_TO_RIGHT, line_x1, line_y1, line_x2, line_y2, &la, &lb,
+                   &lc, &ld);
       auto position = [la, lb](const PdfWord &w) { return w.x * la + w.y * lb; };
-      const bool rtl_line = !vertical_line && std::any_of(line.begin(), line.end(),
-                                                          [](const PdfWord &w) { return w.rtl; });
+      const bool rtl_line =
+          !vertical_line && !rtl_logical_order &&
+          std::any_of(line.begin(), line.end(), [](const PdfWord &w) { return w.rtl; });
       if (rtl_line) {
         // Text extraction puts a line together only from glyphs which follow
         // each other from left to right, in one font size and without large
@@ -813,8 +852,8 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
           x -= advance * la;
           y -= advance * lb;
         }
-        if (new_block) {
-          AffineMatrix(line_x1, line_y1, line_x2, line_y2, &a, &b, &c, &d);
+        if (w.direction != old_direction || new_block) {
+          AffineMatrix(w.direction, line_x1, line_y1, line_x2, line_y2, &a, &b, &c, &d);
           pdf_str << " " << prec(a) // . This affine matrix
                   << " " << prec(b) // . sets the coordinate
                   << " " << prec(c) // . system for all
@@ -831,6 +870,7 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
         }
         old_x = x;
         old_y = y;
+        old_direction = w.direction;
 
         if (w.fontsize != old_fontsize) {
           pdf_str << "/f-0-0 " << w.fontsize << " Tf ";
