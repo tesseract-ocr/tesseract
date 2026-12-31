@@ -114,6 +114,9 @@ static void PrintVersionInfo() {
 #elif defined(HAVE_RVV)
   if (tesseract::SIMDDetect::IsRVVAvailable())
     printf(" Found RVV\n");
+#elif defined(HAVE_VSX)
+  if (tesseract::SIMDDetect::IsVSXAvailable())
+    printf(" Found VSX\n");
 #else
   if (tesseract::SIMDDetect::IsAVX512BWAvailable()) {
     printf(" Found AVX512BW\n");

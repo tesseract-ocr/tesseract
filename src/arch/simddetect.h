@@ -124,6 +124,10 @@ public:
   static inline bool IsRVVAvailable() {
     return GetDetector().rvv_available_;
   }
+  // Returns true if VSX (POWER) is available on this system.
+  static inline bool IsVSXAvailable() {
+    return GetDetector().vsx_available_;
+  }
 
   // Update settings after config variable was set.
   static TESS_API void Update();
@@ -157,6 +161,8 @@ private:
   static TESS_API bool i8mm_available_;
   // If true, then RVV has been detected.
   static TESS_API bool rvv_available_;
+  // If true, then VSX has been detected.
+  static TESS_API bool vsx_available_;
 };
 
 } // namespace tesseract

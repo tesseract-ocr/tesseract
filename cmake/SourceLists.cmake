@@ -54,6 +54,12 @@ set(TESSERACT_SRC_ARCH_NEON
     src/arch/intsimdmatrixneon.cpp
 )
 
+set(TESSERACT_SRC_ARCH_VSX
+    src/arch/dotproductvsx.cpp
+    src/arch/functionsvsx.cpp
+    src/arch/intsimdmatrixvsx.cpp
+)
+
 # CCMain module sources
 set(TESSERACT_SRC_CCMAIN
     src/ccmain/adaptions.cpp

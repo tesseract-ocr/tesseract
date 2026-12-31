@@ -272,6 +272,34 @@ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm64|aarch64.*|AARCH64.*")
   set(HAVE_SSE4_1 FALSE)
   set(HAVE_NEON TRUE)
 
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "ppc64|powerpc64")
+
+  set(HAVE_AVX FALSE)
+  set(HAVE_AVX2 FALSE)
+  set(HAVE_AVX512F FALSE)
+  set(HAVE_AVX512VNNI FALSE)
+  set(HAVE_FMA FALSE)
+  set(HAVE_NEON FALSE)
+  set(HAVE_SSE4_1 FALSE)
+
+  # VSX is part of the baseline of 64 bit little endian POWER, so no compiler
+  # flag is needed there.
+  include(CheckCXXSourceCompiles)
+  check_cxx_source_compiles(
+    "
+    #include <altivec.h>
+    #if !defined(__VSX__)
+    #error VSX is not enabled
+    #endif
+    int main() {
+      __vector signed char a = vec_splats((signed char)1);
+      __vector unsigned char b = vec_splats((unsigned char)2);
+      __vector signed int c = vec_msum(a, b, vec_splats(0));
+      return vec_extract(c, 0) != 8;
+    }
+    "
+    HAVE_VSX)
+
 elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "arm.*")
 
   set(HAVE_AVX FALSE)
@@ -604,6 +632,7 @@ message(STATUS "HAVE_FMA: ${HAVE_FMA}")
 message(STATUS "HAVE_SSE4_1: ${HAVE_SSE4_1}")
 message(STATUS "MARCH_NATIVE_OPT: ${MARCH_NATIVE_OPT}")
 message(STATUS "HAVE_NEON: ${HAVE_NEON}")
+message(STATUS "HAVE_VSX: ${HAVE_VSX}")
 message(STATUS "Link-time optimization: ${CMAKE_INTERPROCEDURAL_OPTIMIZATION}")
 message(STATUS "--------------------------------------------------------")
 message(STATUS "Build with openmp support [OPENMP_BUILD]: ${OPENMP_BUILD}")
@@ -722,6 +751,9 @@ if(HAVE_NEON)
       PROPERTIES COMPILE_FLAGS ${NEON_COMPILE_FLAGS})
   endif()
 endif(HAVE_NEON)
+if(HAVE_VSX)
+  list(APPEND arch_files_opt ${TESSERACT_SRC_ARCH_VSX})
+endif(HAVE_VSX)
 
 # Use explicit header file lists from SourceLists.cmake
 set(TESSERACT_HDR ${TESSERACT_HDR_INCLUDE} ${TESSERACT_HDR_INTERNAL})
