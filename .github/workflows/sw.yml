@@ -8,6 +8,8 @@ on:
 
 jobs:
   build:
+    # The scheduled run is only useful in the main repository, not in forks.
+    if: github.event_name != 'schedule' || github.repository == 'tesseract-ocr/tesseract'
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     strategy:
@@ -43,7 +45,7 @@ jobs:
       run: ./sw build -Dwith-tests=1
 
     - name: download test data
-      run: git clone https://github.com/egorpugin/tessdata tessdata_unittest
+      run: git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
 
     - name: copy fonts
       if: matrix.os != 'windows-2022'

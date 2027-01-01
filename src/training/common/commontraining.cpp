@@ -78,6 +78,11 @@ void ParseArguments(int *argc, char ***argv) {
 #  include "tprintf.h"
 #  include "unicity_table.h"
 
+#  include <cstring> // for strcspn
+#  include <locale>  // for std::locale
+#  include <sstream> // for std::istringstream
+#  include <string>  // for std::string
+
 namespace tesseract {
 
 // Global Variables.
@@ -241,12 +246,15 @@ std::unique_ptr<MasterTrainer> LoadTrainingData(const char *const *filelist, boo
 
     // If there is a file with [lang].[fontname].exp[num].fontinfo present,
     // read font spacing information in to fontinfo_table.
-    int pagename_len = strlen(page_name);
-    char *fontinfo_file_name = new char[pagename_len + 7];
-    strncpy(fontinfo_file_name, page_name, pagename_len - 2);  // remove "tr"
-    strcpy(fontinfo_file_name + pagename_len - 2, "fontinfo"); // +"fontinfo"
-    trainer->AddSpacingInfo(fontinfo_file_name);
-    delete[] fontinfo_file_name;
+    std::string fontinfo_file_name = page_name;
+    if (fontinfo_file_name.length() < 2) {
+      tprintf("Error: '%s' is not the name of a .tr file\n", page_name);
+      return {};
+    }
+    // Chop off the tr and replace with fontinfo.
+    fontinfo_file_name.resize(fontinfo_file_name.length() - 2);
+    fontinfo_file_name += "fontinfo";
+    trainer->AddSpacingInfo(fontinfo_file_name.c_str());
 
     // Load the images into memory if required by the classifier.
     if (FLAGS_load_images) {
@@ -327,7 +335,6 @@ void ReadTrainingSamples(const FEATURE_DEFS_STRUCT &feature_definitions, const c
                          int max_samples, UNICHARSET *unicharset, FILE *file,
                          LIST *training_samples) {
   char buffer[2048];
-  char unichar[UNICHAR_LEN + 1];
   LABELEDLIST char_sample;
   FEATURE_SET feature_samples;
   uint32_t feature_type = ShortNameToFeatureType(feature_definitions, feature_name);
@@ -344,7 +351,18 @@ void ReadTrainingSamples(const FEATURE_DEFS_STRUCT &feature_definitions, const c
       continue;
     }
 
-    sscanf(buffer, "%*s %s", unichar);
+    // Each character description starts with a line "<font> <character>".
+    std::istringstream stream(buffer);
+    stream.imbue(std::locale::classic());
+    std::string font_name;
+    std::string unichar_str;
+    if (!(stream >> font_name >> unichar_str) || unichar_str.length() > UNICHAR_LEN) {
+      // The line can lack the final newline (end of file, very long line).
+      buffer[strcspn(buffer, "\r\n")] = '\0';
+      tprintf("Error: bad line in training data: %s\n", buffer);
+      continue;
+    }
+    const char *unichar = unichar_str.c_str();
     if (unicharset != nullptr && !unicharset->contains_unichar(unichar)) {
       unicharset->unichar_insert(unichar);
       if (unicharset->size() > MAX_NUM_CLASSES) {

@@ -394,7 +394,6 @@ double ErrorCounter::ReportErrors(int report_level, CountTypes boosting_mode,
   }
   if (report_level > 0) {
     // Report the totals.
-    std::string total_report;
     if (any_results) {
       tprintf("TOTAL Scaled Err=%.4g%%, %s\n", scaled_error_ * 100.0, total_report.c_str());
     }
@@ -483,7 +482,7 @@ bool ErrorCounter::ReportString(bool even_if_empty, const Counts &counts, std::s
 }
 
 // Computes the error rates and returns in rates which is an array of size
-// CT_SIZE. Returns false if there is no data, leaving rates unchanged.
+// CT_SIZE. The rates are always set. Returns false if there is no data.
 bool ErrorCounter::ComputeRates(const Counts &counts, double rates[CT_SIZE]) {
   const int ok_samples =
       counts.n[CT_UNICHAR_TOP_OK] + counts.n[CT_UNICHAR_TOP1_ERR] + counts.n[CT_REJECT];

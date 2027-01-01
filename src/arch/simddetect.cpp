@@ -77,6 +77,15 @@
 #    include <sys/auxv.h>
 #  elif defined(__APPLE__)
 #    include <sys/sysctl.h>
+#  elif defined(_WIN32)
+#    include "host.h" // windows.h for IsProcessorFeaturePresent
+// Older Windows SDKs don't define these values.
+#    if !defined(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE)
+#      define PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE 43
+#    endif
+#    if !defined(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE)
+#      define PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE 66
+#    endif
 #  endif
 // Linux and FreeBSD use the same bits.
 #  if !defined(HWCAP_ASIMDDP)
@@ -166,6 +175,10 @@ bool SIMDDetect::neon_available_;
 bool SIMDDetect::neon_dotprod_available_;
 #elif defined(HAVE_RVV)
 bool SIMDDetect::rvv_available_;
+#elif defined(HAVE_VSX)
+// The code was built for a CPU with VSX (all 64 bit little endian POWER CPUs
+// have it), so there is nothing to detect.
+bool SIMDDetect::vsx_available_ = true;
 #else
 // If true, then AVX has been detected.
 bool SIMDDetect::avx_available_;
@@ -299,6 +312,13 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
     }
   }
 #endif
+#if defined(FAST_FLOAT) && defined(HAVE_VSX)
+  if (m == &IntSimdMatrix::intSimdMatrixVSX) {
+    TanhVector = TanhVectorVSX;
+    LogisticVector = LogisticVectorVSX;
+    FloatToInt8Vector = FloatToInt8VectorVSX;
+  }
+#endif
   RowDotProductsFunction rows = RowDotProductsGeneric;
   CrossDotProductsFunction cross = CrossDotProductsGeneric;
 #if defined(FAST_FLOAT) && defined(__ARM_ARCH_ISA_A64) && \
@@ -318,6 +338,11 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
   if (f == DotProductAVX512F) {
     rows = RowDotProductsAVX512F;
     cross = CrossDotProductsAVX512F;
+  }
+#endif
+#if defined(FAST_FLOAT) && defined(HAVE_VSX)
+  if (f == DotProductVSX) {
+    rows = RowDotProductsVSX;
   }
 #endif
   DotProduct = f;
@@ -452,6 +477,9 @@ SIMDDetect::SIMDDetect() {
     dotprod_hwcap = 0;
   }
   neon_dotprod_available_ = (dotprod_hwcap & HWCAP_ASIMDDP) != 0;
+#  elif defined(_WIN32)
+  neon_dotprod_available_ =
+      IsProcessorFeaturePresent(PF_ARM_V82_DP_INSTRUCTIONS_AVAILABLE) != 0;
 #  endif
 #endif
 
@@ -473,6 +501,10 @@ SIMDDetect::SIMDDetect() {
   i8mm_available_ = sysctlbyname("hw.optional.arm.FEAT_I8MM", &i8mm, &i8mm_size,
                                  nullptr, 0) == 0 &&
                     i8mm != 0;
+#  elif defined(_WIN32)
+  // Windows before Windows 11 24H2 does not know this feature and returns 0.
+  i8mm_available_ =
+      IsProcessorFeaturePresent(PF_ARM_V82_I8MM_INSTRUCTIONS_AVAILABLE) != 0;
 #  endif
   // The i8mm code is used together with the NEON dot product kernel.
   i8mm_available_ = i8mm_available_ && neon_dotprod_available_;
@@ -529,6 +561,10 @@ SIMDDetect::SIMDDetect() {
 #if defined(HAVE_RVV)
   } else if (rvv_available_) {
     SetDotProduct(DotProductGeneric, &IntSimdMatrix::intSimdMatrixRVV);
+#endif
+#if defined(HAVE_VSX)
+  } else if (vsx_available_) {
+    SetDotProduct(DotProductVSX, &IntSimdMatrix::intSimdMatrixVSX);
 #endif
   }
 
@@ -590,6 +626,12 @@ void SIMDDetect::Update() {
                                       : &IntSimdMatrix::intSimdMatrixNEON);
     dotproduct_method = "neon";
 #endif
+#if defined(HAVE_VSX)
+  } else if (dotproduct == "vsx" && vsx_available_) {
+    // VSX selected by config variable.
+    SetDotProduct(DotProductVSX, &IntSimdMatrix::intSimdMatrixVSX);
+    dotproduct_method = "vsx";
+#endif
   } else if (dotproduct == "std::inner_product") {
     // std::inner_product selected by config variable.
     SetDotProduct(DotProductStdInnerProduct, IntSimdMatrix::intSimdMatrix);
@@ -614,6 +656,12 @@ void SIMDDetect::Update() {
 #endif
 #if defined(HAVE_FRAMEWORK_ACCELERATE)
         " accelerate"
+#endif
+#if defined(HAVE_NEON) || defined(__aarch64__)
+        " neon"
+#endif
+#if defined(HAVE_VSX)
+        " vsx"
 #endif
         " std::inner_product.\n");
   }

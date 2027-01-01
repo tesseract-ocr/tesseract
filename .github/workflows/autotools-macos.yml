@@ -3,8 +3,8 @@ name: autotools-macos
 # run command line tests, basicapitest and unittests. '--disable-openmp'
 on:
   #push:
-  schedule:
-    - cron: 0 20 * * *
+  # Started by the nightly workflow (nightly.yml).
+  workflow_call:
   workflow_dispatch:
 jobs:
 
@@ -23,7 +23,7 @@ jobs:
 
     - name: Get fonts, tessdata and langdata required for unit tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            # Add the fonts with the names which "make check" expects. They are the
            # same files which it would download from SourceForge otherwise.
@@ -53,14 +53,18 @@ jobs:
 
     - name: Make and Install Tesseract
       run: |
-           make -j 8
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install install
     - name: Make and Install Training Tools
       run: |
-           make training -j 8
+           make training -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install training-install
 
-    - name: Make and run Unit Tests (clang)
+    - name: Build Unit Tests
+      run: |
+           make -j "$(getconf _NPROCESSORS_ONLN)" check TESTS=
+
+    - name: Run Unit Tests (clang)
       if: startsWith(matrix.config.cxx, 'clang')
       run: |
            make check
@@ -130,7 +134,7 @@ jobs:
 
     - name: Get fonts, tessdata and langdata required for tests
       run: |
-           git clone https://github.com/egorpugin/tessdata tessdata_unittest
+           git clone --depth 1 https://github.com/egorpugin/tessdata tessdata_unittest
            cp tessdata_unittest/fonts/* test/testing/
            # Add the fonts with the names which "make check" expects. They are the
            # same files which it would download from SourceForge otherwise.
@@ -164,15 +168,19 @@ jobs:
 
     - name: Make and Install Tesseract
       run: |
-           make -j 8
+           make -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install install
 
     - name: Make and Install Training Tools
       run: |
-           make training -j 8
+           make training -j "$(getconf _NPROCESSORS_ONLN)"
            sudo make install training-install
 
-    - name: Make and run Unit Tests (clang)
+    - name: Build Unit Tests
+      run: |
+           make -j "$(getconf _NPROCESSORS_ONLN)" check TESTS=
+
+    - name: Run Unit Tests (clang)
       if: startsWith(matrix.config.cxx, 'clang')
       run: |
            make check

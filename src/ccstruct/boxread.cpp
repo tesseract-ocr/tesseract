@@ -163,12 +163,11 @@ bool ReadNextBox(int target_page, int *line_number, FILE *box_file, std::string 
                  TBOX *bounding_box) {
   int page = 0;
   char buff[kBoxReadBufSize]; // boxfile read buffer
-  char *buffptr = buff;
 
   while (fgets(buff, sizeof(buff) - 1, box_file)) {
     (*line_number)++;
 
-    buffptr = buff;
+    char *buffptr = buff;
     const auto *ubuf = reinterpret_cast<const unsigned char *>(buffptr);
     if (ubuf[0] == 0xef && ubuf[1] == 0xbb && ubuf[2] == 0xbf) {
       buffptr += 3; // Skip unicode file designation.
@@ -268,12 +267,6 @@ bool ParseBoxFileStr(const char *boxfile_str, int *page_number, std::string &utf
     used += new_used;
   }
   utf8_str = uch;
-  if (x_min > x_max) {
-    std::swap(x_min, x_max);
-  }
-  if (y_min > y_max) {
-    std::swap(y_min, y_max);
-  }
   bounding_box->set_to_given_coords(x_min, y_min, x_max, y_max);
   return true; // Successfully read a box.
 }

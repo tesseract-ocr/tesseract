@@ -55,12 +55,6 @@ public:
   // pixels at all.
   static bool BoundsWithinRect(Image pix, int *x_start, int *y_start, int *x_end, int *y_end);
 
-  // Given a point in 3-D (RGB) space, returns the squared Euclidean distance
-  // of the point from the given line, defined by a pair of points in the 3-D
-  // (RGB) space, line1 and line2.
-  static double ColorDistanceFromLine(const uint8_t *line1, const uint8_t *line2,
-                                      const uint8_t *point);
-
   // Returns true if there are no black pixels in between the boxes.
   // The im_box must represent the bounding box of the pix in tesseract
   // coordinates, which may be negative, due to rotations to make the textlines

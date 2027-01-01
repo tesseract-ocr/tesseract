@@ -23,6 +23,9 @@
 #include "blobgrid.h"
 #include "scrollview.h"
 
+#include <utility> // for std::pair
+#include <vector>  // for std::vector
+
 namespace tesseract {
 
 // The CCNonTextDetect class contains grid-based operations on blobs to create
@@ -30,6 +33,10 @@ namespace tesseract {
 // pixGenHalftoneMask as it is better at line-drawings, graphs and charts.
 class CCNonTextDetect : public BlobGrid {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  CCNonTextDetect(const CCNonTextDetect &) = delete;
+  CCNonTextDetect &operator=(const CCNonTextDetect &) = delete;
+
   CCNonTextDetect(int gridsize, const ICOORD &bleft, const ICOORD &tright);
   ~CCNonTextDetect() override;
 
@@ -59,6 +66,12 @@ private:
   // Faintly printed text breaks up into many small blobs, but keeps that
   // structure, whereas the blobs of an image or of noise cover all rows.
   bool HasTextLineStructure(int grid_x, int grid_y);
+
+  // Removes those cells from text_cells which are in a region of connected
+  // noisy cells where too few cells have text lines. noise_density is the grid
+  // of the noise density before any of the text cells was reset.
+  void RemoveTextCellsOfNonTextRegions(const IntGrid &noise_density,
+                                       std::vector<std::pair<int, int>> *text_cells) const;
 
   // Tests each blob in the list to see if it is certain non-text using 2
   // conditions:

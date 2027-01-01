@@ -1,28 +1,35 @@
 name: Check Commit Authors
 
+# This workflow uses pull_request_target, so it also runs for pull requests
+# of first-time contributors without waiting for the approval of a maintainer.
+# It runs with the workflow file and the token of the base repository.
+# It must therefore never check out or run anything from the pull request,
+# and it must pass data from the pull request (names, addresses) to the
+# script only in environment variables, never in ${{ }} expressions.
 on:
-  pull_request:
+  pull_request_target:
     types: [opened, synchronize, reopened]
+
+# Run one check at a time for a pull request, so that two runs cannot both
+# write a new comment.
+concurrency:
+  group: check-commit-authors-${{ github.event.pull_request.number }}
 
 jobs:
   check-authors:
     name: Verify commit author names
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-      pull-requests: read
+      # Read the commits, and write the comment which asks the author for a
+      # real name and e-mail address.
+      pull-requests: write
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v7
-        with:
-          # Fetch full history so we can walk all commits in the PR
-          fetch-depth: 0
-
       - name: Check commit authors
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           # ── Whitelist ──────────────────────────────────────────────────────────
           # Names that are always acceptable (bots, automation).
@@ -50,54 +57,108 @@ jobs:
           }
 
           # ── Helper: does the name look like a real person? ─────────────────────
-          # Returns 0 (suspicious) when ANY of these hold:
-          #   • name contains a digit
-          #   • name contains a hyphen (username-style, e.g. "markbus-ai")
-          #   • name is a single word AND starts with a lowercase letter
-          #     (single capitalized words like "Voltaire" or "Cher" are accepted)
+          # Returns 0 (suspicious) when ANY of these hold, and sets the array
+          # reasons to all of them which hold:
           #   • email local-part matches GitHub numeric noreply pattern
           #     <ID+handle@users.noreply.github.com>
+          #   • name contains a digit
+          #   • name is a single word AND contains a hyphen (username-style,
+          #     e.g. "markbus-ai"; a hyphen in a name of several words, like
+          #     "Jean-Pierre Dupont" or "Kim Min-jun", is accepted)
+          #   • name is a single word AND starts with a lowercase letter
+          #     (single capitalized words like "Voltaire" or "Cher" are accepted)
           looks_like_username() {
             local name="$1"
             local email="$2"
+            reasons=()
 
             # Numeric ID noreply email: 12345+handle@users.noreply.github.com
             if [[ "$email" =~ ^[0-9]+\+.*@users\.noreply\.github\.com$ ]]; then
-              return 0   # suspicious
+              reasons+=("the e-mail address is a GitHub noreply address")
             fi
 
             # Name contains a digit
             if [[ "$name" =~ [0-9] ]]; then
-              return 0
+              reasons+=("the name contains a digit")
             fi
 
-            # Name contains a hyphen (username pattern)
-            if [[ "$name" == *"-"* ]]; then
-              return 0
+            # Single word with a hyphen → username-style handle
+            if [[ "$name" != *" "* && "$name" == *"-"* ]]; then
+              reasons+=("the name is a single word with a hyphen")
             fi
 
             # Single word starting with lowercase → username-style handle
             if [[ "$name" != *" "* && "$name" =~ ^[a-z] ]]; then
-              return 0
+              reasons+=("the name is a single word in lower case")
             fi
 
-            return 1   # looks fine
+            [[ ${#reasons[@]} -gt 0 ]]
           }
 
-          # ── Walk commits in this PR ────────────────────────────────────────────
-          # Collect unique author name+email combinations (de-duplicated).
-          declare -A seen
-          declare -a all_authors   # "sha|name|email" for first occurrence
-          declare -a commit_shas   # parallel: sha for each unique author
+          # ── Helpers: comment for the author of the PR ──────────────────────────
+          # Each comment of this workflow starts with this marker (see also
+          # find_comment), so that a later run finds it and replaces it.
+          MARKER="<!-- check-commit-authors -->"
 
-          while IFS=$'\t' read -r sha name email; do
-            key="$name|$email"
-            if [[ -z "${seen[$key]+_}" ]]; then
-              seen[$key]="$sha"
-              all_authors+=("$key")
+          # Prints the id of the comment which an earlier run has written.
+          find_comment() {
+            gh api --paginate \
+              "repos/${REPO}/issues/${PR_NUMBER}/comments?per_page=100" \
+              --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- check-commit-authors -->"))) | .id' |
+              head -n 1
+          }
+
+          # Replaces the comment of an earlier run by the given text.
+          # Writes a new comment if there is none and the mode is "create".
+          # The mode "update" never writes a new comment.
+          write_comment() {
+            local mode="$1"
+            local body="$2"
+            local id
+            id=$(find_comment) || id=""
+            if [[ -n "$id" ]]; then
+              gh api -X PATCH "repos/${REPO}/issues/comments/${id}" \
+                -f body="$body" > /dev/null
+            elif [[ "$mode" == "create" ]]; then
+              gh api -X POST "repos/${REPO}/issues/${PR_NUMBER}/comments" \
+                -f body="$body" > /dev/null
             fi
-          done < <(git log "${BASE_SHA}..${HEAD_SHA}" \
-                     --pretty=format:"%H%x09%an%x09%ae")
+          }
+
+          # A comment which cannot be written must not change the result.
+          comment_failed() {
+            echo "::warning::Could not write the comment for the author."
+          }
+
+          # ── Get the commits of this PR ─────────────────────────────────────────
+          # The commits come from the GitHub API, not from a checkout (see the
+          # comment at the top). The API lists at most 250 commits of a PR.
+          # The fields of each line are separated by the unit separator (US).
+          commits=$(gh api --paginate \
+                      "repos/${REPO}/pulls/${PR_NUMBER}/commits?per_page=100" \
+                      --jq '.[] | [.sha, .commit.author.name // "", .commit.author.email // ""] | join("\u001f")')
+          if [[ -z "$commits" ]]; then
+            echo "No commits found for pull request ${PR_NUMBER}."
+            exit 1
+          fi
+
+          # ── Walk commits in this PR ────────────────────────────────────────────
+          # Collect unique author name+email combinations (de-duplicated),
+          # with the first commit of each one.
+          declare -A seen
+          author_names=()
+          author_emails=()
+          author_shas=()
+
+          while IFS=$'\x1f' read -r sha name email; do
+            key="${name}"$'\x1f'"${email}"
+            if [[ -z "${seen[$key]+_}" ]]; then
+              seen[$key]=1
+              author_names+=("$name")
+              author_emails+=("$email")
+              author_shas+=("$sha")
+            fi
+          done <<< "$commits"
 
           # ── Print full author table ────────────────────────────────────────────
           echo "┌─────────────────────────────────────────────────────────────────┐"
@@ -106,17 +167,22 @@ jobs:
           echo ""
 
           suspicious=()
+          # The same authors for the comment: name, commit and reasons, but
+          # not the e-mail address.
+          comment_lines=""
 
-          for key in "${all_authors[@]}"; do
-            sha="${seen[$key]}"
-            name="${key%%|*}"
-            email="${key##*|}"
+          for i in "${!author_names[@]}"; do
+            name="${author_names[$i]}"
+            email="${author_emails[$i]}"
+            sha="${author_shas[$i]}"
 
             if is_whitelisted "$name"; then
               echo "  ✅ [bot]        $name <$email>"
             elif looks_like_username "$name" "$email"; then
               echo "  ⚠️  [suspicious] $name <$email>"
               suspicious+=("$name <$email>")
+              reason_text=$(printf '%s, ' "${reasons[@]}")
+              comment_lines+="- ${name:0:100} (commit ${sha:0:8}): ${reason_text%, }"$'\n'
             else
               echo "  ✅ [ok]         $name <$email>"
             fi
@@ -127,6 +193,9 @@ jobs:
           # ── Summary ───────────────────────────────────────────────────────────
           if [ ${#suspicious[@]} -eq 0 ]; then
             echo "All commit authors appear to be real persons. ✅"
+            body=$(printf '%s\n%s\n' "$MARKER" \
+              'Thank you! The commit authors of this pull request look fine now.')
+            write_comment update "$body" || comment_failed
             exit 0
           fi
 
@@ -139,19 +208,38 @@ jobs:
           done
           echo ""
           echo "If an author is a real person using an unusual name, a maintainer"
-          echo "can add the label 'author-verified' to bypass this check."
+          echo "can merge the pull request in spite of this check."
           echo "──────────────────────────────────────────────────────────────────"
-          exit 1
 
-      # ── Label-based maintainer override ──────────────────────────────────────
-      - name: Check for maintainer override label
-        if: failure()
-        env:
-          LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
-        run: |
-          if echo "$LABELS" | grep -qi "author-verified"; then
-            echo "Label 'author-verified' found – maintainer has approved the authors. ✅"
-            exit 0
-          fi
-          echo "No override label found. Check failed as reported above."
+          # ── Ask the author for a real name and e-mail address ─────────────────
+          # The list is in a code block, so that the names, which come from
+          # the pull request, are shown as plain text.
+          intro=$(cat <<'EOF'
+          Thank you for your contribution!
+
+          We would like you to get proper credit for your work. For that, the commits should name you as their author, with your real name and a real e-mail address. These commit authors do not look like that:
+          EOF
+          )
+          outro=$(cat <<'EOF'
+          You can fix this in your local clone of the branch. First set your name and address:
+
+              git config user.name "Your Name"
+              git config user.email "you@example.org"
+
+          Then rewrite the commits. For a single commit:
+
+              git commit --amend --no-edit --reset-author
+
+          For several commits, with the base branch of this pull request in place of `main`:
+
+              git rebase --exec "git commit --amend --no-edit --reset-author" main
+
+          Finally update the pull request with `git push --force-with-lease`. This comment is then updated automatically.
+
+          If this is your real name, or if you have a reason to keep the commits as they are, please say so here. A maintainer can then accept them as they are.
+          EOF
+          )
+          body=$(printf '%s\n%s\n\n```\n%s```\n\n%s\n' \
+            "$MARKER" "$intro" "$comment_lines" "$outro")
+          write_comment create "$body" || comment_failed
           exit 1

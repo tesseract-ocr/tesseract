@@ -54,6 +54,19 @@
 const double kMinRefitXHeightFraction = 0.5;
 #endif // ! DISABLED_LEGACY_ENGINE
 
+// Max height of the blobs of a leader of dots, hyphens or underscores as a
+// fraction of the x-height of the row.
+const float kMaxLeaderHeight = 0.5f;
+// Max distance of the bottom of the dots or underscores of a leader from the
+// baseline as a fraction of the x-height of the row.
+const float kMaxLeaderShift = 0.25f;
+// Min ratio of width to height of the blobs of a leader of hyphens or
+// underscores.
+const float kMinDashAspectRatio = 2.0f;
+// Certainty of the characters of a leader which come from the shape of the
+// blobs instead of a classifier.
+const float kLeaderCertainty = -3.0f;
+
 namespace tesseract {
 
 /**
@@ -1505,6 +1518,54 @@ void Tesseract::classify_word_and_language(int pass_n, PAGE_RES_IT *pr_it, WordD
   }
 }
 
+// Returns the median of the given values, which must not be empty.
+static float Median(std::vector<float> &values) {
+  ASSERT_HOST(!values.empty());
+  auto middle = values.begin() + values.size() / 2;
+  std::nth_element(values.begin(), middle, values.end());
+  return *middle;
+}
+
+// Returns the character of a leader (a word of repeated characters) from the
+// shape and the position of its blobs: a full stop for small blobs on the
+// baseline, a hyphen or an underscore for flat blobs. Returns
+// INVALID_UNICHAR_ID if the blobs look different or if the unicharset does
+// not have the character.
+static UNICHAR_ID LeaderCharFromShape(const ROW &row, WERD *word, const UNICHARSET &unicharset) {
+  const float x_height = row.x_height();
+  std::vector<float> widths;
+  std::vector<float> heights;
+  std::vector<float> bottoms;
+  C_BLOB_IT b_it(word->cblob_list());
+  for (b_it.mark_cycle_pt(); !b_it.cycled_list(); b_it.forward()) {
+    const TBOX box = b_it.data()->bounding_box();
+    widths.push_back(box.width());
+    heights.push_back(box.height());
+    bottoms.push_back(box.bottom() - row.base_line((box.left() + box.right()) / 2.0f));
+  }
+  if (widths.empty() || x_height <= 0.0f) {
+    return INVALID_UNICHAR_ID;
+  }
+  const float width = Median(widths);
+  const float height = Median(heights);
+  const float bottom = Median(bottoms);
+  const char *leader = nullptr;
+  if (height <= kMaxLeaderHeight * x_height && std::fabs(bottom) <= kMaxLeaderShift * x_height) {
+    // Small blobs on the baseline.
+    leader = width >= kMinDashAspectRatio * height ? "_" : ".";
+  } else if (height <= kMaxLeaderHeight * x_height && bottom > 0.0f &&
+             bottom + height <= x_height && width >= kMinDashAspectRatio * height) {
+    // Flat blobs between the baseline and the x-height.
+    leader = "-";
+  }
+  // All other blobs are no known leader, for example round blobs above the
+  // baseline (middle dots) and any blobs below it.
+  if (leader == nullptr || !unicharset.contains_unichar(leader)) {
+    return INVALID_UNICHAR_ID;
+  }
+  return unicharset.unichar_to_id(leader);
+}
+
 /**
  * classify_word_pass1
  *
@@ -1523,6 +1584,17 @@ void Tesseract::classify_word_pass1(const WordData &word_data, WERD_RES **in_wor
   if (tessedit_ocr_engine_mode == OEM_LSTM_ONLY ||
       tessedit_ocr_engine_mode == OEM_TESSERACT_LSTM_COMBINED) {
 #endif // def DISABLED_LEGACY_ENGINE
+    if (tessedit_ocr_engine_mode == OEM_LSTM_ONLY && (*in_word)->word->flag(W_REP_CHAR)) {
+      // A leader is recognized alone, and the LSTM recognizer reads a row of
+      // dots or dashes without other text as letters. So take the character
+      // from the shape of the blobs if that is possible.
+      const UNICHARSET &lstm_unicharset = lstm_recognizer_->GetUnicharset();
+      UNICHAR_ID leader_id = LeaderCharFromShape(*row, (*in_word)->word, lstm_unicharset);
+      if (leader_id != INVALID_UNICHAR_ID) {
+        (*in_word)->SetupRepeatedChar(lstm_unicharset, leader_id, kLeaderCertainty);
+        return;
+      }
+    }
     if (!(*in_word)->odd_size || tessedit_ocr_engine_mode == OEM_LSTM_ONLY) {
       LSTMRecognizeWord(*block, row, *in_word, out_words);
       if (!out_words->empty()) {

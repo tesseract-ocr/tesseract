@@ -159,9 +159,11 @@ ROW_RES::ROW_RES(bool merge_similar_words, ROW *the_row) {
     }
     WERD *next_word = word_it.data_relative(1);
     if (merge_similar_words) {
-      if (add_next_word && !next_word->flag(W_REP_CHAR)) {
+      if (next_word->flag(W_REP_CHAR)) {
+        // A word of repeated characters (a leader) is never added on.
+        add_next_word = false;
+      } else if (add_next_word) {
         // Next word will be added on if all of the following are true:
-        // Not a rep char.
         // Box height small enough.
         // Union box height small enough.
         // Horizontal gap small enough.
@@ -360,6 +362,29 @@ void WERD_RES::SetupBasicsFromChoppedWord() {
   start_seam_list(chopped_word, &seam_array);
   SetupBlobWidthsAndGaps();
   ClearWordChoices();
+}
+
+// Sets up a result in which each blob of the word is the given character,
+// for a word of repeated characters (a leader) which is not recognized.
+// The word must have blobs.
+void WERD_RES::SetupRepeatedChar(const UNICHARSET &unicharset_in, UNICHAR_ID unichar_id,
+                                 float certainty) {
+  ClearResults();
+  SetupWordScript(unicharset_in);
+  chopped_word = new TWERD;
+  rebuild_word = new TWERD;
+  bln_boxes = new tesseract::BoxWord;
+  box_word = new tesseract::BoxWord;
+  std::vector<BLOB_CHOICE *> choices;
+  C_BLOB_IT b_it(word->cblob_list());
+  for (b_it.mark_cycle_pt(); !b_it.cycled_list(); b_it.forward()) {
+    box_word->InsertBox(box_word->length(), b_it.data()->bounding_box());
+    choices.push_back(
+        new BLOB_CHOICE(unichar_id, -certainty, certainty, -1, 0.0f, 0.0f, 0.0f, BCC_FAKE));
+  }
+  ASSERT_HOST(!choices.empty());
+  FakeClassifyWord(choices.size(), choices.data());
+  tess_failed = false;
 }
 
 // Sets up the members used in recognition for an empty recognition result:

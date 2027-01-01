@@ -258,8 +258,8 @@ public:
   // to repeat an unlimited number of times. For each entry that is true, MARKER
   // flag of the corresponding edge created for this unichar id is set to true).
   //
-  // Return true if add succeeded, false otherwise (e.g. when a word contained
-  // an invalid unichar id or the trie was getting too large and was cleared).
+  // Return true if add succeeded, false otherwise (when a word was empty or
+  // contained an invalid unichar id).
   bool add_word_to_dawg(const WERD_CHOICE &word, const std::vector<bool> *repetitions);
   bool add_word_to_dawg(const WERD_CHOICE &word) {
     return add_word_to_dawg(word, nullptr);
@@ -342,19 +342,18 @@ protected:
 
   // Adds an single edge linkage between node1 and node2 in the direction
   // indicated by direction argument.
-  bool add_edge_linkage(NODE_REF node1, NODE_REF node2, bool repeats, int direction, bool word_end,
+  void add_edge_linkage(NODE_REF node1, NODE_REF node2, bool repeats, int direction, bool word_end,
                         UNICHAR_ID unichar_id);
 
   // Adds forward edge linkage from node1 to node2 and the corresponding
   // backward edge linkage in the other direction.
-  bool add_new_edge(NODE_REF node1, NODE_REF node2, bool repeats, bool word_end,
+  void add_new_edge(NODE_REF node1, NODE_REF node2, bool repeats, bool word_end,
                     UNICHAR_ID unichar_id) {
-    return (add_edge_linkage(node1, node2, repeats, FORWARD_EDGE, word_end, unichar_id) &&
-            add_edge_linkage(node2, node1, repeats, BACKWARD_EDGE, word_end, unichar_id));
+    add_edge_linkage(node1, node2, repeats, FORWARD_EDGE, word_end, unichar_id);
+    add_edge_linkage(node2, node1, repeats, BACKWARD_EDGE, word_end, unichar_id);
   }
 
   // Sets the word ending flags in an already existing edge pair.
-  // Returns true on success.
   void add_word_ending(EDGE_RECORD *edge, NODE_REF the_next_node, bool repeats,
                        UNICHAR_ID unichar_id);
 
@@ -373,10 +372,9 @@ protected:
     remove_edge_linkage(node2, node1, BACKWARD_EDGE, word_end, unichar_id);
   }
 
-  // Compares edge1 and edge2 in the given node to see if they point to two
-  // next nodes that could be collapsed. If they do, performs the reduction
-  // and returns true.
-  bool eliminate_redundant_edges(NODE_REF node, const EDGE_RECORD &edge1, const EDGE_RECORD &edge2);
+  // Collapses the two next nodes which edge1 and edge2 in the given node
+  // point to. The caller has to check that the edges can be eliminated.
+  void eliminate_redundant_edges(NODE_REF node, const EDGE_RECORD &edge1, const EDGE_RECORD &edge2);
 
   // Assuming that edge_index indicates the first edge in a group of edges
   // in this node with a particular letter value, looks through these edges

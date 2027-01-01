@@ -22,8 +22,10 @@
 
 #include "ccnontextdetect.h"
 #include <algorithm>         // for std::max, std::min
+#include <cstddef>           // for size_t
 #include <utility>           // for std::pair
 #include <vector>            // for std::vector
+#include "errcode.h"         // for ASSERT_HOST
 #include "helpers.h"         // for IntCastRounded
 #include "imagefind.h"
 #include "strokewidth.h"
@@ -79,6 +81,11 @@ const double kMinTextLineGapFraction = 0.1;
 // Max fraction of the pixel rows of the window which may be covered by small
 // blobs for the blobs to be text lines.
 const double kMaxTextLineRowCoverage = 0.8;
+// Min fraction of the cells of a connected region of noisy cells which must
+// have text lines for any of them to be text. Faint text has text lines all
+// over such a region, whereas in a line drawing only some cells have them, for
+// example at its edges and where it is hatched with horizontal lines.
+const double kMinTextLineCellFraction = 0.5;
 
 CCNonTextDetect::CCNonTextDetect(int gridsize, const ICOORD &bleft, const ICOORD &tright)
     : BlobGrid(gridsize, bleft, tright)
@@ -225,12 +232,77 @@ IntGrid *CCNonTextDetect::ComputeNoiseDensity(bool debug, Image photo_map, BlobG
       }
     }
   }
+  RemoveTextCellsOfNonTextRegions(*noise_density, &text_cells);
   for (const auto &cell : text_cells) {
     noise_density->SetGridCell(cell.first, cell.second, 0);
   }
   delete noise_counts;
   delete good_counts;
   return noise_density;
+}
+
+// Removes those cells from text_cells which are in a region of connected
+// noisy cells where too few cells have text lines. noise_density is the grid
+// of the noise density before any of the text cells was reset.
+void CCNonTextDetect::RemoveTextCellsOfNonTextRegions(
+    const IntGrid &noise_density, std::vector<std::pair<int, int>> *text_cells) const {
+  if (text_cells->empty()) {
+    return;
+  }
+  const int width = gridwidth();
+  const int height = gridheight();
+  const size_t num_grid_cells = static_cast<size_t>(width) * height;
+  std::vector<bool> is_text(num_grid_cells);
+  for (const auto &cell : *text_cells) {
+    is_text[cell.second * width + cell.first] = true;
+  }
+  // Label the 4-connected regions of noisy cells, and count their cells and
+  // their text cells.
+  std::vector<int> region(num_grid_cells, -1);
+  std::vector<int> num_cells;
+  std::vector<int> num_text_cells;
+  std::vector<std::pair<int, int>> stack;
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      if (region[y * width + x] >= 0 || noise_density.GridCellValue(x, y) <= max_noise_count_) {
+        continue;
+      }
+      const int id = static_cast<int>(num_cells.size());
+      num_cells.push_back(0);
+      num_text_cells.push_back(0);
+      region[y * width + x] = id;
+      stack.emplace_back(x, y);
+      while (!stack.empty()) {
+        const auto cell = stack.back();
+        stack.pop_back();
+        ++num_cells[id];
+        if (is_text[cell.second * width + cell.first]) {
+          ++num_text_cells[id];
+        }
+        static const int kDx[] = {1, -1, 0, 0};
+        static const int kDy[] = {0, 0, 1, -1};
+        for (int dir = 0; dir < 4; ++dir) {
+          const int next_x = cell.first + kDx[dir];
+          const int next_y = cell.second + kDy[dir];
+          if (next_x < 0 || next_x >= width || next_y < 0 || next_y >= height ||
+              region[next_y * width + next_x] >= 0 ||
+              noise_density.GridCellValue(next_x, next_y) <= max_noise_count_) {
+            continue;
+          }
+          region[next_y * width + next_x] = id;
+          stack.emplace_back(next_x, next_y);
+        }
+      }
+    }
+  }
+  auto in_non_text_region = [&](const std::pair<int, int> &cell) {
+    const int id = region[cell.second * width + cell.first];
+    // A text cell is a noisy cell, so it is in a region.
+    ASSERT_HOST(id >= 0);
+    return num_text_cells[id] < kMinTextLineCellFraction * num_cells[id];
+  };
+  text_cells->erase(std::remove_if(text_cells->begin(), text_cells->end(), in_non_text_region),
+                    text_cells->end());
 }
 
 // Returns true if the small blobs around the given grid cell are arranged

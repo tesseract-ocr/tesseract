@@ -34,7 +34,7 @@
 namespace tesseract {
 
 struct NORM_PROTOS {
-  NORM_PROTOS(size_t n) : NumProtos(n), Protos(n) {
+  explicit NORM_PROTOS(size_t n) : NumProtos(n), Protos(n) {
   }
   int NumParams = 0;
   int NumProtos;

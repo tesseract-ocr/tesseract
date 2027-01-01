@@ -125,7 +125,10 @@ bool LSTMTrainer::TryLoadingCheckpoint(const char *filename,
     return false;
   }
   TessdataManager old_mgr;
-  ASSERT_HOST(old_mgr.Init(old_traineddata));
+  if (!old_mgr.Init(old_traineddata)) {
+    tprintf("Error: Could not load old traineddata %s\n", old_traineddata);
+    return false;
+  }
   TFile fp;
   if (!old_mgr.GetComponent(TESSDATA_LSTM_UNICHARSET, &fp)) {
     return false;
@@ -948,7 +951,7 @@ Trainability LSTMTrainer::PrepareForBackward(const ImageData *trainingdata,
       // Apart from space and null, increment the label. This changes the
       // script-id to the same script-id but upside-down.
       // The labels need to be reversed in order, as the first is now the last.
-      for (auto truth_label : truth_labels) {
+      for (auto &truth_label : truth_labels) {
         if (truth_label != UNICHAR_SPACE && truth_label != null_char_) {
           ++truth_label;
         }

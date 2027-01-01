@@ -27,12 +27,14 @@ CXXFLAGS="$CXXFLAGS -D_GLIBCXX_DEBUG" ./configure --disable-graphics --disable-s
 make -j"$(nproc)"
 
 # Get the models which are needed for the fuzzers.
+# curl must fail for HTTP errors (--fail) and retry after transient errors,
+# or an error page is saved as the model and all fuzzers abort at startup.
 
 mkdir -p "$OUT"/tessdata
 (
 cd "$OUT"/tessdata
 test -f eng.traineddata || \
-  curl -sSL -O https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
+  curl -fsSL --retry 5 -O https://github.com/tesseract-ocr/tessdata/raw/main/eng.traineddata
 )
 
 # OSS-Fuzz requires static linking for the project specific libraries,

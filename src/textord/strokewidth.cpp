@@ -24,6 +24,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
+#include <vector>
 
 #include "blobbox.h"
 #include "colpartition.h"
@@ -109,11 +111,19 @@ const double kLineResidueSizeRatio = 1.75;
 const float kSizeRatioToReject = 2.0;
 // Expansion factor for search box for good neighbours.
 const double kNeighbourSearchFactor = 2.5;
+// Max gap, as a multiple of the grid size, between a leader and the blob
+// beside it for the blob to be marked as the neighbour of the leader.
+const int kMaxLeaderNeighbourGap = 2;
 // Factor of increase of overlap when adding diacritics to make an image noisy.
 const double kNoiseOverlapGrowthFactor = 4.0;
 // Fraction of the image size to add overlap when adding diacritics for an
 // image to qualify as noisy.
 const double kNoiseOverlapAreaFactor = 1.0 / 512;
+// Min number of blobs in a row of noise blobs for the row to be a text line.
+const int kMinTextLineBlobCount = 5;
+// Min median height in pixels of the blobs in a row of noise blobs for the
+// row to be a text line. Text below this size is not recognized anyway.
+const int kMinTextLineBlobHeight = 10;
 
 StrokeWidth::StrokeWidth(int gridsize, const ICOORD &bleft, const ICOORD &tright)
     : BlobGrid(gridsize, bleft, tright)
@@ -440,6 +450,25 @@ void StrokeWidth::HandleClick(int x, int y) {
   }
 }
 
+// Returns true if the row of noise blobs in the given partition looks like a
+// line of text. The blobs are noise because they are small compared to the
+// line size of the block. On a page where most of the text is large, for
+// example a title page, a line of normal text is that small, too. Real noise
+// is seldom a row of blobs with the height of text.
+static bool IsTextLineOfNoiseBlobs(ColPartition *part) {
+  std::vector<int> heights;
+  BLOBNBOX_C_IT it(part->boxes());
+  for (it.mark_cycle_pt(); !it.cycled_list(); it.forward()) {
+    heights.push_back(it.data()->bounding_box().height());
+  }
+  if (heights.size() < static_cast<size_t>(kMinTextLineBlobCount)) {
+    return false;
+  }
+  auto median = heights.begin() + heights.size() / 2;
+  std::nth_element(heights.begin(), median, heights.end());
+  return *median >= kMinTextLineBlobHeight;
+}
+
 // Detects and marks leader dots/dashes.
 //    Leaders are horizontal chains of small or noise blobs that look
 //    monospace according to ColPartition::MarkAsLeaderIfMonospaced().
@@ -460,6 +489,8 @@ void StrokeWidth::FindLeadersAndMarkNoise(TO_BLOCK *block, ColPartition_LIST *le
     SetNeighbours(true, false, bbox);
   }
   ColPartition_IT part_it(leader_parts);
+  // Noise blobs in rows which are no leaders, but look like lines of text.
+  std::unordered_set<const BLOBNBOX *> text_blobs;
   gsearch.StartFullSearch();
   while ((bbox = gsearch.NextFullSearch()) != nullptr) {
     if (bbox->flow() == BTFT_NONE) {
@@ -480,6 +511,12 @@ void StrokeWidth::FindLeadersAndMarkNoise(TO_BLOCK *block, ColPartition_LIST *le
       if (part->MarkAsLeaderIfMonospaced()) {
         part_it.add_after_then_move(part);
       } else {
+        if (IsTextLineOfNoiseBlobs(part)) {
+          BLOBNBOX_C_IT box_it(part->boxes());
+          for (box_it.mark_cycle_pt(); !box_it.cycled_list(); box_it.forward()) {
+            text_blobs.insert(box_it.data());
+          }
+        }
         delete part;
       }
     }
@@ -506,11 +543,16 @@ void StrokeWidth::FindLeadersAndMarkNoise(TO_BLOCK *block, ColPartition_LIST *le
   // Move leaders from the noise list to the small list, leaving the small
   // list exclusively leaders, so they don't get processed further,
   // and the remaining small blobs all in the noise list.
+  // Noise blobs in rows which look like lines of text go to the blobs list.
   BLOBNBOX_IT noise_it(&block->noise_blobs);
   for (noise_it.mark_cycle_pt(); !noise_it.cycled_list(); noise_it.forward()) {
     BLOBNBOX *blob = noise_it.data();
     if (blob->flow() == BTFT_LEADER || blob->joined_to_prev()) {
       small_it.add_to_end(noise_it.extract());
+    } else if (text_blobs.count(blob) != 0) {
+      blob->set_flow(BTFT_NONE);
+      blob->ClearNeighbours();
+      blob_it.add_to_end(noise_it.extract());
     } else if (blob->flow() == BTFT_NEIGHBOURS) {
       blob->set_flow(BTFT_NONE);
       blob->ClearNeighbours();
@@ -545,7 +587,7 @@ void StrokeWidth::MarkLeaderNeighbours(const ColPartition *part, LeftOrRight sid
       continue;
     }
     int x_gap = blob_box.x_gap(part_box);
-    if (x_gap > 2 * gridsize()) {
+    if (x_gap > kMaxLeaderNeighbourGap * gridsize()) {
       break;
     } else if (best_blob == nullptr || x_gap < best_gap) {
       best_blob = blob;
@@ -1994,8 +2036,24 @@ bool StrokeWidth::OrientationSearchBox(ColPartition *part, TBOX *box) {
     box->set_top(box->top() + box->width());
     box->set_bottom(box->bottom() - box->width());
   } else {
-    box->set_left(box->left() - box->height());
-    box->set_right(box->right() + box->height());
+    // A leader beside the part can be further away than the height of the
+    // part, for example from the page number of a contents page, so search
+    // as far as MarkLeaderNeighbours did to find the part.
+    int left_reach = box->height();
+    int right_reach = box->height();
+    BLOBNBOX_C_IT it(part->boxes());
+    if (!it.empty()) {
+      if (it.data()->leader_on_left()) {
+        left_reach = std::max(left_reach, kMaxLeaderNeighbourGap * gridsize());
+      }
+      it.move_to_last();
+      if (it.data()->leader_on_right()) {
+        right_reach =
+            std::max(right_reach, kMaxLeaderNeighbourGap * gridsize());
+      }
+    }
+    box->set_left(box->left() - left_reach);
+    box->set_right(box->right() + right_reach);
   }
   return true;
 }

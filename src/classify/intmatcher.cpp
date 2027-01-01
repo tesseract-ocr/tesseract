@@ -127,7 +127,11 @@ static void HeapSort(int n, int ra[], int rb[]) {
 // number of features present.
 class ClassPruner {
 public:
-  ClassPruner(int max_classes) {
+  // The class owns memory or other resources and cannot be copied.
+  ClassPruner(const ClassPruner &) = delete;
+  ClassPruner &operator=(const ClassPruner &) = delete;
+
+  explicit ClassPruner(int max_classes) {
     // The unrolled loop in ComputeScores means that the array sizes need to
     // be rounded up so that the array is big enough to accommodate the extra
     // entries accessed by the unrolling. Each pruner word is of sized
@@ -238,8 +242,8 @@ for (int bit = 0; bit < BITS_PER_WERD/NUM_BITS_PER_CLASS; bit++) {
     for (int class_id = 0; class_id < max_classes_; ++class_id) {
       if (num_features_ < expected_num_features[class_id]) {
         int deficit = expected_num_features[class_id] - num_features_;
-        class_count_[class_id] -= static_cast<int>(class_count_[class_id] * deficit /
-                                                   (weighted_features + deficit));
+        class_count_[class_id] -= static_cast<int>(static_cast<int64_t>(class_count_[class_id]) * deficit /
+                                 (weighted_features + deficit));
       }
     }
   }

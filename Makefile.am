@@ -133,6 +133,7 @@ libtesseract_la_LDFLAGS += -version-info $(GENERIC_LIBRARY_VERSION)
 # Rules for src/api.
 
 noinst_HEADERS += src/api/hocrrenderer_internal.h
+noinst_HEADERS += src/api/pdf_bidi.h
 noinst_HEADERS += src/api/pdf_ttf.h
 
 libtesseract_la_SOURCES += src/api/baseapi.cpp
@@ -234,12 +235,23 @@ noinst_LTLIBRARIES += libtesseract_neon.la
 endif
 
 if HAVE_RVV
-libtesseract_rvv_la_CXXFLAGS = $(RVV_CXXFLAGS)
-libtesseract_rvv_la_CXXFLAGS += -O3
+libtesseract_rvv_la_CXXFLAGS = -O3
 libtesseract_rvv_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
 libtesseract_rvv_la_SOURCES = src/arch/intsimdmatrixrvv.cpp
 libtesseract_la_LIBADD += libtesseract_rvv.la
 noinst_LTLIBRARIES += libtesseract_rvv.la
+endif
+
+if HAVE_VSX
+libtesseract_vsx_la_CXXFLAGS = -O3
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/arch
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/lstm
+libtesseract_vsx_la_SOURCES = src/arch/intsimdmatrixvsx.cpp
+libtesseract_vsx_la_SOURCES += src/arch/dotproductvsx.cpp
+libtesseract_vsx_la_SOURCES += src/arch/functionsvsx.cpp
+libtesseract_la_LIBADD += libtesseract_vsx.la
+noinst_LTLIBRARIES += libtesseract_vsx.la
 endif
 
 libtesseract_la_SOURCES += src/arch/intsimdmatrix.cpp
@@ -1226,6 +1238,7 @@ check_PROGRAMS += bitvector_test
 endif # !DISABLED_LEGACY_ENGINE
 endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
+check_PROGRAMS += ccnontextdetect_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
 check_PROGRAMS += convolve_test
@@ -1317,6 +1330,7 @@ endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += stats_test
 check_PROGRAMS += stridemap_test
 check_PROGRAMS += stringrenderer_test
+check_PROGRAMS += strokewidth_test
 check_PROGRAMS += tablefind_test
 check_PROGRAMS += tablerecog_test
 check_PROGRAMS += tabvector_test
@@ -1391,6 +1405,10 @@ endif # !DISABLED_LEGACY_ENGINE
 blobs_test_SOURCES = unittest/blobs_test.cc
 blobs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 blobs_test_LDADD = $(TESS_LIBS)
+
+ccnontextdetect_test_SOURCES = unittest/ccnontextdetect_test.cc
+ccnontextdetect_test_CPPFLAGS = $(unittest_CPPFLAGS)
+ccnontextdetect_test_LDADD = $(TESS_LIBS)
 
 cleanapi_test_SOURCES = unittest/cleanapi_test.cc
 cleanapi_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1697,6 +1715,10 @@ stringrenderer_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 stringrenderer_test_LDADD += $(ICU_I18N_LIBS) $(ICU_UC_LIBS)
 stringrenderer_test_LDADD += $(pangocairo_LIBS) $(pangoft2_LIBS)
 stringrenderer_test_LDADD += $(cairo_LIBS) $(pango_LIBS)
+
+strokewidth_test_SOURCES = unittest/strokewidth_test.cc
+strokewidth_test_CPPFLAGS = $(unittest_CPPFLAGS)
+strokewidth_test_LDADD = $(TESS_LIBS)
 
 tablefind_test_SOURCES = unittest/tablefind_test.cc
 tablefind_test_CPPFLAGS = $(unittest_CPPFLAGS)

@@ -115,7 +115,6 @@ ROW *fixed_pitch_words( // find lines
             box_it.data()->bounding_box().bottom());
     return nullptr;
   }
-  ASSERT_HOST(!cell_it.empty() && !row->char_cells.singleton());
   prev_chop_coord = cell_it.data()->x();
   word = nullptr;
   while (rep_left < cell_it.data()->x()) {

@@ -56,11 +56,15 @@ constexpr ERRCODE ASSERT_FAILED("Assert failed");
 #define ASSERT_HOST(x) \
   (x) ? DO_NOTHING : ASSERT_FAILED.error(#x, ABORT, "in file %s, line %d", __FILE__, __LINE__)
 
-#define ASSERT_HOST_MSG(x, ...)                                                \
-  if (!(x)) {                                                                  \
-    tprintf(__VA_ARGS__);                                                      \
-    ASSERT_FAILED.error(#x, ABORT, "in file %s, line %d", __FILE__, __LINE__); \
-  }
+// Like ASSERT_HOST, but prints a message first. The do-while makes the macro
+// a single statement which can be used anywhere, also before an else.
+#define ASSERT_HOST_MSG(x, ...)                                                  \
+  do {                                                                           \
+    if (!(x)) {                                                                  \
+      tprintf(__VA_ARGS__);                                                      \
+      ASSERT_FAILED.error(#x, ABORT, "in file %s, line %d", __FILE__, __LINE__); \
+    }                                                                            \
+  } while (false)
 
 } // namespace tesseract
 

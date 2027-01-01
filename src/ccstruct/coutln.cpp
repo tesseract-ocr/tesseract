@@ -1012,6 +1012,9 @@ void C_OUTLINE::plot_normed(const DENORM &denorm, ScrollView::Color colour,
  */
 
 C_OUTLINE &C_OUTLINE::operator=(const C_OUTLINE &source) {
+  if (this == &source) {
+    return *this;
+  }
   box = source.box;
   start = source.start;
   if (!children.empty()) {

@@ -217,6 +217,27 @@ TEST_F(IntSimdMatrixTest, NEONExtremeValues) {
 #endif
 }
 
+// Tests that the VSX implementation gets the same result as the vanilla.
+TEST_F(IntSimdMatrixTest, VSX) {
+#if defined(HAVE_VSX)
+  ExpectEqualResults(IntSimdMatrix::intSimdMatrixVSX);
+#else
+  GTEST_LOG_(INFO) << "VSX unsupported! Not tested!";
+  GTEST_SKIP();
+#endif
+}
+
+// The VSX implementation adds 128 to the weights and corrects the sums, which
+// must be exact for the extreme values, too.
+TEST_F(IntSimdMatrixTest, VSXExtremeValues) {
+#if defined(HAVE_VSX)
+  ExpectEqualResultsForExtremeValues(IntSimdMatrix::intSimdMatrixVSX);
+#else
+  GTEST_LOG_(INFO) << "VSX unsupported! Not tested!";
+  GTEST_SKIP();
+#endif
+}
+
 // Tests that the NEON implementation with the dot product instructions gets
 // the same result as the vanilla.
 TEST_F(IntSimdMatrixTest, NEONDotProd) {

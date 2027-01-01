@@ -105,7 +105,7 @@ void ParamsEditor::GetFirstWords(const char *s, // source string
 
   while ((n > 0) && reqd_len < full_length) {
     reqd_len += strcspn(next_word, "_") + 1;
-    next_word += reqd_len;
+    next_word = s + reqd_len;
     n--;
   }
   strncpy(t, s, reqd_len);

@@ -63,7 +63,9 @@ ImageData *ImageData::Build(const char *name, int page_number, const char *lang,
   // Save the imagedata.
   // TODO: optimize resize (no init).
   image_data->image_data_.resize(imagedatasize);
-  memcpy(&image_data->image_data_[0], imagedata, imagedatasize);
+  if (imagedatasize > 0) {
+    memcpy(&image_data->image_data_[0], imagedata, imagedatasize);
+  }
   if (!image_data->AddBoxes(box_text)) {
     if (truth_text == nullptr || truth_text[0] == '\0') {
       tprintf("Error: No text corresponding to page %d from image %s!\n",
@@ -626,11 +628,14 @@ bool DocumentData::ReCachePages() {
         }
       }
       pages_.push_back(image_data);
-      if (image_data->imagefilename().empty()) {
-        image_data->set_imagefilename(document_name_);
-        image_data->set_page_number(page);
+      // The file can contain null pages.
+      if (image_data != nullptr) {
+        if (image_data->imagefilename().empty()) {
+          image_data->set_imagefilename(document_name_);
+          image_data->set_page_number(page);
+        }
+        set_memory_used(memory_used() + image_data->MemoryUsed());
       }
-      set_memory_used(memory_used() + image_data->MemoryUsed());
     }
   }
   if (page < loaded_pages) {
@@ -750,10 +755,7 @@ const ImageData *DocumentCache::GetPageSequential(int serial) {
     // Use the pages in the first doc as the number of pages in each doc.
     documents_[0]->GetPage(0);
     num_pages_per_doc_ = documents_[0]->NumPages();
-    if (num_pages_per_doc_ == 0) {
-      tprintf("First document cannot be empty!!\n");
-      ASSERT_HOST(num_pages_per_doc_ > 0);
-    }
+    ASSERT_HOST_MSG(num_pages_per_doc_ > 0, "First document cannot be empty!!\n");
     // Get rid of zero now if we don't need it.
     if (serial / num_pages_per_doc_ % num_docs > 0) {
       documents_[0]->UnCache();

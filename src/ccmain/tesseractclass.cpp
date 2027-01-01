@@ -351,6 +351,10 @@ Tesseract::Tesseract()
     , BOOL_MEMBER(tessedit_create_pdf, false, "Write .pdf output file", this->params())
     , BOOL_MEMBER(textonly_pdf, false, "Create PDF with only one invisible text layer",
                   this->params())
+    , BOOL_MEMBER(pdf_rtl_logical_order, false,
+                  "Write right-to-left text of PDF output in reading order with a reflected text "
+                  "matrix (the text layer of Tesseract 5.5 and earlier)",
+                  this->params())
     , INT_MEMBER(jpg_quality, 85, "Set JPEG quality level", this->params())
     , INT_MEMBER(user_defined_dpi, 0, "Specify DPI for input image", this->params())
     , INT_MEMBER(min_characters_to_try, 50, "Specify minimum characters to try during OSD",

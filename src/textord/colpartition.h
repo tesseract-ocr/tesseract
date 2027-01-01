@@ -32,9 +32,6 @@
 
 namespace tesseract {
 
-// Number of colors in the color1, color2 arrays.
-const int kRGBRMSColors = 4;
-
 class ColPartition;
 class ColPartitionSet;
 class ColPartitionGrid;
@@ -282,12 +279,6 @@ public:
   void set_space_to_right(int space) {
     space_to_right_ = space;
   }
-  uint8_t *color1() {
-    return color1_;
-  }
-  uint8_t *color2() {
-    return color2_;
-  }
   bool owns_blobs() const {
     return owns_blobs_;
   }
@@ -513,9 +504,6 @@ public:
   // Returns true if the left and right edges are approximately equal.
   bool MatchingColumns(const ColPartition &other) const;
 
-  // Returns true if the colors match for two text partitions.
-  bool MatchingTextColor(const ColPartition &other) const;
-
   // Returns true if the sizes match for two text partitions,
   // taking orientation into account
   bool MatchingSizes(const ColPartition &other) const;
@@ -687,8 +675,6 @@ public:
 
   // Prints debug information on this.
   void Print() const;
-  // Prints debug information on the colors.
-  void PrintColors();
 
   // Sets the types of all partitions in the run to be the max of the types.
   void SmoothPartnerRun(int working_set_count);
@@ -897,9 +883,6 @@ private:
   int space_below_ = 0;    // Distance from nearest_neighbor_below
   int space_to_left_ = 0;  // Distance from the left edge of the column
   int space_to_right_ = 0; // Distance from the right edge of the column
-  // Color foreground/background data.
-  uint8_t color1_[kRGBRMSColors];
-  uint8_t color2_[kRGBRMSColors];
   // The density of special blobs.
   float special_blobs_densities_[BSTT_COUNT];
   // Type of this partition before considering it as a table cell. This is

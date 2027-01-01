@@ -36,9 +36,16 @@ on:
   schedule:
     - cron: '34 23 * * 2'
 
+# A new push to a pull request cancels the run for the previous push.
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
     name: Analyze
+    # The scheduled run is only useful in the main repository, not in forks.
+    if: github.event_name != 'schedule' || github.repository == 'tesseract-ocr/tesseract'
     runs-on: ubuntu-latest
     permissions:
       actions: read
