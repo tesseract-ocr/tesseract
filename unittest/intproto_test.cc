@@ -26,6 +26,7 @@
 #include "intproto.h"     // for MAX_NUM_CLASS_PRUNERS, MAX_NUM_CLASSES
 #include "serialis.h"     // for TFile
 #include "tessdatamanager.h"
+#include "util/littleendian.h" // for AppendLittleEndian
 #include "util/tempdir.h" // for CreateTempDir, RemoveTempDir
 
 #include <cstdint>
@@ -53,11 +54,9 @@ std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
                               uint8_t num_proto_sets = 0, uint16_t num_protos = 0,
                               uint8_t num_configs = 0) {
   std::vector<char> data;
-  auto append = [&data](const void *p, size_t n) {
-    const char *b = static_cast<const char *>(p);
-    for (size_t i = 0; i < n; ++i) {
-      data.push_back(b[i]);
-    }
+  // Appends n bytes of values as little-endian data.
+  auto append = [&data](const auto *p, size_t n) {
+    AppendLittleEndian(&data, p, n / sizeof(*p));
   };
   append(&unicharset_size, sizeof(unicharset_size));
   append(&version_id, sizeof(version_id));
@@ -95,9 +94,9 @@ std::vector<char> MakeInttempWithProtos(uint16_t num_protos, uint8_t num_proto_s
 std::vector<char> MakeInttempWithFontSet(uint8_t num_configs, int32_t font_set_id,
                                          uint32_t font_set_size) {
   std::vector<char> data = MakeInttemp(-4, 1, 1, 1);
-  auto append = [&data](const void *p, size_t n) {
-    const char *b = static_cast<const char *>(p);
-    data.insert(data.end(), b, b + n);
+  // Appends n bytes of values as little-endian data.
+  auto append = [&data](const auto *p, size_t n) {
+    AppendLittleEndian(&data, p, n / sizeof(*p));
   };
   // The class header ends with NumConfigs, followed by the config lengths.
   data.back() = static_cast<char>(num_configs);
@@ -120,11 +119,9 @@ std::vector<char> MakeLegacyInttemp(int32_t version_id, uint32_t num_classes,
                                     uint32_t unicharset_size,
                                     const std::vector<int32_t> &class_ids) {
   std::vector<char> data;
-  auto append = [&data](const void *p, size_t n) {
-    const char *b = static_cast<const char *>(p);
-    for (size_t i = 0; i < n; ++i) {
-      data.push_back(b[i]);
-    }
+  // Appends n bytes of values as little-endian data.
+  auto append = [&data](const auto *p, size_t n) {
+    AppendLittleEndian(&data, p, n / sizeof(*p));
   };
   uint32_t num_class_pruners = 1;
   append(&unicharset_size, sizeof(unicharset_size));

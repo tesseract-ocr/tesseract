@@ -31,16 +31,25 @@
 namespace tesseract {
 namespace {
 
-// Reads a 32-bit value stored in host byte order from data at off. Host
-// order matches how TFile reads the in-memory component (TFile::Open(memory)
-// does not swap), so the fixture must be in the host byte order; the caller
-// has verified that via TessdataManager::swap.
+// Reads a 32-bit value from data at off. The serialized data is little
+// endian.
 bool ReadInt(const std::vector<char> &data, size_t off, uint32_t *out) {
   if (off + 4 > data.size()) {
     return false;
   }
   std::memcpy(out, data.data() + off, 4);
+  if (kHostIsBigEndian) {
+    ReverseN(out, 4);
+  }
   return true;
+}
+
+// Writes a 32-bit value as little-endian data to data at off.
+void WriteInt(uint32_t value, std::vector<char> *data, size_t off) {
+  if (kHostIsBigEndian) {
+    ReverseN(&value, 4);
+  }
+  std::memcpy(data->data() + off, &value, 4);
 }
 
 // Parses the recoder (a serialized std::vector<RecodedCharID>) and returns
@@ -92,10 +101,9 @@ class LstmRecoderTest : public testing::Test {
 };
 
 // Distinguishes the reason a corrupted model was not produced, so a test can
-// skip only when the eng fixture is genuinely absent or stored in a foreign
-// byte order (and therefore unpatchable) rather than silently hiding a
-// regression in the corruption logic.
-enum class CorruptResult { kFixtureMissing, kForeignByteOrder, kBuilt, kFailed };
+// skip only when the eng fixture is genuinely absent rather than silently
+// hiding a regression in the corruption logic.
+enum class CorruptResult { kFixtureMissing, kBuilt, kFailed };
 
 // Returns the reason to skip the test for a given CorruptResult, or an empty
 // string if the test can run.
@@ -103,8 +111,6 @@ std::string SkipReason(CorruptResult result) {
   switch (result) {
     case CorruptResult::kFixtureMissing:
       return "eng.traineddata not found in " + std::string(TESSDATA_DIR);
-    case CorruptResult::kForeignByteOrder:
-      return "eng.traineddata is not in the host byte order";
     default:
       return "";
   }
@@ -119,12 +125,6 @@ CorruptResult MakeOversizedRecoder(const std::string &dir) {
   TessdataManager mgr;
   if (!mgr.Init(eng.c_str())) {
     return CorruptResult::kFixtureMissing;
-  }
-  // The raw byte patch below reads and writes in host byte order, and TFile
-  // reads the in-memory component without swapping, so a fixture stored in a
-  // foreign byte order cannot be patched and re-saved consistently.
-  if (mgr.swap()) {
-    return CorruptResult::kForeignByteOrder;
   }
   TFile lfp;
   if (!mgr.GetComponent(TESSDATA_LSTM, &lfp)) {
@@ -155,10 +155,7 @@ CorruptResult MakeOversizedRecoder(const std::string &dir) {
   if (!FindBumpableCode(rec, num_outputs, &offset)) {
     return CorruptResult::kFailed;
   }
-  // Write the value in host byte order, matching how the component was read
-  // and how SaveFile writes it back.
-  const uint32_t new_val = static_cast<uint32_t>(num_outputs);
-  std::memcpy(rec.data() + offset, &new_val, 4);
+  WriteInt(static_cast<uint32_t>(num_outputs), &rec, offset);
   mgr.OverwriteEntry(TESSDATA_LSTM_RECODER, rec.data(), static_cast<int>(rec.size()));
   if (!mgr.SaveFile((dir + "/eng.traineddata").c_str(), nullptr)) {
     return CorruptResult::kFailed;
@@ -190,9 +187,6 @@ CorruptResult MakeLongerRecoder(const std::string &dir) {
   if (!mgr.Init(eng.c_str())) {
     return CorruptResult::kFixtureMissing;
   }
-  if (mgr.swap()) {
-    return CorruptResult::kForeignByteOrder;
-  }
   TFile rfp;
   if (!mgr.GetComponent(TESSDATA_LSTM_RECODER, &rfp)) {
     return CorruptResult::kFailed;
@@ -223,7 +217,7 @@ CorruptResult MakeLongerRecoder(const std::string &dir) {
   const std::vector<char> entry(rec.begin() + last, rec.end());
   rec.insert(rec.end(), entry.begin(), entry.end());
   ++n;
-  std::memcpy(rec.data(), &n, 4);
+  WriteInt(n, &rec, 0);
   mgr.OverwriteEntry(TESSDATA_LSTM_RECODER, rec.data(), static_cast<int>(rec.size()));
   if (!mgr.SaveFile((dir + "/eng.traineddata").c_str(), nullptr)) {
     return CorruptResult::kFailed;

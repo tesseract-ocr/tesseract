@@ -187,7 +187,7 @@ TEST_F(MatrixDeserializeSizeTest, ResizeNoInitRejectsOverflowingRegrow) {
 
 // Deserializes a matrix from the given FILE*, like the TFile* helper above.
 bool DeSerializeMatrixFile(FILE *fp, GENERIC_2D_ARRAY<int8_t> *m) {
-  return m->DeSerialize(false, fp);
+  return m->DeSerialize(fp);
 }
 
 // The FILE* overload has no stream position to check the declared size

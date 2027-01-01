@@ -58,21 +58,17 @@ bool IndexMap::Serialize(FILE *fp) const {
 }
 
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool IndexMap::DeSerialize(bool swap, FILE *fp) {
+bool IndexMap::DeSerialize(FILE *fp) {
   uint32_t sparse_size;
   if (!tesseract::DeSerialize(fp, &sparse_size)) {
     return false;
-  }
-  if (swap) {
-    ReverseN(&sparse_size, sizeof(sparse_size));
   }
   // Arbitrarily limit the number of elements to protect against bad data.
   if (sparse_size > UINT16_MAX) {
     return false;
   }
   sparse_size_ = sparse_size;
-  return tesseract::DeSerialize(swap, fp, compact_map_);
+  return tesseract::DeSerialize(fp, compact_map_);
 }
 
 // Destructor.
@@ -227,6 +223,7 @@ void IndexMapBiDi::CompleteMerges() {
 }
 
 // Writes to the given file. Returns false in case of error.
+// Overrides IndexMap::Serialize, which writes the first part of the data.
 bool IndexMapBiDi::Serialize(FILE *fp) const {
   if (!IndexMap::Serialize(fp)) {
     return false;
@@ -245,13 +242,13 @@ bool IndexMapBiDi::Serialize(FILE *fp) const {
 }
 
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool IndexMapBiDi::DeSerialize(bool swap, FILE *fp) {
-  if (!IndexMap::DeSerialize(swap, fp)) {
+// Overrides IndexMap::DeSerialize, which reads the first part of the data.
+bool IndexMapBiDi::DeSerialize(FILE *fp) {
+  if (!IndexMap::DeSerialize(fp)) {
     return false;
   }
   std::vector<int32_t> remaining_pairs;
-  if (!tesseract::DeSerialize(swap, fp, remaining_pairs)) {
+  if (!tesseract::DeSerialize(fp, remaining_pairs)) {
     return false;
   }
   // The indices in the file are untrusted. Validate them before using them

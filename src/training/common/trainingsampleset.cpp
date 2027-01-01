@@ -46,41 +46,15 @@ TrainingSampleSet::FontClassInfo::FontClassInfo()
 
 // Writes to the given file. Returns false in case of error.
 bool TrainingSampleSet::FontClassInfo::Serialize(FILE *fp) const {
-  if (fwrite(&num_raw_samples, sizeof(num_raw_samples), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(&canonical_sample, sizeof(canonical_sample), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(&canonical_dist, sizeof(canonical_dist), 1, fp) != 1) {
-    return false;
-  }
-  if (!::tesseract::Serialize(fp, samples)) {
-    return false;
-  }
-  return true;
+  return tesseract::Serialize(fp, &num_raw_samples) &&
+         tesseract::Serialize(fp, &canonical_sample) &&
+         tesseract::Serialize(fp, &canonical_dist) && tesseract::Serialize(fp, samples);
 }
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool TrainingSampleSet::FontClassInfo::DeSerialize(bool swap, FILE *fp) {
-  if (fread(&num_raw_samples, sizeof(num_raw_samples), 1, fp) != 1) {
-    return false;
-  }
-  if (fread(&canonical_sample, sizeof(canonical_sample), 1, fp) != 1) {
-    return false;
-  }
-  if (fread(&canonical_dist, sizeof(canonical_dist), 1, fp) != 1) {
-    return false;
-  }
-  if (!::tesseract::DeSerialize(swap, fp, samples)) {
-    return false;
-  }
-  if (swap) {
-    ReverseN(&num_raw_samples, sizeof(num_raw_samples));
-    ReverseN(&canonical_sample, sizeof(canonical_sample));
-    ReverseN(&canonical_dist, sizeof(canonical_dist));
-  }
-  return true;
+bool TrainingSampleSet::FontClassInfo::DeSerialize(FILE *fp) {
+  return tesseract::DeSerialize(fp, &num_raw_samples) &&
+         tesseract::DeSerialize(fp, &canonical_sample) &&
+         tesseract::DeSerialize(fp, &canonical_dist) && tesseract::DeSerialize(fp, samples);
 }
 
 TrainingSampleSet::TrainingSampleSet(const FontInfoTable &font_table)
@@ -108,7 +82,7 @@ bool TrainingSampleSet::Serialize(FILE *fp) const {
     return false;
   }
   int8_t not_null = font_class_array_ != nullptr;
-  if (fwrite(&not_null, sizeof(not_null), 1, fp) != 1) {
+  if (!tesseract::Serialize(fp, &not_null)) {
     return false;
   }
   if (not_null) {
@@ -120,28 +94,27 @@ bool TrainingSampleSet::Serialize(FILE *fp) const {
 }
 
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool TrainingSampleSet::DeSerialize(bool swap, FILE *fp) {
-  if (!tesseract::DeSerialize(swap, fp, samples_)) {
+bool TrainingSampleSet::DeSerialize(FILE *fp) {
+  if (!tesseract::DeSerialize(fp, samples_)) {
     return false;
   }
   num_raw_samples_ = samples_.size();
   if (!unicharset_.load_from_file(fp)) {
     return false;
   }
-  if (!font_id_map_.DeSerialize(swap, fp)) {
+  if (!font_id_map_.DeSerialize(fp)) {
     return false;
   }
   delete font_class_array_;
   font_class_array_ = nullptr;
   int8_t not_null;
-  if (fread(&not_null, sizeof(not_null), 1, fp) != 1) {
+  if (!tesseract::DeSerialize(fp, &not_null)) {
     return false;
   }
   if (not_null) {
     FontClassInfo empty;
     font_class_array_ = new GENERIC_2D_ARRAY<FontClassInfo>(1, 1, empty);
-    if (!font_class_array_->DeSerializeClasses(swap, fp)) {
+    if (!font_class_array_->DeSerializeClasses(fp)) {
       return false;
     }
   }

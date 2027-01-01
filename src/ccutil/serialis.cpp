@@ -20,8 +20,6 @@
 
 #include "errcode.h"
 
-#include "helpers.h" // for ReverseN
-
 #include <climits> // for INT_MAX
 #include <cstdio>
 
@@ -67,20 +65,6 @@ TFile::~TFile() {
   if (data_is_owned_) {
     delete data_;
   }
-}
-
-bool TFile::DeSerializeSize(int32_t *pSize) {
-  uint32_t size;
-  if (FReadEndian(&size, sizeof(size), 1) != 1) {
-    return false;
-  }
-  if (size > data_->size() / 4) {
-    // Reverse endianness.
-    swap_ = !swap_;
-    ReverseN(&size, 4);
-  }
-  *pSize = size;
-  return true;
 }
 
 bool TFile::DeSerializeSkip(size_t size) {
@@ -174,7 +158,6 @@ bool TFile::Open(const char *filename, FileReader reader) {
   }
   offset_ = 0;
   is_writing_ = false;
-  swap_ = false;
   if (reader == nullptr) {
     return LoadDataFromFile(filename, data_);
   } else {
@@ -189,7 +172,6 @@ bool TFile::Open(const char *data, size_t size) {
     data_is_owned_ = true;
   }
   is_writing_ = false;
-  swap_ = false;
   data_->resize(size); // TODO: optimize no init
   memcpy(&(*data_)[0], data, size);
   return true;
@@ -213,7 +195,6 @@ bool TFile::Open(FILE *fp, int64_t end_offset) {
   }
   size_t size = end_offset - current_pos;
   is_writing_ = false;
-  swap_ = false;
   if (!data_is_owned_) {
     data_ = new std::vector<char>;
     data_is_owned_ = true;
@@ -239,7 +220,7 @@ char *TFile::FGets(char *buffer, int buffer_size) {
 
 size_t TFile::FReadEndian(void *buffer, size_t size, size_t count) {
   auto num_read = FRead(buffer, size, count);
-  if (swap_ && size != 1) {
+  if (kHostIsBigEndian && size != 1) {
     char *char_buffer = static_cast<char *>(buffer);
     // FRead never returns more than count. Saying so here avoids false
     // warnings (-Wstringop-overflow) from GCC 13 with -O3.
@@ -288,7 +269,6 @@ void TFile::OpenWrite(std::vector<char> *data) {
     data_is_owned_ = true;
   }
   is_writing_ = true;
-  swap_ = false;
   data_->clear();
 }
 
@@ -309,6 +289,17 @@ size_t TFile::FWrite(const void *buffer, size_t size, size_t count) {
   const char *buf = static_cast<const char *>(buffer);
   data_->insert(data_->end(), buf, buf + total);
   return count;
+}
+
+size_t TFile::FWriteEndian(const void *buffer, size_t size, size_t count) {
+  auto num_written = FWrite(buffer, size, count);
+  if (kHostIsBigEndian && size != 1) {
+    char *char_buffer = data_->data() + (data_->size() - size * num_written);
+    for (size_t i = 0; i < num_written; ++i, char_buffer += size) {
+      ReverseN(char_buffer, size);
+    }
+  }
+  return num_written;
 }
 
 } // namespace tesseract.

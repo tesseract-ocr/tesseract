@@ -20,6 +20,7 @@
 #include "fontinfo.h"
 #include "image.h"
 #include "pageres.h"
+#include "util/littleendian.h" // for AppendLittleEndian
 
 #include <allheaders.h>
 #include <tesseract/baseapi.h>
@@ -412,13 +413,13 @@ TEST(FontInfoTableTest, SerializesMissingSpacing) {
   const int32_t expected_missing_kerned[] = {-1};
   const int16_t expected_gaps[] = {3, 4};
   const int32_t expected_kerned[] = {0};
-  std::string expected;
-  expected.append(reinterpret_cast<const char *>(expected_size), sizeof(expected_size));
-  expected.append(reinterpret_cast<const char *>(expected_missing), sizeof(expected_missing));
-  expected.append(reinterpret_cast<const char *>(expected_missing_kerned),
-                  sizeof(expected_missing_kerned));
-  expected.append(reinterpret_cast<const char *>(expected_gaps), sizeof(expected_gaps));
-  expected.append(reinterpret_cast<const char *>(expected_kerned), sizeof(expected_kerned));
+  std::vector<char> expected_data;
+  AppendLittleEndian(&expected_data, expected_size, countof(expected_size));
+  AppendLittleEndian(&expected_data, expected_missing, countof(expected_missing));
+  AppendLittleEndian(&expected_data, expected_missing_kerned, countof(expected_missing_kerned));
+  AppendLittleEndian(&expected_data, expected_gaps, countof(expected_gaps));
+  AppendLittleEndian(&expected_data, expected_kerned, countof(expected_kerned));
+  const std::string expected(expected_data.begin(), expected_data.end());
   const long size = ftell(fp);
   ASSERT_GE(size, static_cast<long>(expected.size()));
   ASSERT_EQ(0, fseek(fp, size - static_cast<long>(expected.size()), SEEK_SET));

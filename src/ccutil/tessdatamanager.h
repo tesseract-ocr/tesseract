@@ -118,9 +118,9 @@ static const char *const kTessdataFileSuffixes[] = {
 /**
  * TessdataType could be updated to contain more entries, however
  * we do not expect that number to be astronomically high.
- * In order to automatically detect endianness TessdataManager will
- * flip the bits if actual_tessdata_num_entries_ is larger than
- * kMaxNumTessdataEntries.
+ * All data is little endian. Old versions wrote big-endian data on a
+ * big-endian host: such a file has a number of entries which is larger
+ * than kMaxNumTessdataEntries when it is read, and is rejected.
  */
 static const int kMaxNumTessdataEntries = 1000;
 
@@ -131,9 +131,6 @@ public:
 
   ~TessdataManager() = default;
 
-  bool swap() const {
-    return swap_;
-  }
   bool is_loaded() const {
     return is_loaded_;
   }
@@ -244,8 +241,6 @@ private:
   FileReader reader_;
   // True if the file has been loaded.
   bool is_loaded_;
-  // True if the bytes need swapping.
-  bool swap_;
   // Contents of each element of the traineddata file.
   std::vector<char> entries_[TESSDATA_NUM_ENTRIES];
 };

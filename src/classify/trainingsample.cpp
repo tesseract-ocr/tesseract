@@ -48,48 +48,35 @@ TrainingSample::~TrainingSample() {
 // It is assumed these can all be reconstructed from what is saved.
 // Writes to the given file. Returns false in case of error.
 bool TrainingSample::Serialize(FILE *fp) const {
-  if (fwrite(&class_id_, sizeof(class_id_), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(&font_id_, sizeof(font_id_), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(&page_num_, sizeof(page_num_), 1, fp) != 1) {
+  if (!tesseract::Serialize(fp, &class_id_) || !tesseract::Serialize(fp, &font_id_) ||
+      !tesseract::Serialize(fp, &page_num_)) {
     return false;
   }
   if (!bounding_box_.Serialize(fp)) {
     return false;
   }
-  if (fwrite(&num_features_, sizeof(num_features_), 1, fp) != 1) {
+  if (!tesseract::Serialize(fp, &num_features_) ||
+      !tesseract::Serialize(fp, &num_micro_features_) ||
+      !tesseract::Serialize(fp, &outline_length_)) {
     return false;
   }
-  if (fwrite(&num_micro_features_, sizeof(num_micro_features_), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(&outline_length_, sizeof(outline_length_), 1, fp) != 1) {
-    return false;
-  }
+  // The members of an INT_FEATURE_STRUCT are single bytes.
   if (fwrite(features_, sizeof(*features_), num_features_, fp) != num_features_) {
     return false;
   }
-  if (fwrite(micro_features_, sizeof(*micro_features_), num_micro_features_, fp) !=
-      num_micro_features_) {
-    return false;
+  for (uint32_t i = 0; i < num_micro_features_; ++i) {
+    if (!tesseract::Serialize(fp, micro_features_[i].data(), micro_features_[i].size())) {
+      return false;
+    }
   }
-  if (fwrite(cn_feature_.data(), sizeof(cn_feature_[0]), kNumCNParams, fp) != kNumCNParams) {
-    return false;
-  }
-  if (fwrite(geo_feature_.data(), sizeof(geo_feature_[0]), GeoCount, fp) != GeoCount) {
-    return false;
-  }
-  return true;
+  return tesseract::Serialize(fp, cn_feature_.data(), kNumCNParams) &&
+         tesseract::Serialize(fp, geo_feature_.data(), GeoCount);
 }
 
 // Creates from the given file. Returns nullptr in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-TrainingSample *TrainingSample::DeSerializeCreate(bool swap, FILE *fp) {
+TrainingSample *TrainingSample::DeSerializeCreate(FILE *fp) {
   auto *sample = new TrainingSample;
-  if (sample->DeSerialize(swap, fp)) {
+  if (sample->DeSerialize(fp)) {
     return sample;
   }
   delete sample;
@@ -97,34 +84,18 @@ TrainingSample *TrainingSample::DeSerializeCreate(bool swap, FILE *fp) {
 }
 
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool TrainingSample::DeSerialize(bool swap, FILE *fp) {
-  if (fread(&class_id_, sizeof(class_id_), 1, fp) != 1) {
+bool TrainingSample::DeSerialize(FILE *fp) {
+  if (!tesseract::DeSerialize(fp, &class_id_) || !tesseract::DeSerialize(fp, &font_id_) ||
+      !tesseract::DeSerialize(fp, &page_num_)) {
     return false;
   }
-  if (fread(&font_id_, sizeof(font_id_), 1, fp) != 1) {
+  if (!bounding_box_.DeSerialize(fp)) {
     return false;
   }
-  if (fread(&page_num_, sizeof(page_num_), 1, fp) != 1) {
+  if (!tesseract::DeSerialize(fp, &num_features_) ||
+      !tesseract::DeSerialize(fp, &num_micro_features_) ||
+      !tesseract::DeSerialize(fp, &outline_length_)) {
     return false;
-  }
-  if (!bounding_box_.DeSerialize(swap, fp)) {
-    return false;
-  }
-  if (fread(&num_features_, sizeof(num_features_), 1, fp) != 1) {
-    return false;
-  }
-  if (fread(&num_micro_features_, sizeof(num_micro_features_), 1, fp) != 1) {
-    return false;
-  }
-  if (fread(&outline_length_, sizeof(outline_length_), 1, fp) != 1) {
-    return false;
-  }
-  if (swap) {
-    ReverseN(&class_id_, sizeof(class_id_));
-    ReverseN(&num_features_, sizeof(num_features_));
-    ReverseN(&num_micro_features_, sizeof(num_micro_features_));
-    ReverseN(&outline_length_, sizeof(outline_length_));
   }
   // Arbitrarily limit the number of elements to protect against bad data.
   if (num_features_ > UINT16_MAX) {
@@ -135,22 +106,19 @@ bool TrainingSample::DeSerialize(bool swap, FILE *fp) {
   }
   delete[] features_;
   features_ = new INT_FEATURE_STRUCT[num_features_];
+  // The members of an INT_FEATURE_STRUCT are single bytes.
   if (fread(features_, sizeof(*features_), num_features_, fp) != num_features_) {
     return false;
   }
   delete[] micro_features_;
   micro_features_ = new MicroFeature[num_micro_features_];
-  if (fread(micro_features_, sizeof(*micro_features_), num_micro_features_, fp) !=
-      num_micro_features_) {
-    return false;
+  for (uint32_t i = 0; i < num_micro_features_; ++i) {
+    if (!tesseract::DeSerialize(fp, micro_features_[i].data(), micro_features_[i].size())) {
+      return false;
+    }
   }
-  if (fread(cn_feature_.data(), sizeof(cn_feature_[0]), kNumCNParams, fp) != kNumCNParams) {
-    return false;
-  }
-  if (fread(geo_feature_.data(), sizeof(geo_feature_[0]), GeoCount, fp) != GeoCount) {
-    return false;
-  }
-  return true;
+  return tesseract::DeSerialize(fp, cn_feature_.data(), kNumCNParams) &&
+         tesseract::DeSerialize(fp, geo_feature_.data(), GeoCount);
 }
 
 // Saves the given features into a TrainingSample.

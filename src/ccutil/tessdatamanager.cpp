@@ -43,12 +43,12 @@
 
 namespace tesseract {
 
-TessdataManager::TessdataManager() : reader_(nullptr), is_loaded_(false), swap_(false) {
+TessdataManager::TessdataManager() : reader_(nullptr), is_loaded_(false) {
   SetVersionString(TESSERACT_VERSION_STR);
 }
 
 TessdataManager::TessdataManager(FileReader reader)
-    : reader_(reader), is_loaded_(false), swap_(false) {
+    : reader_(reader), is_loaded_(false) {
   SetVersionString(TESSERACT_VERSION_STR);
 }
 
@@ -247,12 +247,13 @@ bool TessdataManager::LoadMemBuffer(const char *name, const char *data, int size
   if (!fp.DeSerialize(&num_entries)) {
     return false;
   }
-  swap_ = num_entries > kMaxNumTessdataEntries;
-  fp.set_swap(swap_);
-  if (swap_) {
-    ReverseN(&num_entries, sizeof(num_entries));
-  }
   if (num_entries > kMaxNumTessdataEntries) {
+    // All data is little endian. Old versions wrote big-endian data on a
+    // big-endian host and converted such data when reading it.
+    ReverseN(&num_entries, sizeof(num_entries));
+    if (num_entries <= kMaxNumTessdataEntries) {
+      tprintf("Error: %s has big-endian data, which is no longer supported\n", name);
+    }
     return false;
   }
   // TODO: optimize (no init required).
@@ -379,7 +380,6 @@ bool TessdataManager::GetComponent(TessdataType type, TFile *fp) const {
     return false;
   }
   fp->Open(&entries_[type][0], entries_[type].size());
-  fp->set_swap(swap_);
   return true;
 }
 

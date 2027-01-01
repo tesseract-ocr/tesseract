@@ -43,13 +43,12 @@ protected:
 };
 
 // Distinguishes why a corrupted model was not produced, so a test can skip
-// only for an unsuitable fixture (absent, in a different byte order than the
-// host, or in a serialization layout that cannot be patched) and assert on a
+// only for an unsuitable fixture (absent, or in a serialization layout that
+// cannot be patched) and assert on a
 // genuine construction failure instead of silently hiding a regression in
 // the corruption logic.
 enum class FixtureResult {
   kMissing,          // no eng.traineddata, or no LSTM component in it
-  kForeignByteOrder, // the fixture is not in the host byte order
   kLegacyLayout,     // the LSTM component stores the unicharset inline
   kOk,               // the fixture was usable
   kFailed,           // a genuine construction failure
@@ -62,8 +61,6 @@ std::string SkipReason(FixtureResult result) {
     case FixtureResult::kMissing:
       return "eng.traineddata with an LSTM component not found in " +
              std::string(TESSDATA_DIR);
-    case FixtureResult::kForeignByteOrder:
-      return "eng.traineddata is not in the host byte order";
     case FixtureResult::kLegacyLayout:
       return "eng.traineddata stores the unicharset inline in the LSTM "
              "component";
@@ -77,16 +74,6 @@ FixtureResult OpenFixture(TessdataManager *mgr) {
   const std::string eng = std::string(TESSDATA_DIR) + "/eng.traineddata";
   if (!mgr->Init(eng.c_str()) || !mgr->IsLSTMAvailable()) {
     return FixtureResult::kMissing;
-  }
-  // TessdataManager detects a fixture stored in a different byte order than
-  // the host (the standard eng.traineddata is little-endian). Such a fixture
-  // cannot be patched and re-saved consistently: TFile::Open (used below to
-  // locate the field) resets the reader's swap flag, the raw byte patch
-  // below uses the host byte order, and SaveFile writes the traineddata
-  // header in the host byte order, so the result would be a file with mixed
-  // byte orders that Tesseract no longer loads.
-  if (mgr->swap()) {
-    return FixtureResult::kForeignByteOrder;
   }
   // The offset computation in MakePatchedTraineddata assumes that the
   // unicharset and the recoder are stored in their own components, i.e. that
@@ -156,8 +143,12 @@ FixtureResult MakePatchedTraineddata(const std::string &dir,
   if (null_off + 4 > comp.size()) {
     return FixtureResult::kFailed;
   }
+  // The serialized data is little endian.
   int32_t current_null_char;
   std::memcpy(&current_null_char, comp.data() + null_off, 4);
+  if (kHostIsBigEndian) {
+    ReverseN(&current_null_char, 4);
+  }
   // Sanity: the untouched model must carry a valid null_char. This confirms
   // the offset computation rather than corrupting an unrelated field.
   if (current_null_char < 0 || current_null_char >= no) {
@@ -165,6 +156,9 @@ FixtureResult MakePatchedTraineddata(const std::string &dir,
   }
   if (patched_null_char == current_null_char) {
     return FixtureResult::kFailed; // nothing to change
+  }
+  if (kHostIsBigEndian) {
+    ReverseN(&patched_null_char, 4);
   }
   std::memcpy(comp.data() + null_off, &patched_null_char, 4);
   mgr.OverwriteEntry(TESSDATA_LSTM, comp.data(), static_cast<int>(comp.size()));
