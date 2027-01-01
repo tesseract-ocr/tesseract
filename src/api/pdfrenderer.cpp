@@ -397,18 +397,21 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
   // complete, because a line with right-to-left text is written in visual
   // order.
   struct PdfWord {
-    double x, y;   // origin of the word's baseline
-    double length; // length of the word's baseline
-    int fontsize;
+    double x = 0, y = 0; // origin of the word's baseline
+    double length = 0;   // length of the word's baseline
+    int fontsize = 0;
     std::vector<char32> codes;   // in reading order
     std::vector<BidiType> types; // of the codes
-    bool space_after;            // the last code is the space after the word
+    bool space_after = false;    // the last code is the space after the word
     std::string text;            // UTF-16BE representation
-    int text_len;     // characters which take space, without the space after the word
-    bool has_text;    // characters other than the space after the word
-    bool rtl;         // right-to-left text or paragraph
-    bool space_first; // the space after the word comes first in visual order
-    tesseract::WritingDirection direction; // for the text matrix
+    // characters which take space, without the space after the word
+    int text_len = 0;
+    bool has_text = false; // characters other than the space after the word
+    bool rtl = false;      // right-to-left text or paragraph
+    // the space after the word comes first in visual order
+    bool space_first = false;
+    // for the text matrix
+    tesseract::WritingDirection direction = WRITING_DIRECTION_LEFT_TO_RIGHT;
   };
   std::vector<PdfWord> line;
   bool vertical_line = false;
