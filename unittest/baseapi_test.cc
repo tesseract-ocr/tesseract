@@ -111,6 +111,23 @@ TEST_F(TesseractTest, BasicTesseractTest) {
   }
 }
 
+// A short catchword below the final line must not be merged into the last word.
+TEST_F(TesseractTest, SeparatesCatchwordBelowLastLine) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  if (api.Init(TessdataPath().c_str(), "eng") != 0) {
+    GTEST_SKIP();
+  }
+  api.SetPageSegMode(tesseract::PSM_SINGLE_BLOCK);
+  const std::string image_path =
+      file::JoinPath(TESTING_DIR, "../../unittest/testdata/eng-catchword-gap3.png");
+  Image src_pix = pixRead(image_path.c_str());
+  ASSERT_TRUE(src_pix);
+  const std::string text = GetCleanedTextResult(&api, src_pix);
+  src_pix.destroy();
+  EXPECT_THAT(text, HasSubstr("should leave\nthe"));
+}
+
 // Tests the budget for the blob classifications of the legacy engine
 // (chop_max_classifications_pass).
 TEST_F(TesseractTest, ClassificationBudgetTest) {
