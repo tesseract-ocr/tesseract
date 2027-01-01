@@ -1498,6 +1498,7 @@ void PAGE_RES_IT::ReplaceCurrentWord(
   ASSERT_HOST(!wr_it.cycled_list());
   // Since we only have an estimate of the bounds between blobs, use the blob
   // x-middle as the determiner of where to put the blobs
+  const TBOX input_box = input_word->word->bounding_box();
   C_BLOB_IT src_b_it(input_word->word->cblob_list());
   src_b_it.sort(&C_BLOB::SortByXMiddle);
   C_BLOB_IT rej_b_it(input_word->word->rej_cblob_list());
@@ -1541,8 +1542,15 @@ void PAGE_RES_IT::ReplaceCurrentWord(
         rej_b_it.forward();
       }
       if (blob_box.null_box() && !fake_b_it.empty()) {
-        // Use the original box as a back-up.
-        blob_box = MoveAndClipBlob(&fake_b_it, &dest_it, clip_box);
+        // A backup character can span the full recognition line.
+        TBOX backup_clip = clip_box;
+        const int bottom = std::max(input_box.bottom(), clip_box.bottom());
+        const int top = std::min(input_box.top(), clip_box.top());
+        if (!input_box.null_box() && bottom < top) {
+          backup_clip.set_bottom(bottom);
+          backup_clip.set_top(top);
+        }
+        blob_box = MoveAndClipBlob(&fake_b_it, &dest_it, backup_clip);
       }
       box_word->InsertBox(i, blob_box);
     }
