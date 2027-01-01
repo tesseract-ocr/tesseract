@@ -394,27 +394,17 @@ public class SVWindow extends JFrame {
    * to be crap, there is nothing we can do about it.
    */
   public void drawText(int x, int y, String text) {
-    int unreadableCharAt = -1;
-    char[] chars = text.toCharArray();
     PText pt = new PText(text);
     pt.setTextPaint(currentPenColor);
     pt.setFont(currentFont);
 
-    // Check to see if every character can be displayed by the current font.
-    for (int i = 0; i < chars.length; i++) {
-      if (!currentFont.canDisplay(chars[i])) {
-        // Set to the first not displayable character.
-        unreadableCharAt = i;
-        break;
-      }
-    }
-
-    // Have to find some working font and use it for this text entry.
+    int unreadableCharAt = currentFont.canDisplayUpTo(text);
     if (unreadableCharAt != -1) {
+      int codePoint = text.codePointAt(unreadableCharAt);
       Font[] allfonts =
           GraphicsEnvironment.getLocalGraphicsEnvironment().getAllFonts();
       for (int j = 0; j < allfonts.length; j++) {
-        if (allfonts[j].canDisplay(chars[unreadableCharAt])) {
+        if (allfonts[j].canDisplay(codePoint)) {
           Font tempFont =
               new Font(allfonts[j].getFontName(), currentFont.getStyle(),
                   currentFont.getSize());
