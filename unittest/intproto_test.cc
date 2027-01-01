@@ -160,12 +160,18 @@ std::vector<char> MakeLegacyInttemp(int32_t version_id, uint32_t num_classes,
   return data;
 }
 
-// Writes a traineddata file with a minimal unicharset and the given
-// (corrupt) inttemp component to dir/eng.traineddata.
-bool WriteCorruptTraineddata(const std::string &dir, const std::vector<char> &inttemp) {
+// Writes a traineddata file with a minimal unicharset, the given (corrupt)
+// inttemp component and optionally a shape table to dir/eng.traineddata.
+bool WriteCorruptTraineddata(const std::string &dir,
+                             const std::vector<char> &inttemp,
+                             const std::vector<char> &shapetable = {}) {
   TessdataManager mgr;
   mgr.OverwriteEntry(TESSDATA_UNICHARSET, kMinUnicharset, sizeof(kMinUnicharset) - 1);
   mgr.OverwriteEntry(TESSDATA_INTTEMP, inttemp.data(), static_cast<int>(inttemp.size()));
+  if (!shapetable.empty()) {
+    mgr.OverwriteEntry(TESSDATA_SHAPE_TABLE, shapetable.data(),
+                       static_cast<int>(shapetable.size()));
+  }
   return mgr.SaveFile((dir + "/eng.traineddata").c_str(), nullptr);
 }
 
@@ -191,8 +197,9 @@ protected:
   }
   // Expects the legacy engine to reject the corrupted traineddata
   // gracefully (init failure) instead of corrupting memory.
-  void ExpectInitFails(const std::vector<char> &inttemp) {
-    ASSERT_TRUE(WriteCorruptTraineddata(dir_, inttemp));
+  void ExpectInitFails(const std::vector<char> &inttemp,
+                       const std::vector<char> &shapetable = {}) {
+    ASSERT_TRUE(WriteCorruptTraineddata(dir_, inttemp, shapetable));
     tesseract::TessBaseAPI api;
     EXPECT_EQ(api.Init(dir_.c_str(), "eng", tesseract::OEM_TESSERACT_ONLY), -1);
   }
@@ -286,6 +293,20 @@ TEST_F(IntprotoTest, AcceptsConfigsWithinFontSet) {
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 2)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(2, 0, 3)));
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(MAX_NUM_CONFIGS, 0, MAX_NUM_CONFIGS)));
+}
+
+// A shape table is a list of shapes, each with a byte which says whether the
+// shape is present. An absent shape is a null pointer in memory, which the
+// classifier cannot use, so a model with such a shape table is rejected.
+TEST_F(IntprotoTest, RejectsShapeTableWithAbsentShape) {
+  // A valid inttemp, so that the shape table is the only reason to fail.
+  const std::vector<char> inttemp = MakeInttempWithFontSet(0, 0, 0);
+  ASSERT_TRUE(ReadsInttemp(inttemp));
+  // One shape, which is absent.
+  ExpectInitFails(inttemp, {1, 0, 0, 0, 0});
+  // An absent shape after a shape without unichars.
+  ExpectInitFails(inttemp, {2, 0, 0, 0, /* present */ 1, /* sorted */ 0,
+                            /* no unichars */ 0, 0, 0, 0, /* absent */ 0});
 }
 
 // A class with NumConfigs > MAX_NUM_CONFIGS: the integer matcher uses it as

@@ -632,8 +632,6 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
         tprintf("Error loading shape table!\n");
         delete shape_table_;
         shape_table_ = nullptr;
-      } else {
-        shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
       }
     }
     // The ids in the font sets and the shape table are used as array indices
@@ -646,6 +644,11 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
       delete PreTrainedTemplates;
       PreTrainedTemplates = nullptr;
       return false;
+    }
+    if (shape_table_ != nullptr) {
+      // This uses all shapes, so it must come after the check: a corrupt
+      // model can mark a shape as absent.
+      shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
     }
 
     // Without a shape table the classes of inttemp are unichar ids, which
