@@ -242,6 +242,16 @@ TEST_F(TableRecognizerTest, RecognizeWhitespacedTableBasic) {
   EXPECT_FALSE(table.is_lined());
 }
 
+TEST_F(StructuredTableTest, SplitLinesDoNotFormCells) {
+  // Three segments of the same ruling still give only one boundary.
+  for (int i = 100; i < 400; i += 100) {
+    InsertHorizontalLine(i, i + 100, 200);
+    InsertVerticalLine(i, 100, 300);
+  }
+  table_->set_bounding_box(TBOX(50, 50, 450, 350));
+  EXPECT_FALSE(table_->FindLinedStructure());
+}
+
 TEST_F(StructuredTableTest, CountVerticalIntersectionsAll) {
   table_->set_bounding_box(TBOX(0, 0, 1000, 1000));
   InsertPartition(0, 0, 100, 10);

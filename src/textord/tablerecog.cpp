@@ -200,6 +200,11 @@ bool StructuredTable::FindLinedStructure() {
   last_y = std::unique(cell_y_.begin(), cell_y_.end());
   cell_y_.erase(last_y, cell_y_.end());
 
+  // Several segments can belong to the same ruling. We need two distinct
+  // boundaries on each axis before computing or verifying cells.
+  if (row_count() == 0 || column_count() == 0) {
+    return false;
+  }
   CalculateMargins();
   CalculateStats();
   is_lined_ = VerifyLinedTableCells();
