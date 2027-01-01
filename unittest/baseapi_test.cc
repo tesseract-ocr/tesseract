@@ -1059,6 +1059,34 @@ TEST_F(TesseractTest, ALTOEscapesFileName) {
   src_pix.destroy();
 }
 
+// Empty lines in a list of images are not names of images.
+TEST_F(TesseractTest, FileListWithEmptyLines) {
+  file::MakeTmpdir();
+  tesseract::TessBaseAPI api;
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    GTEST_SKIP();
+  }
+  const std::string page1 = TestDataNameToPath("HelloGoogle.tif");
+  const std::string page2 = TestDataNameToPath("phototest.tif");
+  const std::string output_base = file::JoinPath(FLAGS_test_tmpdir, "empty-lines");
+  const std::string list = output_base + ".list";
+  auto process_list = [&](const std::string &content) {
+    CHECK_OK(file::SetContents(list, content, file::Defaults()));
+    std::string text;
+    {
+      tesseract::TessTextRenderer renderer(output_base.c_str());
+      EXPECT_TRUE(api.ProcessPages(list.c_str(), nullptr, 0, &renderer));
+    }
+    CHECK_OK(file::GetContents(output_base + ".txt", &text, file::Defaults()));
+    return text;
+  };
+  const std::string expected = process_list(page1 + "\n" + page2 + "\n");
+  EXPECT_THAT(expected, HasSubstr("Google"));
+  EXPECT_THAT(expected, HasSubstr("quick brown dog"));
+  EXPECT_EQ(process_list("\n" + page1 + "\n\n" + page2 + "\n\n"), expected);
+  EXPECT_EQ(process_list(page1 + "\r\n\r\n" + page2 + "\r\n\r\n"), expected);
+}
+
 TEST_F(TesseractTest, PAGERendererEscapesExternalRefAndImageFilename) {
   file::MakeTmpdir();
   const std::string output_base = file::JoinPath(FLAGS_test_tmpdir, "page-escaped-input-name");
