@@ -3,6 +3,7 @@
 #include <tesseract/resultiterator.h>
 #include <memory>
 #include <string>
+#include <vector>
 #include "image.h"      // for Image
 #include "pageres.h"
 #include "scrollview.h"
@@ -989,6 +990,51 @@ TEST_F(ResultIteratorTest, NonNullConfidencesTest) {
     }
   } while (r_it->Next(tesseract::RIL_WORD));
   delete r_it;
+}
+
+// A ChoiceIterator owns its iterator over the blob choices, so each copy
+// needs its own. Copies are made for example by a vector which grows.
+TEST_F(ResultIteratorTest, ChoiceIteratorCopyTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("trainingitalline.tif");
+  api_.SetPageSegMode(tesseract::PSM_SINGLE_BLOCK);
+  ASSERT_EQ(api_.Recognize(nullptr), 0);
+  std::unique_ptr<ResultIterator> r_it(api_.GetIterator());
+  ASSERT_NE(r_it, nullptr);
+  // The vector has no reserved space, so it moves its elements several times.
+  std::vector<tesseract::ChoiceIterator> cache;
+  std::vector<std::string> texts;
+  std::vector<float> confidences;
+  do {
+    if (!r_it->Empty(tesseract::RIL_SYMBOL)) {
+      tesseract::ChoiceIterator c_it(*r_it);
+      const char *text = c_it.GetUTF8Text();
+      texts.emplace_back(text != nullptr ? text : "");
+      confidences.push_back(c_it.Confidence());
+      cache.push_back(c_it);
+    }
+  } while (cache.size() < 40 && r_it->Next(tesseract::RIL_SYMBOL));
+  ASSERT_GT(cache.size(), 8U);
+  // The originals are gone, the copies still give the same choices.
+  for (size_t i = 0; i < cache.size(); ++i) {
+    const char *text = cache[i].GetUTF8Text();
+    EXPECT_EQ(texts[i], text != nullptr ? text : "") << "symbol " << i;
+    EXPECT_EQ(confidences[i], cache[i].Confidence()) << "symbol " << i;
+  }
+  // A copy moves on without its original, and an assignment replaces what
+  // the target had.
+  tesseract::ChoiceIterator target(cache[1]);
+  target = cache[0];
+  tesseract::ChoiceIterator &same = target;
+  target = same;
+  const char *text = target.GetUTF8Text();
+  EXPECT_EQ(texts[0], text != nullptr ? text : "");
+  EXPECT_EQ(confidences[0], target.Confidence());
+  while (target.Next()) {
+  }
+  text = cache[0].GetUTF8Text();
+  EXPECT_EQ(texts[0], text != nullptr ? text : "");
+  EXPECT_EQ(confidences[0], cache[0].Confidence());
 }
 
 } // namespace tesseract

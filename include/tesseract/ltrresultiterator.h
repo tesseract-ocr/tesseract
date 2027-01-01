@@ -187,6 +187,9 @@ public:
   // interest. The ChoiceIterator allows a one-shot iteration over the
   // choices for this symbol and after that it is useless.
   explicit ChoiceIterator(const LTRResultIterator &result_it);
+  // A copy iterates on its own from the current choice of the original.
+  ChoiceIterator(const ChoiceIterator &other);
+  ChoiceIterator &operator=(const ChoiceIterator &other);
   ~ChoiceIterator();
 
   // Moves to the next choice for the symbol and returns false if there
