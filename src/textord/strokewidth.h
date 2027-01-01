@@ -57,6 +57,10 @@ const int kMinSmallWordBlobs = 3;
 
 class StrokeWidth : public BlobGrid {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  StrokeWidth(const StrokeWidth &) = delete;
+  StrokeWidth &operator=(const StrokeWidth &) = delete;
+
   StrokeWidth(int gridsize, const ICOORD &bleft, const ICOORD &tright);
   ~StrokeWidth() override;
 

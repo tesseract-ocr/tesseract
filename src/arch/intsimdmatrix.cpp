@@ -54,7 +54,7 @@ void IntSimdMatrix::Init(const GENERIC_2D_ARRAY<int8_t> &w, std::vector<int8_t> 
             if (output + j < num_out && input + i < num_in) {
               weight = w(output + j, input + i);
             }
-            shaped_w[shaped_index++] = weight;
+            shaped_w[shaped_index++] = static_cast<int8_t>(weight ^ weight_xor_);
           }
         }
       }

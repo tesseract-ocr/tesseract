@@ -61,6 +61,10 @@ bool Serialize(FILE *fp, const T *data, size_t n = 1) {
 // Allows for portable file input from memory and from foreign file systems.
 class TESS_API TFile {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  TFile(const TFile &) = delete;
+  TFile &operator=(const TFile &) = delete;
+
   TFile();
   ~TFile();
 

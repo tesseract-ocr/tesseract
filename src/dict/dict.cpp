@@ -699,10 +699,8 @@ void Dict::add_document_word(const WERD_CHOICE &best_choice) {
     std::string filename(getCCUtil()->imagefile);
     filename += ".doc";
     FILE *doc_word_file = fopen(filename.c_str(), "a");
-    if (doc_word_file == nullptr) {
-      tprintf("Error: Could not open file %s\n", filename.c_str());
-      ASSERT_HOST(doc_word_file);
-    }
+    ASSERT_HOST_MSG(doc_word_file != nullptr, "Error: Could not open file %s\n",
+                    filename.c_str());
     fprintf(doc_word_file, "%s\n", best_choice.debug_string().c_str());
     fclose(doc_word_file);
   }

@@ -50,6 +50,10 @@ enum TrainingFlags {
 // Note that a sub-class, LSTMTrainer is used for training.
 class TESS_API LSTMRecognizer {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  LSTMRecognizer(const LSTMRecognizer &) = delete;
+  LSTMRecognizer &operator=(const LSTMRecognizer &) = delete;
+
   LSTMRecognizer();
   LSTMRecognizer(const std::string &language_data_path_prefix);
   ~LSTMRecognizer();

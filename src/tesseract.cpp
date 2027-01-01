@@ -104,9 +104,12 @@ static void PrintVersionInfo() {
   printf(" %s\n", versionStrP);
   lept_free(versionStrP);
 
+  // Leptonica returns a null pointer if it was built without image libraries.
   versionStrP = getImagelibVersions();
-  printf("  %s\n", versionStrP);
-  lept_free(versionStrP);
+  if (versionStrP != nullptr) {
+    printf("  %s\n", versionStrP);
+    lept_free(versionStrP);
+  }
 
 #if defined(HAVE_NEON) || defined(__aarch64__)
   if (tesseract::SIMDDetect::IsNEONAvailable())
@@ -114,6 +117,9 @@ static void PrintVersionInfo() {
 #elif defined(HAVE_RVV)
   if (tesseract::SIMDDetect::IsRVVAvailable())
     printf(" Found RVV\n");
+#elif defined(HAVE_VSX)
+  if (tesseract::SIMDDetect::IsVSXAvailable())
+    printf(" Found VSX\n");
 #else
   if (tesseract::SIMDDetect::IsAVX512BWAvailable()) {
     printf(" Found AVX512BW\n");

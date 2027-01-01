@@ -111,6 +111,11 @@ struct TESS_API IntSimdMatrix {
   int num_inputs_per_group_;
   // Number of groups of inputs to be broadcast.
   // num_input_groups_ = num_inputs_per_register_ / num_inputs_per_group_
+  // Init() combines each weight of the reshaped matrix, except the biases,
+  // with this value by exclusive or. The value -128 adds 128 to the weights,
+  // which makes them unsigned bytes for a function which multiplies unsigned
+  // by signed bytes (VSX). The default leaves the weights as they are.
+  int8_t weight_xor_ = 0;
 
   static const IntSimdMatrix *intSimdMatrix;
   // Only available with NEON.
@@ -120,6 +125,8 @@ struct TESS_API IntSimdMatrix {
   static const IntSimdMatrix intSimdMatrixNEONDotProd;
   // Only available with RVV.
   static const IntSimdMatrix intSimdMatrixRVV;
+  // Only available with VSX (POWER).
+  static const IntSimdMatrix intSimdMatrixVSX;
   // Only available with AVX2 / AVX / FMA / SSE.
   static const IntSimdMatrix intSimdMatrixAVX2;
   static const IntSimdMatrix intSimdMatrixSSE;

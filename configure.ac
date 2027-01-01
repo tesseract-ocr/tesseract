@@ -137,6 +137,7 @@ AM_CONDITIONAL([HAVE_FMA], false)
 AM_CONDITIONAL([HAVE_SSE4_1], false)
 AM_CONDITIONAL([HAVE_NEON], false)
 AM_CONDITIONAL([HAVE_RVV], false)
+AM_CONDITIONAL([HAVE_VSX], false)
 
 case "${host_cpu}" in
 
@@ -214,6 +215,27 @@ case "${host_cpu}" in
     if $rvv; then
       AC_DEFINE([HAVE_RVV], [1], [Enable RVV instructions])
       check_for_rvv=1
+    fi
+    ;;
+
+  powerpc64*)
+
+    # All 64 bit little endian POWER CPUs have VSX, and the compilers use it
+    # without special flags. Big endian needs a CPU option like -mcpu=power7.
+    AC_MSG_CHECKING([whether the compiler builds code for VSX])
+    AC_COMPILE_IFELSE([AC_LANG_PROGRAM([[
+#include <altivec.h>
+#if !defined(__VSX__)
+#error no VSX
+#endif
+      ]], [[
+        __vector signed int sum = vec_splats(0);
+        sum = vec_msum(vec_splats((signed char)1), vec_splats((unsigned char)1), sum);
+      ]])], [vsx=true], [vsx=false])
+    AC_MSG_RESULT([$vsx])
+    AM_CONDITIONAL([HAVE_VSX], [$vsx])
+    if $vsx; then
+      AC_DEFINE([HAVE_VSX], [1], [Enable VSX instructions])
     fi
     ;;
 

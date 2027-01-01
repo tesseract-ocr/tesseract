@@ -40,6 +40,10 @@ struct UnicharAndFonts;
 // metrics.
 class TrainingSampleSet {
 public:
+  // The class owns memory or other resources and cannot be copied.
+  TrainingSampleSet(const TrainingSampleSet &) = delete;
+  TrainingSampleSet &operator=(const TrainingSampleSet &) = delete;
+
   explicit TrainingSampleSet(const FontInfoTable &fontinfo_table);
   ~TrainingSampleSet();
 

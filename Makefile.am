@@ -132,6 +132,7 @@ libtesseract_la_LDFLAGS += -version-info $(GENERIC_LIBRARY_VERSION)
 
 # Rules for src/api.
 
+noinst_HEADERS += src/api/pdf_bidi.h
 noinst_HEADERS += src/api/pdf_ttf.h
 
 libtesseract_la_SOURCES += src/api/baseapi.cpp
@@ -238,6 +239,18 @@ libtesseract_rvv_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
 libtesseract_rvv_la_SOURCES = src/arch/intsimdmatrixrvv.cpp
 libtesseract_la_LIBADD += libtesseract_rvv.la
 noinst_LTLIBRARIES += libtesseract_rvv.la
+endif
+
+if HAVE_VSX
+libtesseract_vsx_la_CXXFLAGS = -O3
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/ccutil
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/arch
+libtesseract_vsx_la_CXXFLAGS += -I$(top_srcdir)/src/lstm
+libtesseract_vsx_la_SOURCES = src/arch/intsimdmatrixvsx.cpp
+libtesseract_vsx_la_SOURCES += src/arch/dotproductvsx.cpp
+libtesseract_vsx_la_SOURCES += src/arch/functionsvsx.cpp
+libtesseract_la_LIBADD += libtesseract_vsx.la
+noinst_LTLIBRARIES += libtesseract_vsx.la
 endif
 
 libtesseract_la_SOURCES += src/arch/intsimdmatrix.cpp

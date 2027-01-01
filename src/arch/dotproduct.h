@@ -63,6 +63,23 @@ void AdamUpdateNEON(int n, const float *sum, const float *sqsum, float epsilon,
                     float *w);
 #endif
 
+// Uses VSX (POWER).
+TFloat DotProductVSX(const TFloat *u, const TFloat *v, int n);
+
+#if defined(FAST_FLOAT)
+// Computes v[i] = w[i] . u for num_rows rows of w with n used elements each.
+// Row i of w starts at w + i * w_stride.
+void RowDotProductsVSX(const float *w, int w_stride, int num_rows,
+                       const float *u, int n, float *v);
+
+// Non-linearity functions and conversion to int8_t for n values with VSX
+// (src/arch/functionsvsx.cpp), see TanhVector, LogisticVector and
+// FloatToInt8Vector in simddetect.h.
+void TanhVectorVSX(int n, const float *in, float *out);
+void LogisticVectorVSX(int n, const float *in, float *out);
+void FloatToInt8VectorVSX(int n, const float *in, int8_t *out);
+#endif
+
 #if defined(FAST_FLOAT)
 // The same functions for x86 with FMA (and AVX) and with AVX512F.
 void RowDotProductsFMA(const float *w, int w_stride, int num_rows,

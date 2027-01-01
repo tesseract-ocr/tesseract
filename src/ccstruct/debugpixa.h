@@ -12,11 +12,6 @@ public:
   // TODO(rays) add another constructor with size control.
   DebugPixa() {
     pixa_ = pixaCreate(0);
-#ifdef TESSERACT_DISABLE_DEBUG_FONTS
-    fonts_ = nullptr;
-#else
-    fonts_ = bmfCreate(nullptr, 14);
-#endif
   }
   // If the filename_ has been set and there are any debug images, they are
   // written to the set filename_.
@@ -30,6 +25,13 @@ public:
   void AddPix(const Image pix, const char *caption) {
     int depth = pixGetDepth(pix);
     int color = depth < 8 ? 1 : (depth > 8 ? 0x00ff0000 : 0x80);
+#ifndef TESSERACT_DISABLE_DEBUG_FONTS
+    // The fonts are only made when they are needed. Leptonica needs TIFF
+    // support for them and reports errors if it was built without it.
+    if (fonts_ == nullptr) {
+      fonts_ = bmfCreate(nullptr, 14);
+    }
+#endif
     Image pix_debug =
         pixAddSingleTextblock(pix, fonts_, caption, color, L_ADD_BELOW, nullptr);
     pixaAddPix(pixa_, pix_debug, L_INSERT);
@@ -48,7 +50,7 @@ private:
   // The collection of images to put in the PDF.
   Pixa *pixa_;
   // The fonts used to draw text captions.
-  L_Bmf *fonts_;
+  L_Bmf *fonts_ = nullptr;
 };
 
 } // namespace tesseract

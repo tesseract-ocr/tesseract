@@ -755,10 +755,7 @@ const ImageData *DocumentCache::GetPageSequential(int serial) {
     // Use the pages in the first doc as the number of pages in each doc.
     documents_[0]->GetPage(0);
     num_pages_per_doc_ = documents_[0]->NumPages();
-    if (num_pages_per_doc_ == 0) {
-      tprintf("First document cannot be empty!!\n");
-      ASSERT_HOST(num_pages_per_doc_ > 0);
-    }
+    ASSERT_HOST_MSG(num_pages_per_doc_ > 0, "First document cannot be empty!!\n");
     // Get rid of zero now if we don't need it.
     if (serial / num_pages_per_doc_ % num_docs > 0) {
       documents_[0]->UnCache();
