@@ -659,17 +659,22 @@ bool GenericVector<T>::read(TFile *f, const std::function<bool(TFile *, T *)> &c
   if (reserved < 0 || static_cast<uint32_t>(reserved) > limit) {
     return false;
   }
-  reserve(reserved);
   int32_t used;
   if (f->FReadEndian(&used, sizeof(used), 1) != 1) {
     return false;
   }
   // used is an independent file field; without this check the reads below
-  // (and the calls of the clear callback) land past the end of the buffer
-  // sized from reserved.
+  // (and the calls of the clear callback) land past the end of the buffer.
   if (used < 0 || used > reserved) {
     return false;
   }
+  // Only the used elements are in the file, so allocate just those, and only
+  // if the bytes which remain can hold them: each element takes at least one
+  // byte with a callback and sizeof(T) bytes without.
+  if (static_cast<uint32_t>(used) > f->RemainingBytes() / (cb != nullptr ? 1 : sizeof(T))) {
+    return false;
+  }
+  reserve(used);
   // A vector can be read in several passes over the same elements. Release
   // those which are dropped because this pass has fewer elements.
   if (clear_cb_ != nullptr) {
@@ -755,7 +760,7 @@ bool GenericVector<T>::DeSerialize(TFile *fp) {
   // Arbitrarily limit the number of elements to protect against bad data.
   const uint32_t limit = 50000000;
   assert(reserved <= limit);
-  if (reserved > limit) {
+  if (reserved > limit || reserved > fp->RemainingBytes() / sizeof(T)) {
     return false;
   }
   reserve(reserved);
@@ -788,6 +793,10 @@ template <typename T>
 bool GenericVector<T>::DeSerializeClasses(TFile *fp) {
   int32_t reserved;
   if (fp->FReadEndian(&reserved, sizeof(reserved), 1) != 1) {
+    return false;
+  }
+  // Each element takes at least one byte of the data which remains.
+  if (reserved < 0 || static_cast<uint32_t>(reserved) > fp->RemainingBytes()) {
     return false;
   }
   T empty;

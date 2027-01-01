@@ -47,6 +47,8 @@
 #include <algorithm>
 #include <cinttypes>  // for PRId64
 #include <cstdint>    // for INT16_MAX, int64_t, int8_t
+#include <functional> // for std::less
+#include <unordered_map>
 
 namespace tesseract {
 
@@ -1034,24 +1036,38 @@ TBOX TBLOB::bounding_box() const {
 // Finds and deletes any duplicate outlines in this blob, without deleting
 // their EDGEPTs.
 void TBLOB::EliminateDuplicateOutlines() {
-  for (TESSLINE *outline = outlines; outline != nullptr; outline = outline->next) {
-    TESSLINE *last_outline = outline;
-    for (TESSLINE *other_outline = outline->next; other_outline != nullptr;
-         last_outline = other_outline, other_outline = other_outline->next) {
-      // Note: The same bounding box is not sufficient to detect duplicate
-      // outlines: different outline cycles can have identical bounding boxes
-      // (this happens when thin outlines are split into small pieces), and
-      // the EDGEPTs of different cycles must not be confused. Only outlines
-      // walking the same cycle share their EDGEPTs and may be eliminated.
-      if (outline->SameBox(*other_outline) && outline->SameOutlineCycle(*other_outline)) {
-        last_outline->next = other_outline->next;
-        // This doesn't leak - the outlines share the EDGEPTs.
-        other_outline->loop = nullptr;
-        delete other_outline;
-        other_outline = last_outline;
-        // If it is part of a cut, then it can't be a hole any more.
-        outline->is_hole = false;
+  // Note: The same bounding box is not sufficient to detect duplicate
+  // outlines: different outline cycles can have identical bounding boxes
+  // (this happens when thin outlines are split into small pieces), and
+  // the EDGEPTs of different cycles must not be confused. Only outlines
+  // walking the same cycle share their EDGEPTs and may be eliminated.
+  // All outlines walking the same cycle find the same lowest EDGEPT address
+  // in it, so that address identifies the cycle and is the key to look up
+  // the outline kept for it. This finds the duplicates in a single pass over
+  // the outlines: comparing every outline with every other one is quadratic
+  // in their number, and a blob made from noise can have tens of thousands.
+  std::unordered_map<const EDGEPT *, TESSLINE *> kept_outlines;
+  TESSLINE *last_outline = nullptr;
+  for (TESSLINE *outline = outlines; outline != nullptr;
+       last_outline = outline, outline = outline->next) {
+    if (outline->loop == nullptr) {
+      continue;
+    }
+    const EDGEPT *cycle_key = outline->loop;
+    for (const EDGEPT *pt = outline->loop->next; pt != outline->loop; pt = pt->next) {
+      if (std::less<const EDGEPT *>()(pt, cycle_key)) {
+        cycle_key = pt;
       }
+    }
+    auto result = kept_outlines.emplace(cycle_key, outline);
+    if (!result.second) {
+      last_outline->next = outline->next;
+      // This doesn't leak - the outlines share the EDGEPTs.
+      outline->loop = nullptr;
+      delete outline;
+      outline = last_outline;
+      // If it is part of a cut, then it can't be a hole any more.
+      result.first->second->is_hole = false;
     }
   }
 }

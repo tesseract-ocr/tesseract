@@ -51,6 +51,7 @@ static const char *gt_text[] = {"Hello Google", "\x74\x69\xe1\xba\xbf\x6e\x67",
 class FriendlyTessBaseAPI : public tesseract::TessBaseAPI {
   FRIEND_TEST(TesseractTest, LSTMGeometryTest);
   FRIEND_TEST(TesseractTest, NoWordWithoutSymbolsAfterCancel);
+  FRIEND_TEST(TesseractTest, OutputOfWordsWithoutResult);
 
 public:
   int FindLines() {
@@ -833,6 +834,22 @@ TEST_F(TesseractTest, TrainLineRecognizerWithoutModel) {
   pix.destroy();
 }
 
+// Tests that the engine left behind by a failed Init is not taken for the
+// result of the last valid initialization (or of a retry) by the next Init.
+TEST_F(TesseractTest, InitAfterFailedInitStartsAgain) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  tesseract::TessBaseAPI api;
+  std::vector<std::string> loaded_langs;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_lang"));
+  EXPECT_EQ(-1, api.Init(TessdataPath().c_str(), "no_such_lang"));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  api.GetLoadedLanguagesAsVector(&loaded_langs);
+  ASSERT_EQ(1u, loaded_langs.size());
+  EXPECT_EQ("eng", loaded_langs[0]);
+  EXPECT_STREQ("eng", api.GetInitLanguagesAsString());
+}
+
 // Tests if two instances of Tesseract/LSTM can co-exist in the same thread.
 // NOTE: This is not an exhaustive test and current support for multiple
 // instances in Tesseract is fragile. This test is intended largely as a means
@@ -1299,6 +1316,55 @@ TEST_F(TesseractTest, NoWordWithoutSymbolsAfterCancel) {
     EXPECT_NE(page_str.find("<TextLine "), std::string::npos);
     EXPECT_EQ(page_str.find("<Coords points=\"0,0"), std::string::npos) << page_str;
   }
+}
+
+// The modes for the training don't remove the words without result, so all
+// functions which return the result must accept them.
+TEST_F(TesseractTest, OutputOfWordsWithoutResult) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  FriendlyTessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  Image src_pix = pixRead(TestDataNameToPath("phototest.tif").c_str());
+  ASSERT_TRUE(src_pix) << "Could not read phototest.tif";
+  api.SetImage(src_pix);
+  src_pix.destroy();
+  ASSERT_EQ(0, api.Recognize(nullptr));
+
+  // The first word has no choice, and the second one has an empty choice.
+  PAGE_RES_IT page_res_it(api.page_res_);
+  WERD_RES *word = page_res_it.word();
+  ASSERT_NE(word, nullptr);
+  word->ClearWordChoices();
+  word = page_res_it.forward();
+  ASSERT_NE(word, nullptr);
+  word->ClearWordChoices();
+  auto *choice = new WERD_CHOICE(word->uch_set);
+  word->LogNewRawChoice(choice);
+  word->LogNewCookedChoice(1, false, choice);
+  delete word->box_word;
+  word->box_word = nullptr;
+
+  using Text = std::unique_ptr<const char[]>;
+  EXPECT_THAT(Text(api.GetUTF8Text()).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetTSVText(0)).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetHOCRText(0)).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetAltoText(0)).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetPAGEText(0)).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetWordStrBoxText(0)).get(), HasSubstr("quick"));
+  EXPECT_THAT(Text(api.GetUNLVText()).get(), HasSubstr("quick"));
+  EXPECT_TRUE(Text(api.GetBoxText(0)) != nullptr);
+  EXPECT_TRUE(Text(api.GetLSTMBoxText(0)) != nullptr);
+  const std::unique_ptr<const int[]> confidences(api.AllWordConfidences());
+  ASSERT_TRUE(confidences != nullptr);
+  EXPECT_EQ(0, confidences[0]);
+  EXPECT_GT(api.MeanTextConf(), 0);
+
+  const std::unique_ptr<ResultIterator> it(api.GetIterator());
+  for (int i = 0; i < 2; ++i) {
+    EXPECT_EQ(0.0f, it->Confidence(RIL_SYMBOL));
+    it->Next(RIL_WORD);
+  }
+  EXPECT_GT(it->Confidence(RIL_SYMBOL), 0.0f);
 }
 
 // The hOCR lang attribute carries the name the model was loaded under, which

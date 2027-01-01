@@ -103,6 +103,28 @@ void FullyConnected::ConvertToInt() {
   weights_.ConvertToInt();
 }
 
+// Checks the type of the input data and sets the type of the output data.
+// See network.h for details.
+bool FullyConnected::CheckIntMode(bool *int_mode) const {
+  const bool int_weights = weights_.is_int_mode();
+  if (*int_mode && !int_weights) {
+    // There are no int weights for the int8_t input.
+    return false;
+  }
+  if (type_ == NT_SOFTMAX) {
+    if (int_weights && !*int_mode) {
+      // Forward makes no float copy of the int weights for a softmax.
+      return false;
+    }
+    // Softmax output is always float (see Forward).
+    *int_mode = false;
+  } else {
+    // Int weights give int8_t output, also for a float input (see Forward).
+    *int_mode = int_weights;
+  }
+  return true;
+}
+
 // Provides debug output on the weights.
 void FullyConnected::DebugWeights() {
   weights_.Debug2D(name_.c_str());

@@ -18,7 +18,8 @@
 
 #include <tesseract/baseapi.h>
 
-#include "network.h"        // for NetworkType
+#include "network.h"        // for Network, NetworkType
+#include "serialis.h"       // for TFile
 #include "tessdatamanager.h" // for TessdataManager, TESSDATA_LSTM
 #include "util/tempdir.h"    // for CreateTempDir, RemoveTempDir
 
@@ -72,19 +73,20 @@ private:
 // Serialized network header as written by Network::Serialize:
 //   int8 type, int8 training, int8 needs_to_backprop, int32 network_flags,
 //   int32 ni, int32 no, int32 num_weights, string name.
-void AppendNetworkHeader(ByteWriter *w, NetworkType type, int no = 0) {
+void AppendNetworkHeader(ByteWriter *w, NetworkType type, int ni = 0, int no = 0) {
   w->PutU8(static_cast<uint32_t>(type));
   w->PutU8(0); // training: TS_DISABLED
   w->PutU8(0); // needs_to_backprop
   w->PutU32(0); // network_flags
-  w->PutU32(0); // ni
+  w->PutU32(static_cast<uint32_t>(ni)); // ni
   w->PutU32(static_cast<uint32_t>(no)); // no (0 for corrupt fixtures, wide enough where the null-char and recoder-range checks must pass)
   w->PutU32(0); // num_weights
   w->PutString(""); // name
 }
 
 // A minimal valid NT_INPUT network (header plus a 1x1x1x3 shape).
-// An Input layer has as many outputs as its shape has depth.
+// An Input layer has as many outputs as its shape has depth, and as many
+// inputs as its height, or as its depth if the height is 1.
 // It has three outputs, matching what a real pass-through model with the
 // two-unichar, no-special-codes fixture unicharset would have (the
 // pass-through recoder codes unichars 0..1 plus one extra, so
@@ -95,7 +97,7 @@ void AppendNetworkHeader(ByteWriter *w, NetworkType type, int no = 0) {
 // Tolerates* test; the Rejects* fixtures are dropped on the empty-stack
 // check before either field is read.
 void AppendInputNetwork(ByteWriter *w) {
-  AppendNetworkHeader(w, NT_INPUT, /*no=*/3);
+  AppendNetworkHeader(w, NT_INPUT, /*ni=*/3, /*no=*/3);
   w->PutS32(1); // batch
   w->PutS32(1); // height
   w->PutS32(1); // width
@@ -103,16 +105,61 @@ void AppendInputNetwork(ByteWriter *w) {
   w->PutS32(0); // loss type
 }
 
+// A valid NT_MAXPOOL network with three inputs and outputs and the given
+// scale factors, as written by Reconfig::Serialize.
+void AppendMaxpoolNetwork(ByteWriter *w, int x_scale = 1, int y_scale = 1) {
+  w->PutU8(static_cast<uint32_t>(NT_MAXPOOL));
+  w->PutU8(0); // training: TS_DISABLED
+  w->PutU8(0); // needs_to_backprop
+  w->PutU32(0); // network_flags
+  w->PutU32(3); // ni
+  w->PutU32(3); // no
+  w->PutU32(0); // num_weights
+  w->PutString(""); // name
+  w->PutS32(x_scale);
+  w->PutS32(y_scale);
+}
+
+// Builds a serialized parallel network of the given type holding two
+// NT_MAXPOOL networks with the given scale factors.
+std::vector<char> MakeParallelMaxpools(NetworkType type, int x_scale1, int y_scale1,
+                                       int x_scale2, int y_scale2) {
+  ByteWriter w;
+  AppendNetworkHeader(&w, type);
+  w.PutU32(2); // stack size
+  AppendMaxpoolNetwork(&w, x_scale1, y_scale1);
+  AppendMaxpoolNetwork(&w, x_scale2, y_scale2);
+  return w.data();
+}
+
 // Builds a serialized top-level network: a plumbing layer of the given
-// type with the given (corrupt) stack size of NT_INPUT children.
-std::vector<char> MakePlumbingNetwork(NetworkType type, uint32_t stack_size) {
+// type with the given (corrupt) stack size of children of the type
+// child_type, which is NT_INPUT or NT_MAXPOOL.
+std::vector<char> MakePlumbingNetwork(NetworkType type, uint32_t stack_size,
+                                      NetworkType child_type = NT_INPUT) {
   ByteWriter w;
   AppendNetworkHeader(&w, type);
   w.PutU32(stack_size); // Plumbing::DeSerialize reads this as uint32
   for (uint32_t i = 0; i < stack_size; ++i) {
-    AppendInputNetwork(&w);
+    if (child_type == NT_INPUT) {
+      AppendInputNetwork(&w);
+    } else {
+      AppendMaxpoolNetwork(&w);
+    }
   }
   return w.data();
+}
+
+// Returns true if Network::CreateFromFile accepts the serialized network.
+bool LoadsNetwork(const std::vector<char> &network) {
+  TFile fp;
+  if (!fp.Open(network.data(), network.size())) {
+    return false;
+  }
+  Network *net = Network::CreateFromFile(&fp);
+  bool loaded = net != nullptr;
+  delete net;
+  return loaded;
 }
 
 // Builds a serialized top-level NT_INPUT network.
@@ -189,6 +236,70 @@ TEST_F(PlumbingTest, RejectsEmptyReversedStack) {
 // networks, so such a model can never work.
 TEST_F(PlumbingTest, RejectsSingleNetworkSeries) {
   ExpectInitFails(MakeLstmComponent(MakePlumbingNetwork(NT_SERIES, 1), kMinUnicharset));
+}
+
+// A Reversed with more than one network: Reversed::Forward only runs
+// stack_[0], so the output would have fewer features than NumOutputs()
+// promises to the next layer, which then reads past the end of it.
+TEST_F(PlumbingTest, RejectsReversedWithTwoNetworks) {
+  for (auto type : {NT_XREVERSED, NT_YREVERSED, NT_XYTRANSPOSE}) {
+    EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(type, 1, NT_MAXPOOL)));
+    EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(type, 2, NT_MAXPOOL)));
+  }
+  // A Parallel runs all of its networks, so two are fine there.
+  EXPECT_TRUE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2, NT_MAXPOOL)));
+}
+
+// Parallel networks whose outputs differ in size: Parallel::Forward would
+// abort when packing them into a single output.
+TEST_F(PlumbingTest, RejectsParallelWithDifferentOutputSizes) {
+  for (NetworkType type : {NT_PARALLEL, NT_REPLICATED, NT_PAR_RL_LSTM, NT_PAR_2D_LSTM}) {
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 2, 1)));
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 1, 2)));
+    // Scale factors that differ only on a large enough input.
+    EXPECT_FALSE(LoadsNetwork(MakeParallelMaxpools(type, 20000, 1, 30000, 1)));
+    // The same networks are fine when their outputs have the same size.
+    EXPECT_TRUE(LoadsNetwork(MakeParallelMaxpools(type, 1, 1, 1, 1)));
+    EXPECT_TRUE(LoadsNetwork(MakeParallelMaxpools(type, 2, 3, 2, 3)));
+  }
+}
+
+// An Input network passes its data on unchanged, but its ni and no describe
+// the image, so the layers next to it would read or write out of bounds if
+// it is not the first network of a Series.
+TEST_F(PlumbingTest, RejectsInputWhichIsNotFirst) {
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_SERIES, 2)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 1)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_PARALLEL, 2)));
+  EXPECT_FALSE(LoadsNetwork(MakePlumbingNetwork(NT_XREVERSED, 1)));
+  // Series(Input, Maxpool) loads at the top level and as the first network
+  // of a Series, but not as the second one, even if its number of inputs
+  // matches the outputs of the network before it.
+  ByteWriter inner;
+  AppendNetworkHeader(&inner, NT_SERIES);
+  inner.PutU32(2);
+  AppendInputNetwork(&inner);
+  AppendMaxpoolNetwork(&inner);
+  EXPECT_TRUE(LoadsNetwork(inner.data()));
+  ByteWriter first;
+  AppendNetworkHeader(&first, NT_SERIES);
+  first.PutU32(2);
+  first.PutBytes(inner.data());
+  AppendMaxpoolNetwork(&first);
+  EXPECT_TRUE(LoadsNetwork(first.data()));
+  ByteWriter second;
+  AppendNetworkHeader(&second, NT_SERIES);
+  second.PutU32(2);
+  AppendMaxpoolNetwork(&second);
+  second.PutBytes(inner.data());
+  EXPECT_FALSE(LoadsNetwork(second.data()));
+  // The same Series with a Maxpool in the place of the Input loads.
+  ByteWriter control;
+  AppendNetworkHeader(&control, NT_SERIES);
+  control.PutU32(2);
+  AppendMaxpoolNetwork(&control);
+  control.PutBytes(MakePlumbingNetwork(NT_SERIES, 2, NT_MAXPOOL));
+  EXPECT_TRUE(LoadsNetwork(control.data()));
 }
 
 // A valid network but a unicharset without the special codes, as in

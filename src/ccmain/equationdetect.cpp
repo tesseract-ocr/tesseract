@@ -100,7 +100,8 @@ EquationDetect::EquationDetect(const char *equ_datapath, const char *equ_name) {
   resolution_ = 0;
   page_count_ = 0;
 
-  if (equ_tesseract_.init_tesseract(equ_datapath, equ_name, OEM_TESSERACT_ONLY)) {
+  equ_loaded_ = equ_tesseract_.init_tesseract(equ_datapath, equ_name, OEM_TESSERACT_ONLY) == 0;
+  if (!equ_loaded_) {
     tprintf(
         "Warning: equation region detection requested,"
         " but %s failed to load from %s\n",
@@ -343,6 +344,10 @@ void EquationDetect::IdentifyBlobsToSkip(ColPartition *part) {
 int EquationDetect::FindEquationParts(ColPartitionGrid *part_grid, ColPartitionSet **best_columns) {
   if (!lang_tesseract_) {
     tprintf("Warning: lang_tesseract_ is nullptr!\n");
+    return -1;
+  }
+  if (!equ_loaded_) {
+    tprintf("Warning: equation training data is not loaded!\n");
     return -1;
   }
   if (!part_grid || !best_columns) {

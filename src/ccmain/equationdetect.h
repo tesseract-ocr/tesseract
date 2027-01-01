@@ -45,6 +45,12 @@ public:
   // do any detector work.
   void SetLangTesseract(Tesseract *lang_tesseract);
 
+  // Returns true if the equation training data was loaded by the constructor.
+  // The detector cannot do any work without it.
+  bool IsLoaded() const {
+    return equ_loaded_;
+  }
+
   // Iterate over the blobs inside to_block, and set the blobs that we want to
   // process to BSTT_NONE. (By default, they should be BSTT_SKIP). The function
   // returns 0 upon success.
@@ -218,6 +224,9 @@ protected:
 
   // The tesseract engine initialized from equation training data.
   Tesseract equ_tesseract_;
+
+  // Whether equ_tesseract_ was initialized successfully.
+  bool equ_loaded_ = false;
 
   // The tesseract engine used for OCR. This pointer is passed in by the caller,
   // so do NOT destroy it in this class.

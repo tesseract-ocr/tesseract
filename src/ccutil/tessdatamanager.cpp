@@ -22,8 +22,12 @@
 
 #include "tessdatamanager.h"
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <string>
+#include <string_view>
 
 #if defined(HAVE_LIBARCHIVE)
 #  include <archive.h>
@@ -56,20 +60,138 @@ void TessdataManager::LoadFileLater(const char *data_file_name) {
 }
 
 #if defined(HAVE_LIBARCHIVE)
+// Compression of a whole archive file which is supported.
+struct ArchiveFilter {
+  int code;                 // Code of the libarchive filter.
+  std::string_view magic;   // First bytes of a file with that compression.
+  int (*support)(archive *); // Function which enables the filter.
+};
+
+// Returns the libarchive filter which decompresses the file as a whole,
+// nullptr if it is not compressed.
+static const ArchiveFilter *FindArchiveFilter(const char *filename) {
+  static const ArchiveFilter kFilters[] = {
+      {ARCHIVE_FILTER_GZIP, "\x1f\x8b", archive_read_support_filter_gzip},
+      {ARCHIVE_FILTER_BZIP2, "BZh", archive_read_support_filter_bzip2},
+      {ARCHIVE_FILTER_XZ, "\xfd\x37zXZ", archive_read_support_filter_xz},
+#  if ARCHIVE_VERSION_NUMBER >= 3003003
+      {ARCHIVE_FILTER_ZSTD, "\x28\xb5\x2f\xfd", archive_read_support_filter_zstd},
+#  endif
+#  if ARCHIVE_VERSION_NUMBER >= 3002000
+      {ARCHIVE_FILTER_LZ4, "\x04\x22\x4d\x18", archive_read_support_filter_lz4},
+#  endif
+      {ARCHIVE_FILTER_LZIP, "LZIP", archive_read_support_filter_lzip},
+  };
+  char buffer[8];
+  size_t size = 0;
+  FILE *fp = fopen(filename, "rb");
+  if (fp != nullptr) {
+    size = fread(buffer, 1, sizeof(buffer), fp);
+    fclose(fp);
+  }
+  std::string_view data(buffer, size);
+  for (const auto &filter : kFilters) {
+    if (data.substr(0, filter.magic.size()) == filter.magic) {
+      return &filter;
+    }
+  }
+  return nullptr;
+}
+
+// Returns true if libarchive implements the filter itself. Without the
+// library for a compression it would run an external program (lz4, zstd, ...)
+// on the file, which a model file must not be able to cause. The function
+// which enables a filter returns ARCHIVE_WARN in that case, but then the
+// filter is already enabled, so try it with a scratch object.
+static bool IsBuiltinFilter(const ArchiveFilter &filter) {
+  archive *probe = archive_read_new();
+  bool builtin = probe != nullptr && filter.support(probe) == ARCHIVE_OK;
+  archive_read_free(probe);
+  return builtin;
+}
+
+// Decompressor for an archive file which is compressed as a whole.
+struct ArchiveStream {
+  archive *a;       // Reads the decompressed data.
+  int64_t max_size; // Remaining limit for the size of the decompressed data.
+};
+
+// Read callback which feeds an archive reader with the decompressed data.
+static la_ssize_t ReadArchiveStream(archive *, void *client_data, const void **buffer) {
+  auto *stream = static_cast<ArchiveStream *>(client_data);
+  size_t size = 0;
+  la_int64_t offset;
+  auto status = archive_read_data_block(stream->a, buffer, &size, &offset);
+  if (status == ARCHIVE_EOF) {
+    return 0;
+  }
+  stream->max_size -= size;
+  if (status != ARCHIVE_OK || stream->max_size < 0) {
+    return ARCHIVE_FATAL;
+  }
+  return size;
+}
+
+// Opens the archive file for reading.
+// Don't let libarchive detect the compression (archive_read_support_filter_all):
+// it also decompresses compressed data inside of compressed data and so on,
+// which multiplies the compression ratios, it doesn't limit the size of
+// the decompressed data, so a tiny file could expand to any size, and it
+// runs external programs like lrzip or grzip for some kinds of data.
+// Therefore apply at most one filter which libarchive implements itself,
+// in a separate reader which counts the output.
+static bool OpenArchiveFile(archive *a, const char *filename, ArchiveStream *stream) {
+  const ArchiveFilter *filter = FindArchiveFilter(filename);
+  if (filter == nullptr) {
+    return archive_read_open_filename(a, filename, 8192) == ARCHIVE_OK;
+  }
+  if (!IsBuiltinFilter(*filter)) {
+    return false;
+  }
+  archive_entry *ae;
+  archive_read_support_format_raw(stream->a);
+  return archive_read_append_filter(stream->a, filter->code) == ARCHIVE_OK &&
+         archive_read_open_filename(stream->a, filename, 8192) == ARCHIVE_OK &&
+         archive_read_next_header(stream->a, &ae) == ARCHIVE_OK &&
+         archive_read_open(a, stream, nullptr, ReadArchiveStream, nullptr) == ARCHIVE_OK;
+}
+
 bool TessdataManager::LoadArchiveFile(const char *filename) {
+  // Limit the decompressed data and the total size of all members, used or
+  // not, because unused members are decompressed to skip them, and sparse
+  // members expand to any size. Allow the same total size as for the
+  // proprietary file format, but not more than can be expected from the size
+  // of the file: models compress about 2:1, so this factor leaves a wide margin.
+  // The added constant allows for the padding at the end of tiny archives.
+  constexpr int kMaxExpansion = 100;
+  std::error_code ec;
+  auto file_size = std::filesystem::file_size(filename, ec);
+  int64_t max_size = 0;
+  if (!ec) {
+    max_size = std::min<uintmax_t>(file_size + 4096, INT32_MAX / kMaxExpansion) * kMaxExpansion;
+  }
   bool result = false;
   archive *a = archive_read_new();
-  if (a != nullptr) {
-    archive_read_support_filter_all(a);
+  ArchiveStream stream = {archive_read_new(), max_size};
+  if (a != nullptr && stream.a != nullptr) {
     archive_read_support_format_all(a);
-    if (archive_read_open_filename(a, filename, 8192) == ARCHIVE_OK) {
+    if (OpenArchiveFile(a, filename, &stream)) {
       archive_entry *ae;
       while (archive_read_next_header(a, &ae) == ARCHIVE_OK) {
+        // Each member costs a header, too, which limits the number of members.
+        // A member of unknown size can't be accounted for, so refuse it.
+        int64_t size = archive_entry_size(ae);
+        max_size -= 512;
+        if (!archive_entry_size_is_set(ae) || size < 0 || size > max_size) {
+          // Stop before libarchive unpacks this member to read or skip it.
+          max_size = -1;
+          break;
+        }
+        max_size -= size;
         const char *component = archive_entry_pathname(ae);
         if (component != nullptr) {
           TessdataType type;
           if (TessdataTypeFromFileName(component, &type)) {
-            int64_t size = archive_entry_size(ae);
             if (size > 0) {
               entries_[type].resize(size);
               if (archive_read_data(a, &entries_[type][0], size) == size) {
@@ -79,10 +201,15 @@ bool TessdataManager::LoadArchiveFile(const char *filename) {
           }
         }
       }
+      if (max_size < 0 || stream.max_size < 0) {
+        tprintf("Error: Archive %s expands to too much data\n", filename);
+        Clear();
+      }
       result = is_loaded_;
     }
-    archive_read_free(a);
   }
+  archive_read_free(a);
+  archive_read_free(stream.a);
   return result;
 }
 #endif

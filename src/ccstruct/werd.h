@@ -24,6 +24,7 @@
 #include "stepblob.h"
 
 #include <bitset>
+#include <vector>
 
 namespace tesseract {
 
@@ -55,6 +56,54 @@ enum DISPLAY_FLAGS {
 
 class ROW; // forward decl
 
+// The blobs of a C_BLOB_LIST bucketed by position, so that
+// WERD::ConstructWerdWithNewBlobs() can find the blobs whose bounding boxes
+// overlap a given box without comparing it with every blob of the page.
+class TESS_API CBlobIndex {
+public:
+  // Takes all the blobs out of the list and indexes them.
+  explicit CBlobIndex(C_BLOB_LIST *blobs);
+  // Puts the blobs that were not taken back on the list, in their old order.
+  ~CBlobIndex();
+  CBlobIndex(const CBlobIndex &) = delete;
+  CBlobIndex &operator=(const CBlobIndex &) = delete;
+
+  // Returns the indices, in list order, of the blobs (taken or not) whose
+  // bounding boxes overlap the given box.
+  std::vector<int> Overlapping(const TBOX &box) const;
+  // Bounding box of the blob, computed once at construction.
+  const TBOX &box(int index) const {
+    return boxes_[index];
+  }
+  bool taken(int index) const {
+    return taken_[index];
+  }
+  // Passes ownership of the blob to the caller.
+  C_BLOB *Take(int index) {
+    taken_[index] = true;
+    return blobs_[index];
+  }
+
+private:
+  // A grid of the blobs that are at most cell_size wide and high (and too
+  // big for the previous level). Each blob is in the one cell that holds the
+  // bottom-left corner of its bounding box, so the blobs overlapping a box
+  // are all within a cell to the left of and below it.
+  struct Level {
+    int cell_size;
+    int width;  // In cells.
+    int height; // In cells.
+    std::vector<std::vector<int>> cells;
+  };
+
+  C_BLOB_LIST *list_;
+  std::vector<C_BLOB *> blobs_;
+  std::vector<TBOX> boxes_;
+  std::vector<bool> taken_;
+  TBOX grid_box_; // Bounding box of all the blobs.
+  std::vector<Level> levels_;
+};
+
 class TESS_API WERD : public ELIST2<WERD>::LINK {
 public:
   WERD() = default;
@@ -79,13 +128,13 @@ public:
   WERD &operator=(const WERD &source);
 
   // This method returns a new werd constructed using the blobs in the input
-  // all_blobs list, which correspond to the blobs in this werd object. The
-  // blobs used to construct the new word are consumed and removed from the
-  // input all_blobs list.
+  // all_blobs index, which correspond to the blobs in this werd object. The
+  // blobs used to construct the new word are consumed and taken from the
+  // input all_blobs index.
   // Returns nullptr if the word couldn't be constructed.
   // Returns original blobs for which no matches were found in the output list
   // orphan_blobs (appends).
-  WERD *ConstructWerdWithNewBlobs(C_BLOB_LIST *all_blobs, C_BLOB_LIST *orphan_blobs);
+  WERD *ConstructWerdWithNewBlobs(CBlobIndex *all_blobs, C_BLOB_LIST *orphan_blobs);
 
   // Accessors for reject / DUFF blobs in various formats
   C_BLOB_LIST *rej_cblob_list() { // compact format

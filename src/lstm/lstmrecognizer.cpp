@@ -48,6 +48,14 @@ namespace tesseract {
 const double kDictRatio = 2.25;
 // Default certainty offset to give the dictionary a chance.
 const double kCertOffset = -0.085;
+// Largest iteration count accepted from a model file. Arbitrary limit that
+// leaves room for further training before the counters overflow.
+const int32_t kMaxIterations = INT32_MAX / 2;
+// Limit for the estimate of the number of values in the outputs of all layers
+// of the network for a line (2^28). A value needs 4 bytes, or 1 byte in a
+// model with integers. The official models need less than half of it for
+// the widest line which is accepted.
+const double kMaxForwardSize = 268435456.0;
 
 LSTMRecognizer::LSTMRecognizer(const std::string &language_data_path_prefix)
     : LSTMRecognizer::LSTMRecognizer() {
@@ -164,6 +172,14 @@ bool LSTMRecognizer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
   if (network_ == nullptr) {
     return false;
   }
+  // Only an Input layer has the shape which is needed to convert the image
+  // of a line to the input of the network (Input::PreparePixInput). Without
+  // one the shape has the depth 0, and the pixels would be written to an
+  // empty NetworkIO.
+  if (network_->InputShape().depth() <= 0) {
+    tprintf("Error: network without Input layer\n");
+    return false;
+  }
   bool include_charsets = mgr == nullptr || !mgr->IsComponentAvailable(TESSDATA_LSTM_RECODER) ||
                           !mgr->IsComponentAvailable(TESSDATA_LSTM_UNICHARSET);
   if (include_charsets && !ccutil_.unicharset.load_from_file(fp, false)) {
@@ -175,12 +191,48 @@ bool LSTMRecognizer::DeSerialize(const TessdataManager *mgr, TFile *fp) {
   if (!fp->DeSerialize(&training_flags_)) {
     return false;
   }
-  if (!fp->DeSerialize(&training_iteration_)) {
+  // IntInput gives the type of the network input, int8_t or float. Each
+  // layer takes the code path for the type of its own input and passes that
+  // type on to its output, except for a softmax, which always gives float,
+  // and a fully connected layer with int weights, which always gives int8_t.
+  // The forward pass relies on that type matching the weights of each layer,
+  // and on the networks of a parallel layer giving outputs of the same type
+  // (NetworkIO::CopyPacking asserts), so a corrupt or malicious model in
+  // which they do not is rejected here. The decoder needs float output
+  // (NetworkIO::BestLabel asserts), which an int network only gives with a
+  // final softmax.
+  bool int_mode = IntInput();
+  if (!network_->CheckIntMode(&int_mode)) {
+    tprintf("Error: network mixes int8_t and float data\n");
     return false;
   }
-  if (!fp->DeSerialize(&sample_iteration_)) {
+  if (int_mode) {
+    tprintf("Error: int network without a final softmax\n");
     return false;
   }
+  int32_t training_iteration;
+  if (!fp->DeSerialize(&training_iteration)) {
+    return false;
+  }
+  int32_t sample_iteration;
+  if (!fp->DeSerialize(&sample_iteration)) {
+    return false;
+  }
+  // The iteration counters are used modulo a size as an index (the trainer's
+  // rolling error buffers, the training documents). A corrupt or malicious
+  // model or checkpoint may store a negative value, or one that overflows to
+  // a negative value after a few more iterations, which would index in front
+  // of those buffers, so reject it here. lstmtraining keeps using the trainer
+  // after a failed checkpoint load, so the values are only stored once they
+  // have been checked.
+  if (training_iteration < 0 || training_iteration > kMaxIterations ||
+      sample_iteration < 0 || sample_iteration > kMaxIterations) {
+    tprintf("Error: iteration counts %d, %d out of range\n", training_iteration,
+            sample_iteration);
+    return false;
+  }
+  training_iteration_ = training_iteration;
+  sample_iteration_ = sample_iteration;
   if (!fp->DeSerialize(&null_char_)) {
     return false;
   }
@@ -312,7 +364,12 @@ void LSTMRecognizer::RecognizeLine(const ImageData &image_data,
     for (int i = 0; i < lstm_choice_amount; ++i) {
       search_->DecodeSecondaryBeams(outputs, kDictRatio, kCertOffset, worst_dict_cert,
                                     &GetUnicharset());
-      search_->extractSymbolChoices(&GetUnicharset());
+      if (!search_->extractSymbolChoices(&GetUnicharset())) {
+        // Nothing new was excluded, so every further iteration would repeat
+        // this one. Stop here instead of trusting lstm_choice_amount, which
+        // is an unbounded parameter that may also come from the traineddata.
+        break;
+      }
     }
     search_->segmentTimestepsByCharacters();
     unsigned char_it = 0;
@@ -385,7 +442,8 @@ void LSTMRecognizer::OutputStats(const NetworkIO &outputs, float *min_output, fl
   STATS stats(0, kOutputScale);
   for (int t = 0; t < outputs.Width(); ++t) {
     int best_label = outputs.BestLabel(t, nullptr);
-    if (best_label != null_char_) {
+    // There is no best label (-1) if all outputs are NaN.
+    if (best_label >= 0 && best_label != null_char_) {
       float best_output = outputs.f(t)[best_label];
       stats.add(static_cast<int>(kOutputScale * best_output), 1);
     }
@@ -432,7 +490,23 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
   inputs->set_int_mode(IntInput());
   SetRandomSeed();
   try {
-    Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs);
+    if (!Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, inputs)) {
+      tprintf("Line cannot be recognized!!\n");
+      pix.destroy();
+      return false;
+    }
+    // The layers of the network need memory in proportion to the size of
+    // the line and to their numbers of outputs, which come from the model.
+    StaticShape input_shape;
+    input_shape.SetShape(1, inputs->stride_map().Size(FD_HEIGHT),
+                         inputs->stride_map().Size(FD_WIDTH), inputs->NumFeatures());
+    StaticShape output_shape;
+    if (network_->ForwardSize(input_shape, &output_shape) > kMaxForwardSize) {
+      tprintf("Image too large to recognize with this network!! Size = %dx%d\n",
+              pixGetWidth(pix), pixGetHeight(pix));
+      pix.destroy();
+      return false;
+    }
     network_->Forward(debug, *inputs, nullptr, &scratch_space_, outputs);
   } catch (const std::length_error &) {
     // A layer needs an array with more elements than GENERIC_2D_ARRAY can
@@ -453,7 +527,11 @@ bool LSTMRecognizer::RecognizeLine(const ImageData &image_data,
       inv_inputs.set_int_mode(IntInput());
       SetRandomSeed();
       pixInvert(pix, pix);
-      Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, &inv_inputs);
+      if (!Input::PreparePixInput(network_->InputShape(), pix, &randomizer_, &inv_inputs)) {
+        tprintf("Line cannot be recognized!!\n");
+        pix.destroy();
+        return false;
+      }
       network_->Forward(debug, inv_inputs, nullptr, &scratch_space_, &inv_outputs);
       float inv_min, inv_mean, inv_sd;
       OutputStats(inv_outputs, &inv_min, &inv_mean, &inv_sd);
@@ -644,7 +722,7 @@ void LSTMRecognizer::LabelsViaSimpleText(const NetworkIO &output, std::vector<in
   for (int t = 0; t < width; ++t) {
     float score = 0.0f;
     const int label = output.BestLabel(t, &score);
-    if (label != null_char_) {
+    if (label >= 0 && label != null_char_) {
       labels->push_back(label);
       xcoords->push_back(t);
     }

@@ -25,6 +25,7 @@
 
 #include "blkocc.h"
 #include "blobbox.h"
+#include "blobgrid.h"
 #include "ccstruct.h"
 #include "detlinefit.h"
 #include "drawtord.h"
@@ -40,6 +41,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory> // for std::unique_ptr
 #include <vector> // for std::vector
 
 namespace tesseract {
@@ -393,11 +395,12 @@ void compute_page_skew(    // get average gradient
     }
   }
   row_count = row_index;
-  row_index = static_cast<int32_t>(row_count * textord_skew_ile);
+  // textord_skew_ile is not limited to [0, 1), so clip to get a valid index.
+  const double skew_pos = row_count * textord_skew_ile;
+  row_index = skew_pos >= 0.0 ? static_cast<int32_t>(std::min(skew_pos, row_count - 1.0)) : 0;
   gradients.resize(row_count);
   std::nth_element(gradients.begin(), gradients.begin() + row_index, gradients.end());
   page_m = gradients[row_index];
-  row_index = static_cast<int32_t>(row_count * textord_skew_ile);
   errors.resize(row_count);
   std::nth_element(errors.begin(), errors.begin() + row_index, errors.end());
   page_err = errors[row_index];
@@ -1780,6 +1783,8 @@ void correct_row_xheight(TO_ROW *row, float xheight, float ascrise, float descdr
   }
 }
 
+// Counts the blobs in the list that have a major overlap with box and are
+// at least min_height high.
 static int CountOverlaps(const TBOX &box, int min_height, BLOBNBOX_LIST *blobs) {
   int overlaps = 0;
   BLOBNBOX_IT blob_it(blobs);
@@ -1791,6 +1796,55 @@ static int CountOverlaps(const TBOX &box, int min_height, BLOBNBOX_LIST *blobs) 
     }
   }
   return overlaps;
+}
+
+// The same for the blobs in a grid. Only the grid cells covered by box are
+// visited.
+static int CountOverlaps(const TBOX &box, int min_height, BlobGrid *grid) {
+  int overlaps = 0;
+  BlobGridSearch search(grid);
+  search.SetUniqueMode(true);
+  search.StartRectSearch(box);
+  BLOBNBOX *blob;
+  while ((blob = search.NextRectSearch()) != nullptr) {
+    const TBOX &blob_box = blob->bounding_box();
+    if (blob_box.height() >= min_height && box.major_overlap(blob_box)) {
+      ++overlaps;
+    }
+  }
+  return overlaps;
+}
+
+// Computes the bounding box of the blobs of the row and a cell size for a
+// BlobGrid over it, such that both the number of cells and the total number
+// of cell entries stay proportional to the number of blobs, whatever their
+// sizes and distribution. Returns 0 if a grid cannot be used: the row has no
+// (non-empty) blobs, or a blob which BlobGrid::InsertBlobList would skip.
+static int RowBlobGridSize(TO_ROW *row, TBOX *row_box) {
+  double total_size = 0.0;
+  double total_area = 0.0;
+  int blob_count = 0;
+  BLOBNBOX_IT blob_it(row->blob_list());
+  for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
+    if (blob_it.data()->joined_to_prev()) {
+      return 0;
+    }
+    const TBOX &box = blob_it.data()->bounding_box();
+    *row_box += box;
+    total_size += box.width() + box.height();
+    total_area += static_cast<double>(box.width()) * box.height();
+    ++blob_count;
+  }
+  if (row_box->null_box()) {
+    return 0;
+  }
+  double row_area = static_cast<double>(row_box->width()) * row_box->height();
+  // A cell of at least the mean blob size (in both senses) keeps the number of
+  // cells covered by each blob bounded; a cell of at least row_area/blob_count
+  // keeps the number of cells bounded.
+  double gridsize = std::max({std::sqrt(row_area / blob_count), std::sqrt(total_area / blob_count),
+                              total_size / blob_count});
+  return static_cast<int>(gridsize) + 1;
 }
 
 /**
@@ -1824,6 +1878,25 @@ void separate_underlines(TO_BLOCK *block,   // block to do
   blob_rotation.rotate(g_vec); // undoing everything
   for (row_it.mark_cycle_pt(); !row_it.cycled_list(); row_it.forward()) {
     row = row_it.data();
+    // The blobs of the row are put into a grid when the first wide blob needs
+    // the number of its overlaps, so that CountOverlaps does not have to scan
+    // the whole row for every wide blob.
+    std::unique_ptr<BlobGrid> row_grid;
+    bool use_grid = true;
+    auto count_overlaps = [&](const TBOX &box) {
+      if (use_grid && row_grid == nullptr) {
+        TBOX row_box;
+        int gridsize = RowBlobGridSize(row, &row_box);
+        if (gridsize > 0) {
+          row_grid = std::make_unique<BlobGrid>(gridsize, row_box.botleft(), row_box.topright());
+          row_grid->InsertBlobList(row->blob_list());
+        } else {
+          use_grid = false;
+        }
+      }
+      return row_grid != nullptr ? CountOverlaps(box, min_blob_height, row_grid.get())
+                                 : CountOverlaps(box, min_blob_height, row->blob_list());
+    };
     // get blobs
     blob_it.set_to_list(row->blob_list());
     for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
@@ -1838,6 +1911,9 @@ void separate_underlines(TO_BLOCK *block,   // block to do
                            static_cast<int16_t>(block->line_size *
                                                 (tesseract::CCStruct::kXHeightFraction +
                                                  tesseract::CCStruct::kAscenderFraction / 2.0f)))) {
+          if (row_grid != nullptr) {
+            row_grid->RemoveBBox(blob);
+          }
           under_it.add_after_then_move(blob_it.extract());
           if (testing_on && textord_show_final_rows) {
             tprintf("Underlined blob at:");
@@ -1845,12 +1921,14 @@ void separate_underlines(TO_BLOCK *block,   // block to do
             tprintf("Was:");
             blob_box.print();
           }
-        } else if (CountOverlaps(blob->bounding_box(), min_blob_height, row->blob_list()) >
-                   textord_max_blob_overlaps) {
+        } else if (count_overlaps(blob_box) > textord_max_blob_overlaps) {
+          if (row_grid != nullptr) {
+            row_grid->RemoveBBox(blob);
+          }
           large_it.add_after_then_move(blob_it.extract());
           if (testing_on && textord_show_final_rows) {
             tprintf("Large blob overlaps %d blobs at:",
-                    CountOverlaps(blob_box, min_blob_height, row->blob_list()));
+                    count_overlaps(blob_box));
             blob_box.print();
           }
         }
@@ -2313,6 +2391,7 @@ void assign_blobs_to_rows( // find lines
   float near_dist;              // dist to nearest row
   ICOORD testpt;                // testing only
   BLOBNBOX *blob;               // current blob
+  BLOBNBOX *prev_blob;          // last blob in dest_row
   TO_ROW *row;                  // current row
   TO_ROW *dest_row = nullptr;   // row to put blob in
                                 // iterators
@@ -2343,6 +2422,7 @@ void assign_blobs_to_rows( // find lines
   last_x = left_x;
   for (blob_it.mark_cycle_pt(); !blob_it.cycled_list(); blob_it.forward()) {
     blob = blob_it.data();
+    prev_blob = nullptr;
     if (gradient != nullptr) {
       block_skew = (1 - 1 / g_length) * blob->bounding_box().bottom() +
                    *gradient / g_length * blob->bounding_box().left();
@@ -2405,6 +2485,12 @@ void assign_blobs_to_rows( // find lines
         }
       }
       if (overlap_result == ASSIGN) {
+        // The blob list is singly linked, so fetch its last blob before the
+        // new one is appended: a fresh iterator has the last element as prev.
+        if (!dest_row->blob_list()->empty()) {
+          BLOBNBOX_IT last_blob_it(dest_row->blob_list());
+          prev_blob = last_blob_it.data_relative(-1);
+        }
         dest_row->add_blob(blob_it.extract(), top, bottom, block->line_size);
       }
       if (overlap_result == NEW_ROW) {
@@ -2451,10 +2537,9 @@ void assign_blobs_to_rows( // find lines
         // Keep rows in order.
         row_it.add_after_then_move(row);
       }
-      BLOBNBOX_IT added_blob_it(dest_row->blob_list());
-      added_blob_it.move_to_last();
-      TBOX prev_box = added_blob_it.data_relative(-1)->bounding_box();
-      if (dest_row->blob_list()->singleton() || !prev_box.major_x_overlap(blob->bounding_box())) {
+      // prev_blob is null when blob started a new row or was its first.
+      if (prev_blob == nullptr ||
+          !prev_blob->bounding_box().major_x_overlap(blob->bounding_box())) {
         block_skew = (1 - smooth_factor) * block_skew +
                      smooth_factor * (blob->bounding_box().bottom() - dest_row->initial_min_y());
       }

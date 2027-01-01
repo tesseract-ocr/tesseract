@@ -24,6 +24,7 @@
 #include "serialis.h"
 #include "static_shape.h"
 
+#include <algorithm> // for std::max
 #include <cmath>
 #include <cstdio>
 
@@ -139,6 +140,21 @@ public:
     result.set_depth(no_);
     return result;
   }
+  // Returns an estimate of the number of values in the outputs of this network
+  // and of all networks which it contains for an input of the given shape,
+  // and sets *output_shape to the shape of the output. Unlike for OutputShape
+  // the shape must have the real height and width of the input. Forward needs
+  // memory in proportion to the result, which is used to refuse a line that
+  // would need too much of it.
+  virtual double ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+    *output_shape = OutputShape(input_shape);
+    return ShapeSize(*output_shape, no_);
+  }
+  // Returns the number of values for the given shape with the given number
+  // of values for each position. A network never has less than one position.
+  static double ShapeSize(const StaticShape &shape, int depth) {
+    return static_cast<double>(std::max(1, shape.height())) * std::max(1, shape.width()) * depth;
+  }
   const std::string &name() const {
     return name_;
   }
@@ -177,12 +193,13 @@ public:
   // Returns the number of weights initialized.
   virtual int InitWeights(float range, TRand *randomizer);
   // Changes the number of outputs to the outside world to the size of the given
-  // code_map. Recursively searches the entire network for Softmax layers that
-  // have exactly old_no outputs, and operates only on those, leaving all others
-  // unchanged. This enables networks with multiple output layers to get all
-  // their softmaxes updated, but if an internal layer, uses one of those
-  // softmaxes for input, then the inputs will effectively be scrambled.
-  // TODO(rays) Fix this before any such network is implemented.
+  // code_map. Recursively searches the output layers of the network for
+  // Softmax layers that have exactly old_no outputs, and operates only on
+  // those, leaving all others unchanged. This enables networks with multiple
+  // output layers to get all their softmaxes updated. A softmax whose outputs
+  // are the inputs of another layer (any but the last network of a Series, or
+  // the softmax inside an LSTM) is left unchanged, as its consumer keeps its
+  // size, so the caller must check that the number of outputs did change.
   // The softmaxes are resized by copying the old weight matrix entries for each
   // output from code_map[output] where non-negative, and uses the mean (over
   // all outputs) of the existing weights for all outputs with negative code_map
@@ -194,6 +211,17 @@ public:
 
   // Converts a float network to an int network.
   virtual void ConvertToInt() {}
+
+  // Checks that the network can process input data of the type given by
+  // *int_mode (int8_t if true, float if false) and sets *int_mode to the type
+  // of its output data, which is float for a softmax whatever the input is,
+  // and int8_t for any other fully connected layer with int weights.
+  // Returns false if weights would be used with data which they cannot
+  // process, or if the sub-networks of a parallel network give outputs of
+  // different types.
+  virtual bool CheckIntMode([[maybe_unused]] bool *int_mode) const {
+    return true;
+  }
 
   // Provides a pointer to a TRand for any networks that care to use it.
   // Note that randomizer is a borrowed pointer that should outlive the network

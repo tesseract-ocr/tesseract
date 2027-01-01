@@ -609,6 +609,47 @@ TEST_F(WriteAdaptedTemplatesTest, RejectsDifferentNumberOfConfigs) {
   }
 }
 
+// InitAdaptedClass fills an empty adapted class and relies on an integer
+// class which is empty, too: it numbers the new protos from 0 and uses
+// config 0. So templates in which an empty adapted class has an integer
+// class with a proto are rejected.
+TEST_F(WriteAdaptedTemplatesTest, RejectsEmptyClassWithProtos) {
+  for (bool with_proto : {false, true}) {
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.NewAdaptedTemplates();
+    ASSERT_NE(templates, nullptr);
+    if (with_proto) {
+      ASSERT_EQ(AddIntProto(templates->Templates->Class[1]), 0);
+    }
+    std::vector<char> data = Write(templates);
+    delete templates;
+    ASSERT_FALSE(data.empty());
+    TFile fp;
+    ASSERT_TRUE(fp.Open(data.data(), data.size()));
+    templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates != nullptr, !with_proto);
+    delete templates;
+  }
+}
+
+// The stored number of permanent configs tells whether a class is empty, so
+// it must be the number of configs which are marked as permanent.
+TEST_F(WriteAdaptedTemplatesTest, RejectsWrongNumberOfPermanentConfigs) {
+  for (int num_perm_configs = 0; num_perm_configs < 3; num_perm_configs++) {
+    ADAPT_TEMPLATES_STRUCT *templates = classifier_.NewAdaptedTemplates();
+    ASSERT_NE(templates, nullptr);
+    Adapt(templates, /*class_id=*/1, /*fontinfo_id=*/1);
+    templates->Class[1]->NumPermConfigs = num_perm_configs;
+    std::vector<char> data = Write(templates);
+    delete templates;
+    ASSERT_FALSE(data.empty());
+    TFile fp;
+    ASSERT_TRUE(fp.Open(data.data(), data.size()));
+    templates = classifier_.ReadAdaptedTemplates(&fp);
+    EXPECT_EQ(templates != nullptr, num_perm_configs == 0) << num_perm_configs;
+    delete templates;
+  }
+}
+
 // Older versions saved the adapted classes with the id of a font set of the
 // model. It is ignored, so that the templates can be saved again, also with
 // a model whose font sets and fonts are different.

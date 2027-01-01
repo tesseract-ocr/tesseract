@@ -81,6 +81,10 @@ constexpr bool CLASSIFY_ENABLE_ADAPTIVE_MATCHER_OVERRIDE = true;
 constexpr const char *ADAPT_TEMPLATE_SUFFIX = ".a";
 
 constexpr int MAX_MATCHES = 10;
+// Limit for the number of matches for a blob with a shape table. The size of
+// the biggest shape comes from the model, and the choices for all blobs of a
+// page are kept until the page is finished.
+constexpr int MAX_SHAPE_MATCHES = 512;
 constexpr int UNLIKELY_NUM_FEAT = 200;
 constexpr int NO_DEBUG = 0;
 constexpr int MAX_ADAPTABLE_WERD_SIZE = 40;
@@ -519,6 +523,68 @@ void Classify::EndAdaptiveClassifier() {
 
 /*---------------------------------------------------------------------------*/
 /**
+ * Checks the ids read from the traineddata that the classifier and the
+ * language model later use as raw array indices: every class of the
+ * pre-trained templates refers to a font set, whose entries are shape table
+ * indices if there is a shape table and fontinfo ids otherwise, and every
+ * shape holds unichar ids and fontinfo ids. A negative fontinfo id is
+ * accepted, as it means that there is no font.
+ *
+ * @return true if all of them index their table, false otherwise.
+ */
+bool Classify::FontSetIdsInRange() {
+  const int num_fonts = fontinfo_table_.size();
+  if (shape_table_ != nullptr) {
+    const int num_unichars = unicharset.size();
+    for (unsigned s = 0; s < shape_table_->NumShapes(); ++s) {
+      // A shape marked as absent in the file is deserialized as nullptr.
+      const Shape *shape = shape_table_->MutableShape(s);
+      if (shape == nullptr) {
+        tprintf("Error: missing shape %u in shapetable\n", s);
+        return false;
+      }
+      for (int c = 0; c < shape->size(); ++c) {
+        const UnicharAndFonts &uf = (*shape)[c];
+        if (uf.unichar_id < 0 || uf.unichar_id >= num_unichars) {
+          tprintf("Error: illegal unichar id %d in shapetable\n", uf.unichar_id);
+          return false;
+        }
+        // A negative font id means no font for all the code which uses it.
+        for (int font_id : uf.font_ids) {
+          if (font_id >= num_fonts) {
+            tprintf("Error: illegal font id %d in shapetable\n", font_id);
+            return false;
+          }
+        }
+      }
+    }
+  }
+  // Older inttemps have no font sets (font_set_id < 0), which is only
+  // tolerated without a shape table.
+  const int num_ids = shape_table_ != nullptr ? shape_table_->NumShapes() : num_fonts;
+  for (unsigned id = 0; id < PreTrainedTemplates->NumClasses; ++id) {
+    int font_set_id = PreTrainedTemplates->Class[id]->font_set_id;
+    if (font_set_id < 0 && shape_table_ == nullptr) {
+      continue;
+    }
+    if (font_set_id < 0 || font_set_id >= fontset_table_.size()) {
+      tprintf("Error: illegal font set id %d in inttemp\n", font_set_id);
+      return false;
+    }
+    for (int f : fontset_table_.at(font_set_id)) {
+      // A shape id is an index, a negative font id means no font.
+      if ((f < 0 && shape_table_ != nullptr) || f >= num_ids) {
+        tprintf("Error: illegal %s id %d in inttemp font set %d\n",
+                shape_table_ != nullptr ? "shape" : "font", f, font_set_id);
+        return false;
+      }
+    }
+  }
+  return true;
+} /* FontSetIdsInRange */
+
+/*---------------------------------------------------------------------------*/
+/**
  * This routine reads in the training
  * information needed by the adaptive classifier
  * and saves it into global variables.
@@ -546,7 +612,13 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
   // adaptive only.
   if (language_data_path_prefix.length() > 0 && mgr != nullptr) {
     TFile fp;
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_INTTEMP, &fp));
+    // Init only checks for inttemp, so a model can have inttemp without the
+    // other components of the legacy engine.
+    if (!mgr->GetComponent(TESSDATA_INTTEMP, &fp)) {
+      tprintf("Error: no inttemp component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      return false;
+    }
     PreTrainedTemplates = ReadIntTemplates(&fp, true);
     if (PreTrainedTemplates == nullptr) {
       tprintf("Error: invalid inttemp component in traineddata, "
@@ -560,16 +632,50 @@ bool Classify::InitAdaptiveClassifier(TessdataManager *mgr) {
         tprintf("Error loading shape table!\n");
         delete shape_table_;
         shape_table_ = nullptr;
-      } else {
-        shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
       }
     }
+    // The ids in the font sets and the shape table are used as array indices
+    // without further checks, so refuse a model with any of them out of range.
+    if (!FontSetIdsInRange()) {
+      tprintf("Error: invalid inttemp or shapetable component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      delete shape_table_;
+      shape_table_ = nullptr;
+      delete PreTrainedTemplates;
+      PreTrainedTemplates = nullptr;
+      return false;
+    }
+    if (shape_table_ != nullptr) {
+      // This uses all shapes, so it must come after the check: a corrupt
+      // model can mark a shape as absent.
+      shape_table_max_unichars_ = shape_table_->MaxNumUnichars();
+    }
 
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_PFFMTABLE, &fp));
-    ReadNewCutoffs(&fp, CharNormCutoffs);
+    // Without a shape table the classes of inttemp are unichar ids, which
+    // the class pruner passes to the unicharset without any further check,
+    // so reject a corrupt or malicious model whose inttemp has more classes
+    // than the unicharset has characters.
+    if (shape_table_ == nullptr && PreTrainedTemplates->NumClasses > unicharset.size()) {
+      tprintf("Error: inttemp has %u classes, but the unicharset has only %zu "
+              "characters, cannot initialize the legacy engine.\n",
+              PreTrainedTemplates->NumClasses, unicharset.size());
+      return false;
+    }
 
-    ASSERT_HOST(mgr->GetComponent(TESSDATA_NORMPROTO, &fp));
-    NormProtos = ReadNormProtos(&fp);
+    if (!mgr->GetComponent(TESSDATA_PFFMTABLE, &fp) || !ReadNewCutoffs(&fp, CharNormCutoffs)) {
+      tprintf("Error: missing or invalid pffmtable component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      EndAdaptiveClassifier(); // Drop the templates and shape table already loaded.
+      return false;
+    }
+
+    NormProtos = mgr->GetComponent(TESSDATA_NORMPROTO, &fp) ? ReadNormProtos(&fp) : nullptr;
+    if (NormProtos == nullptr) {
+      tprintf("Error: missing or invalid normproto component in traineddata, "
+              "cannot initialize the legacy engine.\n");
+      EndAdaptiveClassifier(); // Don't leak what was loaded so far.
+      return false;
+    }
     static_classifier_ = new TessClassifier(false, this);
   }
 
@@ -766,6 +872,15 @@ void Classify::InitAdaptedClass(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, A
     return;
   }
 
+  // The proto bit vector of the new config is sized for proto ids that start
+  // at 0 and the config is stored as config 0, so the integer class has to be
+  // as empty as the adapted class.
+  IClass = ClassForClassId(Templates->Templates, ClassId);
+  if (IClass->NumProtos != 0 || IClass->NumConfigs != 0) {
+    delete Features;
+    return;
+  }
+
   Config = new TEMP_CONFIG_STRUCT(NumFeatures - 1, FontinfoId);
   TempConfigFor(Class, 0) = Config;
 
@@ -773,8 +888,6 @@ void Classify::InitAdaptedClass(TBLOB *Blob, CLASS_ID ClassId, int FontinfoId, A
   if (Templates == AdaptedTemplates) {
     BaselineCutoffs[ClassId] = CharNormCutoffs[ClassId];
   }
-
-  IClass = ClassForClassId(Templates->Templates, ClassId);
 
   for (Fid = 0; Fid < Features->NumFeatures; Fid++) {
     Pid = AddIntProto(IClass);
@@ -1488,10 +1601,11 @@ void Classify::ConvertMatchesToChoices(const DENORM &denorm, const TBOX &box,
   // number of returned results, but with a shape_table_ we want to have room
   // for at least the biggest shape (which might contain hundreds of Indic
   // grapheme fragments) and more, so use double the size of the biggest shape
-  // if that is more than the default.
+  // if that is more than the default, but not more than MAX_SHAPE_MATCHES.
+  // The matches are sorted, so the limit drops those with the worst rating.
   int max_matches = MAX_MATCHES;
   if (shape_table_ != nullptr) {
-    max_matches = shape_table_max_unichars_ * 2;
+    max_matches = 2 * std::min(shape_table_max_unichars_, MAX_SHAPE_MATCHES / 2);
     if (max_matches < MAX_MATCHES) {
       max_matches = MAX_MATCHES;
     }
@@ -1752,17 +1866,40 @@ void Classify::ComputeCharNormArrays(FEATURE_STRUCT *norm_feature, INT_TEMPLATES
       memset(&pruner_array[0], UINT8_MAX, templates->NumClasses * sizeof(pruner_array[0]));
       // Each entry in the pruner norm array is the MIN of all the entries of
       // the corresponding unichars in the CharNormArray.
+      // Many classes can share a font set and a font set can name the same
+      // shape many times, so compute the MIN of each font set and of each
+      // shape only once: the cost is then linear in the size of the tables
+      // rather than the product of their lengths. -1 marks a MIN not yet
+      // computed. An id which is out of range is skipped.
+      std::vector<int> font_set_min(fontset_table_.size(), -1);
+      std::vector<int> shape_min(shape_table_->NumShapes(), -1);
       for (unsigned id = 0; id < templates->NumClasses; ++id) {
         int font_set_id = templates->Class[id]->font_set_id;
-        const FontSet &fs = fontset_table_.at(font_set_id);
-        for (auto f : fs) {
-          const Shape &shape = shape_table_->GetShape(f);
-          for (int c = 0; c < shape.size(); ++c) {
-            if (char_norm_array[shape[c].unichar_id] < pruner_array[id]) {
-              pruner_array[id] = char_norm_array[shape[c].unichar_id];
+        if (font_set_id < 0 || font_set_id >= fontset_table_.size()) {
+          continue;
+        }
+        if (font_set_min[font_set_id] < 0) {
+          font_set_min[font_set_id] = UINT8_MAX;
+          const FontSet &fs = fontset_table_.at(font_set_id);
+          for (auto f : fs) {
+            if (f < 0 || static_cast<unsigned>(f) >= shape_table_->NumShapes()) {
+              continue;
+            }
+            if (shape_min[f] < 0) {
+              shape_min[f] = UINT8_MAX;
+              const Shape &shape = shape_table_->GetShape(f);
+              for (int c = 0; c < shape.size(); ++c) {
+                if (char_norm_array[shape[c].unichar_id] < shape_min[f]) {
+                  shape_min[f] = char_norm_array[shape[c].unichar_id];
+                }
+              }
+            }
+            if (shape_min[f] < font_set_min[font_set_id]) {
+              font_set_min[font_set_id] = shape_min[f];
             }
           }
         }
+        pruner_array[id] = font_set_min[font_set_id];
       }
     }
   }

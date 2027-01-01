@@ -936,7 +936,7 @@ void IntegerMatcher::DebugFeatureProtoError(INT_CLASS_STRUCT *ClassTemplate, BIT
            ProtoNum++, ActualProtoNum++) {
         tprintf("P %3d =", ActualProtoNum);
         int temp = 0;
-        for (uint8_t j = 0; j < ClassTemplate->ProtoLengths[ActualProtoNum]; j++) {
+        for (uint8_t j = 0; j < MAX_PROTO_INDEX && j < ClassTemplate->ProtoLengths[ActualProtoNum]; j++) {
           uint8_t data = tables.proto_evidence_[ActualProtoNum][j];
           tprintf(" %d", data);
           temp += data;
@@ -1009,7 +1009,8 @@ void IntegerMatcher::DisplayProtoDebugInfo(INT_CLASS_STRUCT *ClassTemplate, BIT_
          ProtoNum++, ActualProtoNum++) {
       /* Compute Average for Actual Proto */
       int temp = 0;
-      for (uint8_t i = 0; i < ClassTemplate->ProtoLengths[ActualProtoNum]; i++) {
+      for (uint8_t i = 0; i < MAX_PROTO_INDEX && i < ClassTemplate->ProtoLengths[ActualProtoNum];
+           i++) {
         temp += tables.proto_evidence_[ActualProtoNum][i];
       }
 

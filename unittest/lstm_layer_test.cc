@@ -22,6 +22,7 @@
 #include "input.h"
 #include "intsimdmatrix.h"
 #include "lstm.h"
+#include "maxpool.h"
 #include "network.h" // for Network, NetworkType
 #include "networkio.h"
 #include "networkscratch.h"
@@ -30,6 +31,7 @@
 #include "serialis.h" // for TFile
 #include "stridemap.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -93,6 +95,53 @@ std::vector<char> MakeLstmNetwork(int ni, int no, int32_t na,
   for (int g = 0; g < 4; ++g) {
     PutGateMatrix(&w, gate_dim1[g], gate_dim2[g]);
   }
+  return w.data();
+}
+
+// A serialized 1-D NT_LSTM_SOFTMAX_ENCODED network with ni inputs, ns
+// states and no outputs, whose gates are sized for a feedback width of
+// nf: header, na_ = ni + nf + ns, the four gates (ns x na_ + 1), then
+// the nested NT_SOFTMAX layer (ns inputs, no outputs).
+std::vector<char> MakeEncodedSoftmaxLstmNetwork(int ni, int ns, int no, int nf) {
+  const int32_t na = ni + nf + ns;
+  ByteWriter w;
+  w.PutU8(static_cast<uint32_t>(NT_LSTM_SOFTMAX_ENCODED));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ni));
+  w.PutU32(static_cast<uint32_t>(no));
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  w.PutS32(na);
+  for (int g = 0; g < 4; ++g) {
+    PutGateMatrix(&w, ns, na + 1);
+  }
+  w.PutU8(static_cast<uint32_t>(NT_SOFTMAX));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ns));
+  w.PutU32(static_cast<uint32_t>(no));
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  PutGateMatrix(&w, no, ns + 1);
+  return w.data();
+}
+
+// A serialized NT_RECONFIG or NT_MAXPOOL network.
+std::vector<char> MakeReconfigNetwork(NetworkType type, int ni, int x_scale, int y_scale) {
+  ByteWriter w;
+  w.PutU8(static_cast<uint32_t>(type));
+  w.PutU8(0); // training: TS_DISABLED
+  w.PutU8(0); // needs_to_backprop
+  w.PutU32(0); // network_flags
+  w.PutU32(static_cast<uint32_t>(ni));
+  w.PutU32(static_cast<uint32_t>(type == NT_MAXPOOL ? ni : ni * x_scale * y_scale)); // no
+  w.PutU32(0); // num_weights
+  w.PutU32(0); // name (empty string)
+  w.PutS32(x_scale);
+  w.PutS32(y_scale);
   return w.data();
 }
 
@@ -188,6 +237,37 @@ TEST(LstmLayerTest, RejectsZeroStates) {
   delete net;
 }
 
+// A binary-encoded softmax LSTM with no outputs must be rejected. On
+// unpatched code nf_ = ceil_log2(0) is undefined (__builtin_clz(0)), so
+// whatever value the compiled code happens to produce is accepted by the
+// na_ check, and Forward then copies nf_ floats out of the empty
+// softmax_output buffer (heap out-of-bounds read). Any nf in 0..31 could be
+// the one the build produces, so try them all.
+TEST(LstmLayerTest, RejectsEncodedSoftmaxWithoutOutputs) {
+  for (int nf = 0; nf < 32; ++nf) {
+    std::vector<char> bytes = MakeEncodedSoftmaxLstmNetwork(1, 4, 0, nf);
+    TFile fp;
+    ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+    Network *net = Network::CreateFromFile(&fp);
+    if (net == nullptr) {
+      continue; // Fixed: the layer without outputs is rejected at load.
+    }
+    RunForward(net, 1, 2);
+    FAIL() << "crafted softmax LSTM layer with no outputs was accepted for nf=" << nf;
+  }
+}
+
+// A consistent binary-encoded softmax LSTM layer (3 outputs, so nf_ = 2)
+// must still be accepted and usable.
+TEST(LstmLayerTest, AcceptsEncodedSoftmaxLayer) {
+  std::vector<char> bytes = MakeEncodedSoftmaxLstmNetwork(1, 4, 3, 2);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  ASSERT_NE(net, nullptr);
+  RunForward(net, 1, 2);
+}
+
 // A fully consistent 1-D LSTM layer must still be accepted and usable.
 TEST(LstmLayerTest, AcceptsConsistentLayer) {
   const int32_t dim1[4] = {5, 5, 5, 5};
@@ -234,6 +314,43 @@ TEST(LstmLayerTest, RejectsNonFullyConnectedSoftmaxChild) {
     layer.SetEnableTraining(TS_DISABLED);
     EXPECT_FALSE(layer.DeSerialize(&reader));
   }
+}
+
+// LSTM layers which are nested as softmax of each other must be rejected
+// with the second level, not after a recursion to the end of the model.
+TEST(LstmLayerTest, RejectsNestedSoftmaxLstm) {
+  const int kLevels = 50000;
+  const std::vector<char> valid = MakeEncodedSoftmaxLstmNetwork(1, 1, 2, 1);
+  // The LSTM without its softmax is everything before the nested layer.
+  ByteWriter softmax;
+  softmax.PutU8(static_cast<uint32_t>(NT_SOFTMAX));
+  softmax.PutU8(0);
+  softmax.PutU8(0);
+  softmax.PutU32(0);
+  softmax.PutU32(1);
+  softmax.PutU32(2);
+  softmax.PutU32(0);
+  softmax.PutU32(0);
+  PutGateMatrix(&softmax, 2, 2);
+  ASSERT_GT(valid.size(), softmax.data().size());
+  const size_t lstm_size = valid.size() - softmax.data().size();
+  std::vector<char> bytes;
+  bytes.reserve(kLevels * lstm_size + softmax.data().size());
+  for (int i = 0; i < kLevels; ++i) {
+    bytes.insert(bytes.end(), valid.begin(), valid.begin() + lstm_size);
+  }
+  bytes.insert(bytes.end(), softmax.data().begin(), softmax.data().end());
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  EXPECT_EQ(net, nullptr);
+  delete net;
+  // A valid layer still loads after the rejected one.
+  TFile fp2;
+  ASSERT_TRUE(fp2.Open(valid.data(), valid.size()));
+  net = Network::CreateFromFile(&fp2);
+  EXPECT_NE(net, nullptr);
+  delete net;
 }
 
 // A valid child must support deserialization and normal forward initialization.
@@ -379,12 +496,62 @@ TEST(InputLayerTest, RejectsOutputsWhichDifferFromDepth) {
   EXPECT_EQ(WriteAndRead(input), nullptr);
 }
 
-// Returns an Input layer which is wrapped in the given number of nested
+// An Input layer whose number of inputs differs from its shape.
+class InputWithWrongHeight : public Input {
+public:
+  InputWithWrongHeight(const StaticShape &shape, int ni) : Input("Input", shape) {
+    ni_ = ni;
+  }
+};
+
+// The number of inputs is the height of the shape, 0 for a variable height,
+// or the depth for a 1-d input.
+TEST(InputLayerTest, AcceptsInputsEqualToHeight) {
+  for (const auto &[height, depth, ni] :
+       {std::array<int, 3>{36, 1, 36}, {0, 3, 0}, {1, 36, 36}, {1, 1, 1}}) {
+    StaticShape shape;
+    shape.SetShape(1, height, 0, depth);
+    Input input("Input", shape);
+    auto network = WriteAndRead(input);
+    ASSERT_NE(network, nullptr);
+    EXPECT_EQ(network->NumInputs(), ni);
+  }
+}
+
+// The image is scaled to the number of inputs from the header of the layer,
+// but the arrays get their size from the shape.
+TEST(InputLayerTest, RejectsInputsWhichDifferFromHeight) {
+  for (const auto &[height, depth, ni] :
+       {std::array<int, 3>{36, 1, 1}, {36, 1, 0}, {0, 1, 36}, {1, 36, 1}, {-1, 1, -1}}) {
+    StaticShape shape;
+    shape.SetShape(1, height, 0, depth);
+    EXPECT_EQ(WriteAndRead(InputWithWrongHeight(shape, ni)), nullptr)
+        << "height " << height << ", depth " << depth << ", inputs " << ni;
+  }
+}
+
+// The sizes of the shape are used for the arrays of the image of a line.
+TEST(InputLayerTest, RejectsInvalidShape) {
+  const int kShapes[][4] = {{-1, 36, 0, 1}, {1, -36, 0, 1},    {1, 36, -1, 1},
+                            {1, 36, 40000, 1}, {40000, 36, 0, 1}, {1, 40000, 0, 1}};
+  for (const auto &dims : kShapes) {
+    StaticShape shape;
+    shape.SetShape(dims[0], dims[1], dims[2], dims[3]);
+    Input input("Input", shape);
+    EXPECT_EQ(WriteAndRead(input), nullptr)
+        << dims[0] << ',' << dims[1] << ',' << dims[2] << ',' << dims[3];
+  }
+  // A fixed width is valid.
+  StaticShape shape;
+  shape.SetShape(1, 36, 200, 1);
+  Input input("Input", shape);
+  EXPECT_NE(WriteAndRead(input), nullptr);
+}
+
+// Returns a Maxpool layer which is wrapped in the given number of nested
 // Parallel networks.
 std::unique_ptr<Network> MakeNestedNetwork(int depth) {
-  StaticShape shape;
-  shape.SetShape(1, 36, 0, 1);
-  std::unique_ptr<Network> network(new Input("Input", shape));
+  std::unique_ptr<Network> network(new Maxpool("Maxpool", 1, 1, 1));
   for (int i = 0; i < depth; ++i) {
     auto *parallel = new Parallel("Parallel", NT_PARALLEL);
     parallel->AddToStack(network.release());
@@ -408,6 +575,75 @@ TEST(NestedNetworkTest, RejectsTooDeepNesting) {
   EXPECT_EQ(WriteAndRead(*nested), nullptr);
   // The count of the levels starts again after a rejected network.
   EXPECT_NE(WriteAndRead(*MakeNestedNetwork(kMaxNetworkNestingDepth)), nullptr);
+}
+
+// Runs a Reconfig or Maxpool layer with 2 inputs on one row of 3 time steps
+// with the values 1..6.
+void RunReconfig(NetworkType type, int x_scale, int y_scale, NetworkIO *output) {
+  std::vector<char> bytes = MakeReconfigNetwork(type, 2, x_scale, y_scale);
+  TFile fp;
+  ASSERT_TRUE(fp.Open(bytes.data(), bytes.size()));
+  Network *net = Network::CreateFromFile(&fp);
+  ASSERT_NE(net, nullptr);
+  NetworkIO input = MakeInput(2, 3);
+  for (int t = 0; t < 3; ++t) {
+    input.f(t)[0] = 2 * t + 1;
+    input.f(t)[1] = 2 * t + 2;
+  }
+  NetworkScratch scratch;
+  net->Forward(false, input, nullptr, &scratch, output);
+  delete net;
+}
+
+// The scales come from the model, and nothing relates them to the size of the
+// input. Without the limit in StrideMap::ScaleXY a y_scale of 2 reduced the
+// height of 1 to 0, and Forward wrote all time steps to the empty output.
+TEST(LstmLayerTest, ReconfigScaleExceedsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_RECONFIG, 1, 2, &output);
+  ASSERT_EQ(output.Width(), 3);
+  ASSERT_EQ(output.NumFeatures(), 4);
+  for (int t = 0; t < 3; ++t) {
+    EXPECT_EQ(output.f(t)[0], 2 * t + 1);
+    EXPECT_EQ(output.f(t)[1], 2 * t + 2);
+    // There is no second row.
+    EXPECT_EQ(output.f(t)[2], 0);
+    EXPECT_EQ(output.f(t)[3], 0);
+  }
+  RunReconfig(NT_RECONFIG, 4, 1, &output);
+  ASSERT_EQ(output.Width(), 1);
+  ASSERT_EQ(output.NumFeatures(), 8);
+  for (int i = 0; i < 8; ++i) {
+    EXPECT_EQ(output.f(0)[i], i < 6 ? i + 1 : 0);
+  }
+}
+
+// As above. Without it Forward wrote to the unallocated maxes_.
+TEST(LstmLayerTest, MaxpoolScaleExceedsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_MAXPOOL, 1, 2, &output);
+  ASSERT_EQ(output.Width(), 3);
+  ASSERT_EQ(output.NumFeatures(), 2);
+  for (int t = 0; t < 3; ++t) {
+    EXPECT_EQ(output.f(t)[0], 2 * t + 1);
+    EXPECT_EQ(output.f(t)[1], 2 * t + 2);
+  }
+  // The time must depend on the size of the input, not on the scales.
+  RunReconfig(NT_MAXPOOL, 30000, 30000, &output);
+  ASSERT_EQ(output.Width(), 1);
+  EXPECT_EQ(output.f(0)[0], 5);
+  EXPECT_EQ(output.f(0)[1], 6);
+}
+
+// A size that is a multiple of the scale is not affected.
+TEST(LstmLayerTest, ReconfigScaleFitsInputSize) {
+  NetworkIO output;
+  RunReconfig(NT_RECONFIG, 3, 1, &output);
+  ASSERT_EQ(output.Width(), 1);
+  ASSERT_EQ(output.NumFeatures(), 6);
+  for (int i = 0; i < 6; ++i) {
+    EXPECT_EQ(output.f(0)[i], i + 1);
+  }
 }
 
 } // namespace

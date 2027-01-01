@@ -200,6 +200,13 @@ bool StructuredTable::FindLinedStructure() {
   last_y = std::unique(cell_y_.begin(), cell_y_.end());
   cell_y_.erase(last_y, cell_y_.end());
 
+  // The count above was of line partitions, not of distinct positions.
+  // Pieces of a split line all share one position, so too few lines may
+  // be left to form any cell at all.
+  if (cell_x_.size() < 2 || cell_y_.size() < 2) {
+    return false;
+  }
+
   CalculateMargins();
   CalculateStats();
   is_lined_ = VerifyLinedTableCells();

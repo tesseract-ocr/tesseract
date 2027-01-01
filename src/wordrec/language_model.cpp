@@ -50,6 +50,17 @@ static inline double log2(double n) {
 
 const float LanguageModel::kMaxAvgNgramCost = 25.0f;
 
+// Returns the number of bytes of the UTF-8 character at str, which must lie
+// before end. utf8_step() reports the width from the leading byte alone, and
+// the strings of the ngram model are built from unicharset entries that are
+// not checked for well-formed UTF-8, so an illegal leading byte or a sequence
+// cut off by the end of the string is counted as a single byte rather than
+// letting the caller step past end.
+static int Utf8StepWithin(const char *str, const char *end) {
+  const int step = UNICHAR::utf8_step(str);
+  return (step > 0 && step <= end - str) ? step : 1;
+}
+
 LanguageModel::LanguageModel(const UnicityTable<FontInfo> *fontinfo_table, Dict *dict)
     : INT_MEMBER(language_model_debug_level, 0, "Language model debug level",
                  dict->getCCUtil()->params())
@@ -151,13 +162,11 @@ void LanguageModel::InitForWord(const WERD_CHOICE *prev_word, bool fixed_pitch,
     }
     const char *str_ptr = prev_word_str_.c_str();
     const char *str_end = str_ptr + prev_word_str_.length();
-    int step;
     prev_word_unichar_step_len_ = 0;
-    while (str_ptr != str_end && (step = UNICHAR::utf8_step(str_ptr))) {
-      str_ptr += step;
+    while (str_ptr < str_end) {
+      str_ptr += Utf8StepWithin(str_ptr, str_end);
       ++prev_word_unichar_step_len_;
     }
-    ASSERT_HOST(str_ptr == str_end);
   }
 }
 
@@ -380,6 +389,9 @@ bool LanguageModel::UpdateState(bool just_classified, int curr_col, int curr_row
  * For non-upper/lower languages, alpha counts as upper.
  * Uses the first character in the list in place of empty results.
  * Returns true if both alpha and digits are found.
+ * If curr_list contains nothing but fragments (the classifier's noise
+ * fallback UNICHAR_SPACE may itself be a fragment in a crafted unicharset),
+ * the results are left as they are, and UpdateState skips the fragments too.
  */
 bool LanguageModel::GetTopLowerUpperDigit(BLOB_CHOICE_LIST *curr_list, BLOB_CHOICE **first_lower,
                                           BLOB_CHOICE **first_upper,
@@ -406,7 +418,9 @@ bool LanguageModel::GetTopLowerUpperDigit(BLOB_CHOICE_LIST *curr_list, BLOB_CHOI
       *first_digit = c_it.data();
     }
   }
-  ASSERT_HOST(first_unichar != nullptr);
+  if (first_unichar == nullptr) {
+    return false; // Nothing but fragments.
+  }
   bool mixed = (*first_lower != nullptr || *first_upper != nullptr) && *first_digit != nullptr;
   if (*first_lower == nullptr) {
     *first_lower = first_unichar;
@@ -919,8 +933,9 @@ LanguageModelNgramInfo *LanguageModel::GenerateNgramInfo(const char *unichar, fl
   if (num_remove > 0) {
     pcontext_unichar_step_len -= num_remove;
   }
-  while (num_remove > 0 && *pcontext_ptr != '\0') {
-    pcontext_ptr += UNICHAR::utf8_step(pcontext_ptr);
+  const char *pcontext_end = pcontext_ptr + strlen(pcontext_ptr);
+  while (num_remove > 0 && pcontext_ptr < pcontext_end) {
+    pcontext_ptr += Utf8StepWithin(pcontext_ptr, pcontext_end);
     --num_remove;
   }
 
@@ -948,7 +963,8 @@ float LanguageModel::ComputeNgramCost(const char *unichar, float certainty, floa
   const char *unichar_end = unichar_ptr + strlen(unichar_ptr);
   float prob = 0.0f;
   int step = 0;
-  while (unichar_ptr < unichar_end && (step = UNICHAR::utf8_step(unichar_ptr)) > 0) {
+  while (unichar_ptr < unichar_end) {
+    step = Utf8StepWithin(unichar_ptr, unichar_end);
     if (language_model_debug_level > 1) {
       tprintf("prob(%s | %s)=%g\n", unichar_ptr, context_ptr,
               dict_->ProbabilityInContext(context_ptr, -1, unichar_ptr, step));
@@ -1154,7 +1170,7 @@ void LanguageModel::FillConsistencyInfo(int curr_col, bool word_end, BLOB_CHOICE
           } else {
             temp_fid = b->fontinfo_id2();
           }
-          ASSERT_HOST(temp_fid < 0 || fontinfo_table_->size());
+          ASSERT_HOST(temp_fid < fontinfo_table_->size());
           if (temp_fid >= 0 && fontinfo_table_->at(temp_fid).get_spacing(parent_b->unichar_id(),
                                                                          unichar_id, &temp_gap)) {
             expected_gap += temp_gap;
@@ -1312,8 +1328,12 @@ void LanguageModel::UpdateBestChoice(ViterbiStateEntry *vse,
       word->print_state("New state ");
     }
     // Update hyphen state if we are dealing with a dictionary word.
+    // GenerateDawgInfo() leaves dawg_args_.active_dawgs set only if it took
+    // the hyphenated word exit for this entry; NoDangerousAmbig() may have
+    // since rewritten the last unichar of word into a hyphen, so do not rely
+    // on the word alone.
     if (vse->dawg_info != nullptr) {
-      if (dict_->has_hyphen_end(*word)) {
+      if (dawg_args_.active_dawgs != nullptr && dict_->has_hyphen_end(*word)) {
         dict_->set_hyphen_word(*word, *(dawg_args_.active_dawgs));
       } else {
         dict_->reset_hyphen_vars(true);

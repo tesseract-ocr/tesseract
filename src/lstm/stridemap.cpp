@@ -16,7 +16,8 @@
 ///////////////////////////////////////////////////////////////////////
 
 #include "stridemap.h"
-#include <cassert> // for assert
+#include <algorithm> // for std::max
+#include <cassert>   // for assert
 
 namespace tesseract {
 
@@ -149,16 +150,18 @@ void StrideMap::SetStride(const std::vector<std::pair<int, int>> &h_w_pairs) {
   ComputeTIncrements();
 }
 
-// Scales width and height dimensions by the given factors.
+// Scales width and height dimensions by the given factors. A size that is
+// less than its factor is reduced to 1, not 0: an Index always has a first
+// position, so none of the loops over an Index can cope with an empty map.
 void StrideMap::ScaleXY(int x_factor, int y_factor) {
   for (int &height : heights_) {
-    height /= y_factor;
+    height = std::max(height / y_factor, 1);
   }
   for (int &width : widths_) {
-    width /= x_factor;
+    width = std::max(width / x_factor, 1);
   }
-  shape_[FD_HEIGHT] /= y_factor;
-  shape_[FD_WIDTH] /= x_factor;
+  shape_[FD_HEIGHT] = std::max(shape_[FD_HEIGHT] / y_factor, 1);
+  shape_[FD_WIDTH] = std::max(shape_[FD_WIDTH] / x_factor, 1);
   ComputeTIncrements();
 }
 

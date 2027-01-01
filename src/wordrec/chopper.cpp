@@ -24,6 +24,7 @@
 #include "blamer.h"         // for BlamerBundle, IRR_CORRECT
 #include "blobs.h"          // for TPOINT, TBLOB, EDGEPT, TESSLINE, divisible_blob
 #include "dict.h"           // for Dict
+#include "helpers.h"        // for ClipToRange
 #include "lm_pain_points.h" // for LMPainPoints
 #include "lm_state.h"       // for BestChoiceBundle
 #include "matrix.h"         // for MATRIX
@@ -395,7 +396,13 @@ void Wordrec::chop_word_main(WERD_RES *word) {
   seam_evals_warning_ = false;
   int num_blobs = word->chopped_word->NumBlobs();
   if (word->ratings == nullptr) {
-    word->ratings = new MATRIX(num_blobs, wordrec_max_join_chunks);
+    // wordrec_max_join_chunks may be set by the config of a .traineddata
+    // file, so bound it: the matrix sizes and indexes itself with
+    // dimension * bandwidth as an int, which a huge value makes overflow.
+    // No word ever has more than kMaxNumChunks chunks to join, and the band
+    // is widened on demand anyway (MATRIX::IncreaseBandSize).
+    word->ratings =
+        new MATRIX(num_blobs, ClipToRange<int>(wordrec_max_join_chunks, 1, kMaxNumChunks));
   }
   if (word->ratings->get(0, 0) == nullptr) {
     // Run initial classification.

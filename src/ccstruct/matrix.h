@@ -62,7 +62,11 @@ public:
   // Original constructor for a full rectangular matrix DOES allocate memory
   // and initialize it to empty.
   GENERIC_2D_ARRAY(int dim1, int dim2, const T &empty) : empty_(empty), dim1_(dim1), dim2_(dim2) {
-    int new_size = dim1 * dim2;
+    // Compute the element count in 64 bits so that an overflowing product
+    // cannot silently give an undersized array (as ResizeNoInit does).
+    const int64_t total = static_cast<int64_t>(dim1) * dim2;
+    ASSERT_HOST(dim1 >= 0 && dim2 >= 0 && total <= INT32_MAX);
+    const int new_size = static_cast<int>(total);
     array_ = new T[new_size];
     size_allocated_ = new_size;
     for (int i = 0; i < size_allocated_; ++i) {
@@ -149,6 +153,13 @@ public:
     const int new_size = static_cast<int>(total);
     if (new_size > size_allocated_) {
       delete[] array_;
+      // Leave the array empty while reallocating: if new[] throws
+      // (std::bad_alloc), neither the destructor nor a later resize
+      // must see the deleted array_ and the old size_allocated_.
+      array_ = nullptr;
+      dim1_ = 0;
+      dim2_ = 0;
+      size_allocated_ = 0;
       array_ = new T[new_size];
       size_allocated_ = new_size;
     }
@@ -714,6 +725,7 @@ public:
   void AttachOnCorner(BandTriMatrix<T> *array2) {
     int new_dim1 = this->dim1_ + array2->dim1_;
     int new_dim2 = std::max(this->dim2_, array2->dim2_);
+    ASSERT_HOST(static_cast<int64_t>(new_dim1) * new_dim2 <= INT32_MAX);
     T *new_array = new T[new_dim1 * new_dim2];
     for (int col = 0; col < new_dim1; ++col) {
       for (int j = 0; j < new_dim2; ++j) {

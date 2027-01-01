@@ -504,6 +504,7 @@ void NetworkIO::ScoresOverRange(int t_start, int t_end, int choice, int null_ch,
 // Returns the index (label) of the best value at the given timestep,
 // excluding not_this and not_that, and if not null, sets the score to the
 // log of the corresponding value.
+// Returns -1 if there is no best value, eg if all the values are NaN.
 int NetworkIO::BestLabel(int t, int not_this, int not_that, float *score) const {
   ASSERT_HOST(!int_mode_);
   int best_index = -1;

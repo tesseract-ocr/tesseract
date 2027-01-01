@@ -265,9 +265,11 @@ bool UNICHARSET::encode_string(const char *str, bool give_up_on_failure,
   auto str_length = strlen(str);
   unsigned str_pos = 0;
   bool perfect = true;
+  // Positions in str from which the recursive search has already been run.
+  std::vector<bool> tried(str_length);
   while (str_pos < str_length) {
     encode_string(str, str_pos, str_length, &working_encoding, &working_lengths,
-                  &str_pos, encoding, &best_lengths);
+                  &str_pos, encoding, &best_lengths, &tried);
     if (str_pos < str_length) {
       // This is a non-match. Skip one utf-8 character.
       perfect = false;
@@ -323,11 +325,14 @@ std::string UNICHARSET::debug_utf8_str(const char *str) {
   std::string result = str;
   result += " [";
   int step = 1;
+  const int len = strlen(str);
   // Chop into unicodes and code each as hex.
-  for (int i = 0; str[i] != '\0'; i += step) {
+  for (int i = 0; i < len; i += step) {
     char hex[sizeof(int) * 2 + 1];
     step = UNICHAR::utf8_step(str + i);
-    if (step == 0) {
+    // utf8_step() reports the width from the leading byte alone; treat a
+    // sequence cut off by the end of the string like an illegal byte.
+    if (step == 0 || step > len - i) {
       step = 1;
       snprintf(hex, sizeof(hex), "%x", str[i]);
     } else {
@@ -502,14 +507,16 @@ bool UNICHARSET::SizesDistinct(UNICHAR_ID id1, UNICHAR_ID id2) const {
 // It does this by depth-first tail recursion on increasing length matches
 // to the UNICHARSET, saving the first encountered result that encodes the
 // maximum total length of str. It stops on a failure to encode to make
-// the overall process of encoding a partially failed string more efficient.
+// the overall process of encoding a partially failed string more efficient,
+// and never searches the same position of str twice.
 // See unicharset.h for definition of the args.
 void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
                                std::vector<UNICHAR_ID> *encoding,
                                std::vector<char> *lengths,
                                unsigned *best_total_length,
                                std::vector<UNICHAR_ID> *best_encoding,
-                               std::vector<char> *best_lengths) const {
+                               std::vector<char> *best_lengths,
+                               std::vector<bool> *tried) const {
   if (str_index > static_cast<int>(*best_total_length)) {
     // This is the best result so far.
     *best_total_length = str_index;
@@ -521,6 +528,16 @@ void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
   if (str_index == str_length) {
     return;
   }
+  // How far the rest of str can be encoded does not depend on how str_index
+  // was reached, and only the first encoding of a given length is kept, so a
+  // second search from the same position cannot improve the result. Without
+  // this check a string that fails to encode costs one search per way of
+  // splitting its encodable prefix, which is exponential in its length when
+  // the unicharset contains e.g. both 'a' and 'aa'.
+  if ((*tried)[str_index]) {
+    return;
+  }
+  (*tried)[str_index] = true;
   int encoding_index = encoding->size();
   // Find the length of the first matching unicharset member.
   int length = ids.minmatch(str + str_index);
@@ -534,7 +551,7 @@ void UNICHARSET::encode_string(const char *str, int str_index, int str_length,
       encoding->push_back(id);
       lengths->push_back(length);
       encode_string(str, str_index + length, str_length, encoding, lengths,
-                    best_total_length, best_encoding, best_lengths);
+                    best_total_length, best_encoding, best_lengths, tried);
       if (static_cast<int>(*best_total_length) == str_length) {
         return; // Tail recursion success!
       }
@@ -678,18 +695,18 @@ void UNICHARSET::unichar_insert(const char *const unichar_repr,
         encode_string(str, true, &encoding, nullptr, nullptr)) {
       return;
     }
+    // Reject an over-long representation before a slot exists for it:
+    // a slot that is never registered in ids leaves unichars and ids out of
+    // step, and callers rely on an insert either adding exactly one unichar
+    // or being a no-op.
+    if (cleaned.size() > UNICHAR_LEN) {
+      fprintf(stderr, "Utf8 buffer too big, size>%d for %s\n", UNICHAR_LEN,
+              unichar_repr);
+      return;
+    }
     unichars.emplace_back();
     auto &u = unichars.back();
-    int index = 0;
-    do {
-      if (index >= UNICHAR_LEN) {
-        fprintf(stderr, "Utf8 buffer too big, size>%d for %s\n", UNICHAR_LEN,
-                unichar_repr);
-        return;
-      }
-      u.representation[index++] = *str++;
-    } while (*str != '\0');
-    u.representation[index] = '\0';
+    strcpy(u.representation, str);
     this->set_script(unichars.size() - 1, null_script);
     // If the given unichar_repr represents a fragmented character, set
     // fragment property to a pointer to CHAR_FRAGMENT class instance with
@@ -934,8 +951,12 @@ bool UNICHARSET::load_via_fgets(
     this->set_bearing_stats(id, bearing, bearing_sd);
     this->set_advance_stats(id, advance, advance_sd);
     this->set_direction(id, static_cast<UNICHARSET::Direction>(direction));
-    this->set_other_case(id, (other_case < unicharset_size) ? other_case : id);
-    this->set_mirror(id, (mirror < unicharset_size) ? mirror : id);
+    // other_case and mirror are stored as read and used as indices into
+    // unichars by the recogniser, so an id outside [0, unicharset_size)
+    // (including a negative one) falls back to the unichar itself.
+    this->set_other_case(
+        id, (other_case >= 0 && other_case < unicharset_size) ? other_case : id);
+    this->set_mirror(id, (mirror >= 0 && mirror < unicharset_size) ? mirror : id);
     this->set_normed(id, normed[0] != '\0' ? normed : unichar);
   }
   post_load_setup();
@@ -1145,7 +1166,11 @@ CHAR_FRAGMENT *CHAR_FRAGMENT::parse_from_string(const char *string) {
   ptr++; // move to the next character
   int step = 0;
   while ((ptr + step) < (string + len) && *(ptr + step) != kSeparator) {
-    step += UNICHAR::utf8_step(ptr + step);
+    const int char_step = UNICHAR::utf8_step(ptr + step);
+    if (char_step == 0) {
+      return nullptr; // illegal UTF-8, which would never reach the separator
+    }
+    step += char_step;
   }
   if (step == 0 || step > UNICHAR_LEN) {
     return nullptr; // no character for unichar or the character is too long

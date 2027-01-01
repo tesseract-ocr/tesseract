@@ -320,7 +320,9 @@ int os_detect_blobs(const std::vector<int> *allowed_scripts, BLOBNBOX_CLIST *blo
   // tprintf("Number of blobs to try = %d\n", real_max);
 
   // If there are too few characters, skip this page entirely.
-  if (real_max < minCharactersToTry / 2) {
+  // An empty sample is always too few, even if min_characters_to_try is < 2
+  // (QRSequenceGenerator would otherwise be constructed with N = 0).
+  if (real_max <= 0 || real_max < minCharactersToTry / 2) {
     tprintf("Too few characters. Skipping this page\n");
     return 0;
   }

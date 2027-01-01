@@ -32,7 +32,8 @@ class QRSequenceGenerator {
 public:
   // Object is initialized with the size of the output range.
   explicit QRSequenceGenerator(int N) : N_(N), next_num_(0) {
-    num_bits_ = static_cast<int>(ceil(log(static_cast<double>(N)) / log(2.0)));
+    // An empty range needs no bits; log(0) would raise FE_DIVBYZERO.
+    num_bits_ = N > 1 ? static_cast<int>(ceil(log(static_cast<double>(N)) / log(2.0))) : 0;
   }
 
   // Main worker method that retrieves the next number in the sequence.

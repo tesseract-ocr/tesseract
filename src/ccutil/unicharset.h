@@ -1048,6 +1048,8 @@ private:
   // lengths is a working set of lengths of each element of encoding.
   // best_total_length is the longest length of str that has been successfully
   // encoded so far.
+  // tried has one entry per byte of str and marks the values of str_index
+  // from which the search has already been run.
   // On return:
   // best_encoding contains the encoding that used the longest part of str.
   // best_lengths (may be null) contains the lengths of best_encoding.
@@ -1055,7 +1057,8 @@ private:
                      std::vector<UNICHAR_ID> *encoding,
                      std::vector<char> *lengths, unsigned *best_total_length,
                      std::vector<UNICHAR_ID> *best_encoding,
-                     std::vector<char> *best_lengths) const;
+                     std::vector<char> *best_lengths,
+                     std::vector<bool> *tried) const;
 
   // Gets the properties for a grapheme string, combining properties for
   // multiple characters in a meaningful way where possible.

@@ -212,6 +212,8 @@ void Tesseract::split_word(WERD_RES *word, unsigned split_pt, WERD_RES **right_p
  *  join word2 (including any recognized data / seam array / etc)
  *  onto the right of word and then delete word2.
  *  Also, if orig_bb is provided, stitch it back into word.
+ *  The box_word of word is not rebuilt: the caller must call SetupBoxWord()
+ *  once the whole word has been joined.
  **********************************************************************/
 void Tesseract::join_words(WERD_RES *word, WERD_RES *word2, BlamerBundle *orig_bb) const {
   TBOX prev_box = word->chopped_word->blobs.back()->bounding_box();
@@ -291,8 +293,10 @@ void Tesseract::join_words(WERD_RES *word, WERD_RES *word2, BlamerBundle *orig_b
     delete word->blamer_bundle;
     word->blamer_bundle = orig_bb;
   }
-  word->SetupBoxWord();
-  word->reject_map.initialise(word->box_word->length());
+  // The box_word is not rebuilt here: it is only needed for the complete
+  // word, and rebuilding it at every join of a recursive split costs time
+  // cubic in the number of blobs. Callers set it up once after the last join.
+  word->reject_map.initialise(word->rebuild_word->NumBlobs());
   delete word2;
 }
 

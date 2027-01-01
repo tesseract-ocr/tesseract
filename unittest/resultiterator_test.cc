@@ -3,6 +3,7 @@
 #include <tesseract/resultiterator.h>
 #include <memory>
 #include <string>
+#include <vector>
 #include "image.h"      // for Image
 #include "pageres.h"
 #include "scrollview.h"
@@ -426,6 +427,59 @@ TEST_F(ResultIteratorTest, RestartParagraphTest) {
     delete[] paragraph_text;
     delete[] start_text;
   } while (it->Next(tesseract::RIL_WORD));
+  delete it;
+}
+
+// Tests that copying a layout-only iterator (no recognition, so symbols are
+// blobs) preserves its position within the word at every symbol.
+TEST_F(ResultIteratorTest, CopyLayoutIteratorTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("phototest.tif");
+  PageIterator *it = api_.AnalyseLayout();
+  ASSERT_NE(it, nullptr);
+  PageIterator assigned(*it);
+  bool has_next = true;
+  while (has_next) {
+    int left;
+    int top;
+    int right;
+    int bottom;
+    ASSERT_TRUE(it->BoundingBox(tesseract::RIL_SYMBOL, &left, &top, &right, &bottom));
+
+    PageIterator copy(*it);
+    EXPECT_EQ(it->Cmp(copy), 0);
+    int copy_left;
+    int copy_top;
+    int copy_right;
+    int copy_bottom;
+    ASSERT_TRUE(copy.BoundingBox(tesseract::RIL_SYMBOL, &copy_left, &copy_top, &copy_right,
+                                 &copy_bottom));
+    EXPECT_EQ(left, copy_left);
+    EXPECT_EQ(top, copy_top);
+    EXPECT_EQ(right, copy_right);
+    EXPECT_EQ(bottom, copy_bottom);
+    EXPECT_EQ(it->IsAtBeginningOf(tesseract::RIL_WORD), copy.IsAtBeginningOf(tesseract::RIL_WORD));
+    EXPECT_EQ(it->IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL),
+              copy.IsAtFinalElement(tesseract::RIL_WORD, tesseract::RIL_SYMBOL));
+    EXPECT_EQ(it->IsAtFinalElement(tesseract::RIL_TEXTLINE, tesseract::RIL_SYMBOL),
+              copy.IsAtFinalElement(tesseract::RIL_TEXTLINE, tesseract::RIL_SYMBOL));
+
+    assigned = *it;
+    EXPECT_EQ(it->Cmp(assigned), 0);
+    ASSERT_TRUE(assigned.BoundingBox(tesseract::RIL_SYMBOL, &copy_left, &copy_top, &copy_right,
+                                     &copy_bottom));
+    EXPECT_EQ(left, copy_left);
+    EXPECT_EQ(top, copy_top);
+    EXPECT_EQ(right, copy_right);
+    EXPECT_EQ(bottom, copy_bottom);
+
+    // Stepping the copy must land where stepping the original lands.
+    has_next = it->Next(tesseract::RIL_SYMBOL);
+    EXPECT_EQ(copy.Next(tesseract::RIL_SYMBOL), has_next);
+    if (has_next) {
+      EXPECT_EQ(it->Cmp(copy), 0);
+    }
+  }
   delete it;
 }
 
@@ -936,6 +990,51 @@ TEST_F(ResultIteratorTest, NonNullConfidencesTest) {
     }
   } while (r_it->Next(tesseract::RIL_WORD));
   delete r_it;
+}
+
+// A ChoiceIterator owns its iterator over the blob choices, so each copy
+// needs its own. Copies are made for example by a vector which grows.
+TEST_F(ResultIteratorTest, ChoiceIteratorCopyTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("trainingitalline.tif");
+  api_.SetPageSegMode(tesseract::PSM_SINGLE_BLOCK);
+  ASSERT_EQ(api_.Recognize(nullptr), 0);
+  std::unique_ptr<ResultIterator> r_it(api_.GetIterator());
+  ASSERT_NE(r_it, nullptr);
+  // The vector has no reserved space, so it moves its elements several times.
+  std::vector<tesseract::ChoiceIterator> cache;
+  std::vector<std::string> texts;
+  std::vector<float> confidences;
+  do {
+    if (!r_it->Empty(tesseract::RIL_SYMBOL)) {
+      tesseract::ChoiceIterator c_it(*r_it);
+      const char *text = c_it.GetUTF8Text();
+      texts.emplace_back(text != nullptr ? text : "");
+      confidences.push_back(c_it.Confidence());
+      cache.push_back(c_it);
+    }
+  } while (cache.size() < 40 && r_it->Next(tesseract::RIL_SYMBOL));
+  ASSERT_GT(cache.size(), 8U);
+  // The originals are gone, the copies still give the same choices.
+  for (size_t i = 0; i < cache.size(); ++i) {
+    const char *text = cache[i].GetUTF8Text();
+    EXPECT_EQ(texts[i], text != nullptr ? text : "") << "symbol " << i;
+    EXPECT_EQ(confidences[i], cache[i].Confidence()) << "symbol " << i;
+  }
+  // A copy moves on without its original, and an assignment replaces what
+  // the target had.
+  tesseract::ChoiceIterator target(cache[1]);
+  target = cache[0];
+  tesseract::ChoiceIterator &same = target;
+  target = same;
+  const char *text = target.GetUTF8Text();
+  EXPECT_EQ(texts[0], text != nullptr ? text : "");
+  EXPECT_EQ(confidences[0], target.Confidence());
+  while (target.Next()) {
+  }
+  text = cache[0].GetUTF8Text();
+  EXPECT_EQ(texts[0], text != nullptr ? text : "");
+  EXPECT_EQ(confidences[0], cache[0].Confidence());
 }
 
 // Tests that words of languages which are written without spaces only have a

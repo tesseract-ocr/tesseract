@@ -38,6 +38,7 @@
 #include <cinttypes> // for PRId32
 #include <cmath>     // for std::sqrt
 #include <cstdint>   // for int16_t, int32_t
+#include <vector>    // for std::vector
 
 struct Pix;
 
@@ -552,7 +553,7 @@ private:
   bool owns_cblob_ = false;
 };
 
-class TO_ROW : public ELIST2<TO_ROW>::LINK {
+class TESS_API TO_ROW : public ELIST2<TO_ROW>::LINK {
 public:
   static const int kErrorWeight = 3;
 
@@ -604,6 +605,9 @@ public:
       float bottom, float row_size);
   void insert_blob( // put in row in order
       BLOBNBOX *blob);
+  // Puts the blobs in the row like calls of insert_blob for each of them in
+  // the given order, but in one pass over the row. Clears the vector.
+  void insert_blobs(std::vector<BLOBNBOX *> &new_blobs);
 
   BLOBNBOX_LIST *blob_list() { // get list
     return &blobs;
@@ -817,12 +821,6 @@ void find_cblob_limits( // get y limits
     float rightx,
     FCOORD rotation, // for landscape
     float &ymin,     // output y limits
-    float &ymax);
-void find_cblob_vlimits( // get y limits
-    C_BLOB *blob,        // blob to search
-    float leftx,         // x limits
-    float rightx,
-    float &ymin, // output y limits
     float &ymax);
 void find_cblob_hlimits( // get x limits
     C_BLOB *blob,        // blob to search

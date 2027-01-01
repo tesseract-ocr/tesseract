@@ -59,13 +59,16 @@ void make_single_word(bool one_blob, TO_ROW_LIST *rows, ROW_LIST *real_rows) {
     // to create the word.
     C_BLOB_LIST cblobs;
     C_BLOB_IT cblob_it(&cblobs);
+    C_OUTLINE_IT cout_it;
     BLOBNBOX_IT box_it(row->blob_list());
     for (; !box_it.empty(); box_it.forward()) {
       BLOBNBOX *bblob = box_it.extract();
       if (bblob->joined_to_prev() || (one_blob && !cblob_it.empty())) {
         auto cblob = bblob->remove_cblob();
         if (cblob != nullptr) {
-          C_OUTLINE_IT cout_it(cblob_it.data()->out_list());
+          // cout_it is already on the outlines of cblob_it.data(); rewinding it
+          // to the head at every join would make this quadratic in the number
+          // of joined blobs.
           cout_it.move_to_last();
           cout_it.add_list_after(cblob->out_list());
           delete cblob;
@@ -74,6 +77,7 @@ void make_single_word(bool one_blob, TO_ROW_LIST *rows, ROW_LIST *real_rows) {
         auto cblob = bblob->remove_cblob();
         if (cblob != nullptr) {
           cblob_it.add_after_then_move(cblob);
+          cout_it.set_to_list(cblob->out_list());
         }
       }
       delete bblob;
@@ -566,7 +570,9 @@ WERD *make_real_word(BLOBNBOX_IT *box_it, // iterator
     if (bblob->joined_to_prev()) {
       auto cblob = bblob->remove_cblob();
       if (cblob != nullptr) {
-        cout_it.set_to_list(cblob_it.data()->out_list());
+        // cout_it is already on the outlines of cblob_it.data(); rewinding it
+        // to the head at every join would make this quadratic in the number
+        // of joined blobs.
         cout_it.move_to_last();
         cout_it.add_list_after(cblob->out_list());
         delete cblob;
@@ -575,6 +581,7 @@ WERD *make_real_word(BLOBNBOX_IT *box_it, // iterator
       auto cblob = bblob->remove_cblob();
       if (cblob != nullptr) {
         cblob_it.add_after_then_move(cblob);
+        cout_it.set_to_list(cblob->out_list());
       }
     }
     delete bblob;

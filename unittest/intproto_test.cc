@@ -50,7 +50,8 @@ const char kMinUnicharset[] =
 //   uint16 NumProtos, uint8 NumProtoSets, uint8 NumConfigs.
 std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
                               uint32_t num_classes, uint32_t unicharset_size,
-                              uint8_t num_proto_sets = 0, uint16_t num_protos = 0) {
+                              uint8_t num_proto_sets = 0, uint16_t num_protos = 0,
+                              uint8_t num_configs = 0) {
   std::vector<char> data;
   auto append = [&data](const void *p, size_t n) {
     const char *b = static_cast<const char *>(p);
@@ -67,7 +68,6 @@ std::vector<char> MakeInttemp(int32_t version_id, uint32_t num_class_pruners,
     data.resize(data.size() + num_class_pruners * sizeof(CLASS_PRUNER_STRUCT));
   }
   for (uint32_t c = 0; c < num_classes && c < MAX_NUM_CLASSES; ++c) {
-    uint8_t num_configs = 0;
     append(&num_protos, sizeof(num_protos));
     append(&num_proto_sets, sizeof(num_proto_sets));
     append(&num_configs, sizeof(num_configs));
@@ -149,20 +149,29 @@ std::vector<char> MakeLegacyInttemp(int32_t version_id, uint32_t num_classes,
   uint16_t num_protos = 0;
   uint8_t num_proto_sets = 0;
   uint8_t num_configs = 0;
+  // Before version 3 each class has 32 config lengths (OLD_MAX_NUM_CONFIGS).
+  const uint16_t config_lengths[32] = {};
   for (uint32_t c = 0; c < num_classes && c < MAX_NUM_CLASSES; ++c) {
     append(&num_protos, sizeof(num_protos));
     append(&num_proto_sets, sizeof(num_proto_sets));
     append(&num_configs, sizeof(num_configs));
+    append(config_lengths, sizeof(config_lengths));
   }
   return data;
 }
 
-// Writes a traineddata file with a minimal unicharset and the given
-// (corrupt) inttemp component to dir/eng.traineddata.
-bool WriteCorruptTraineddata(const std::string &dir, const std::vector<char> &inttemp) {
+// Writes a traineddata file with a minimal unicharset, the given (corrupt)
+// inttemp component and optionally a shape table to dir/eng.traineddata.
+bool WriteCorruptTraineddata(const std::string &dir,
+                             const std::vector<char> &inttemp,
+                             const std::vector<char> &shapetable = {}) {
   TessdataManager mgr;
   mgr.OverwriteEntry(TESSDATA_UNICHARSET, kMinUnicharset, sizeof(kMinUnicharset) - 1);
   mgr.OverwriteEntry(TESSDATA_INTTEMP, inttemp.data(), static_cast<int>(inttemp.size()));
+  if (!shapetable.empty()) {
+    mgr.OverwriteEntry(TESSDATA_SHAPE_TABLE, shapetable.data(),
+                       static_cast<int>(shapetable.size()));
+  }
   return mgr.SaveFile((dir + "/eng.traineddata").c_str(), nullptr);
 }
 
@@ -188,8 +197,9 @@ protected:
   }
   // Expects the legacy engine to reject the corrupted traineddata
   // gracefully (init failure) instead of corrupting memory.
-  void ExpectInitFails(const std::vector<char> &inttemp) {
-    ASSERT_TRUE(WriteCorruptTraineddata(dir_, inttemp));
+  void ExpectInitFails(const std::vector<char> &inttemp,
+                       const std::vector<char> &shapetable = {}) {
+    ASSERT_TRUE(WriteCorruptTraineddata(dir_, inttemp, shapetable));
     tesseract::TessBaseAPI api;
     EXPECT_EQ(api.Init(dir_.c_str(), "eng", tesseract::OEM_TESSERACT_ONLY), -1);
   }
@@ -285,6 +295,32 @@ TEST_F(IntprotoTest, AcceptsConfigsWithinFontSet) {
   EXPECT_TRUE(ReadsInttemp(MakeInttempWithFontSet(MAX_NUM_CONFIGS, 0, MAX_NUM_CONFIGS)));
 }
 
+// A shape table is a list of shapes, each with a byte which says whether the
+// shape is present. An absent shape is a null pointer in memory, which the
+// classifier cannot use, so a model with such a shape table is rejected.
+TEST_F(IntprotoTest, RejectsShapeTableWithAbsentShape) {
+  // A valid inttemp, so that the shape table is the only reason to fail.
+  const std::vector<char> inttemp = MakeInttempWithFontSet(0, 0, 0);
+  ASSERT_TRUE(ReadsInttemp(inttemp));
+  // One shape, which is absent.
+  ExpectInitFails(inttemp, {1, 0, 0, 0, 0});
+  // An absent shape after a shape without unichars.
+  ExpectInitFails(inttemp, {2, 0, 0, 0, /* present */ 1, /* sorted */ 0,
+                            /* no unichars */ 0, 0, 0, 0, /* absent */ 0});
+}
+
+// A class with NumConfigs > MAX_NUM_CONFIGS: the integer matcher uses it as
+// a loop bound over MAX_NUM_CONFIGS-sized arrays. Checked in both the current
+// layout and the version 3 layout, which stores a fixed number of
+// ConfigLengths and so used to bypass the check.
+TEST_F(IntprotoTest, RejectsTooManyConfigs) {
+  ExpectInitFails(MakeInttemp(-5, 0, 1, 1, 0, 0, MAX_NUM_CONFIGS + 1));
+}
+
+TEST_F(IntprotoTest, RejectsTooManyConfigsInOldFormat) {
+  ExpectInitFails(MakeInttemp(-3, 0, 1, 1, 0, 0, MAX_NUM_CONFIGS + 1));
+}
+
 // unicharset_size exceeds MAX_NUM_CLASSES: the version < 2 class-id-index
 // read would write past the end of IndexFor[].
 TEST_F(IntprotoTest, RejectsTooLargeUnicharsetSize) {
@@ -313,6 +349,27 @@ TEST_F(IntprotoTest, RejectsNonContiguousClassIds) {
   EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 4})));
   EXPECT_FALSE(ReadsInttemp(MakeLegacyInttemp(-1, 3, 4, {1, 2, 2})));
   ExpectInitFails(MakeLegacyInttemp(-1, 1, 2, {2}));
+}
+
+// A component which ends early must be rejected: the memory which a short
+// read should have filled is not initialized. Nothing follows the classes in
+// version 3, so only the short read itself tells there.
+TEST_F(IntprotoTest, RejectsTruncatedInttemp) {
+  for (const auto &complete : {MakeInttempWithProtos(1, 1), MakeInttempWithFontSet(2, 0, 2)}) {
+    ASSERT_TRUE(ReadsInttemp(complete));
+    const size_t pruner_begin = 4 * sizeof(uint32_t);
+    const size_t pruner_end = pruner_begin + sizeof(CLASS_PRUNER_STRUCT);
+    std::vector<char> inttemp = complete;
+    for (size_t size = complete.size() - 1; size > 0; --size) {
+      inttemp.resize(size);
+      EXPECT_FALSE(ReadsInttemp(inttemp)) << "size " << size << " of " << complete.size();
+      // The class pruner is large and uniform: a cut every 1000 bytes is
+      // enough there, every cut elsewhere.
+      if (size > pruner_begin + 1000 && size <= pruner_end) {
+        size -= 999;
+      }
+    }
+  }
 }
 
 } // namespace

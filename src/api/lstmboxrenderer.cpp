@@ -71,7 +71,10 @@ char *TessBaseAPI::GetLSTMBoxText(int page_number = 0) {
     // Use bounding box for whole line for everything
     res_it->BoundingBox(RIL_TEXTLINE, &left, &top, &right, &bottom);
     do {
-      lstm_box_str += std::unique_ptr<const char[]>(res_it->GetUTF8Text(RIL_SYMBOL)).get();
+      const std::unique_ptr<const char[]> symbol(res_it->GetUTF8Text(RIL_SYMBOL));
+      if (symbol != nullptr) {
+        lstm_box_str += symbol.get();
+      }
       res_it->Next(RIL_SYMBOL);
     } while (!res_it->Empty(RIL_BLOCK) && !res_it->IsAtBeginningOf(RIL_SYMBOL));
     lstm_box_str += " " + std::to_string(left);

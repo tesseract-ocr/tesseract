@@ -167,12 +167,14 @@ public:
                        float *certainty) const;
   // Returns the index (label) of the best value at the given timestep,
   // and if not null, sets the score to the log of the corresponding value.
+  // Returns -1 if there is no best value, eg if all the values are NaN.
   int BestLabel(int t, float *score) const {
     return BestLabel(t, -1, -1, score);
   }
   // Returns the index (label) of the best value at the given timestep,
   // excluding not_this and not_that, and if not null, sets the score to the
   // log of the corresponding value.
+  // Returns -1 if there is no best value, eg if all the values are NaN.
   int BestLabel(int t, int not_this, int not_that, float *score) const;
   // Returns the best start position out of range (into which both start and end
   // must fit) to obtain the highest cumulative score for the given labels.

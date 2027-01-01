@@ -36,6 +36,12 @@ namespace tesseract {
 struct NORM_PROTOS {
   explicit NORM_PROTOS(size_t n) : NumProtos(n), Protos(n) {
   }
+  ~NORM_PROTOS() {
+    for (auto &protos : Protos) {
+      FreeProtoList(&protos);
+    }
+    delete[] ParamDesc;
+  }
   int NumParams = 0;
   int NumProtos;
   PARAM_DESC *ParamDesc = nullptr;
@@ -161,14 +167,8 @@ float Classify::ComputeNormMatch(CLASS_ID ClassId, const FEATURE_STRUCT &feature
 } /* ComputeNormMatch */
 
 void Classify::FreeNormProtos() {
-  if (NormProtos != nullptr) {
-    for (int i = 0; i < NormProtos->NumProtos; i++) {
-      FreeProtoList(&NormProtos->Protos[i]);
-    }
-    delete[] NormProtos->ParamDesc;
-    delete NormProtos;
-    NormProtos = nullptr;
-  }
+  delete NormProtos;
+  NormProtos = nullptr;
 }
 
 /**
@@ -177,7 +177,8 @@ void Classify::FreeNormProtos() {
  * the data structure by reading from the specified File.
  * @param fp open text file to read normalization protos from
  * Globals: none
- * @return Character normalization protos.
+ * @return Character normalization protos or nullptr if the header of the
+ * file is not valid or has too few parameters for them.
  */
 NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
   char unichar[2 * UNICHAR_LEN + 1];
@@ -190,7 +191,23 @@ NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
 
   /* read file header and save in data structure */
   NormProtos->NumParams = ReadSampleSize(fp);
-  NormProtos->ParamDesc = ReadParamDesc(fp, NormProtos->NumParams);
+  if (NormProtos->NumParams >= 0) {
+    NormProtos->ParamDesc = ReadParamDesc(fp, NormProtos->NumParams);
+  }
+  if (NormProtos->ParamDesc == nullptr) {
+    // ReadSampleSize or ReadParamDesc reported it.
+    delete NormProtos;
+    return nullptr;
+  }
+  // ComputeNormMatch uses the mean and the weight of each prototype for the
+  // parameters CharNormY to CharNormRy, so prototypes with fewer dimensions
+  // cannot be used.
+  if (NormProtos->NumParams <= CharNormRy) {
+    tprintf("Error: normproto file has %d parameters, at least %d expected.\n",
+            NormProtos->NumParams, CharNormRy + 1);
+    delete NormProtos;
+    return nullptr;
+  }
 
   /* read protos for each class into a separate list */
   const int kMaxLineSize = 100;
@@ -214,7 +231,17 @@ NORM_PROTOS *Classify::ReadNormProtos(TFile *fp) {
           // ReadPrototype reported it. The rest cannot be trusted.
           break;
         }
-        Protos = push_last(Protos, Proto);
+        if (Proto->Style == PROTOSTYLE::spherical) {
+          // ComputeNormMatch uses the weight of each dimension, which a
+          // spherical prototype does not have.
+          tprintf("Error: prototype for unichar %s in normproto file is spherical.\n", unichar);
+          FreePrototype(Proto);
+          continue;
+        }
+        // ComputeNormMatch takes the minimum over the whole list, so the order
+        // does not matter. Use push, as push_last walks the list on each call
+        // and NumProtos comes from the model file.
+        Protos = push(Protos, Proto);
       }
       NormProtos->Protos[unichar_id] = Protos;
     } else {

@@ -256,12 +256,20 @@ bool AddIntClass(INT_TEMPLATES_STRUCT *Templates, CLASS_ID ClassId, INT_CLASS_ST
  *
  * Globals: none
  *
- * @return Index of next free config.
+ * @return Index of next free config, or -1 if the class is full.
  */
 int AddIntConfig(INT_CLASS_STRUCT *Class) {
   int Index;
 
-  assert(Class->NumConfigs < MAX_NUM_CONFIGS);
+  // The config id indexes ConfigLengths[] and the config bit mask of each
+  // proto, which both have room for MAX_NUM_CONFIGS configs only, so reject
+  // a full class instead of writing out of bounds. The previous check was a
+  // debug-only assertion that release builds skip.
+  if (Class->NumConfigs >= MAX_NUM_CONFIGS) {
+    tesserr << "Error: class already has MAX_NUM_CONFIGS " << MAX_NUM_CONFIGS
+            << " configs in AddIntConfig\n";
+    return -1;
+  }
 
   Index = Class->NumConfigs++;
   Class->ConfigLengths[Index] = 0;
@@ -553,7 +561,15 @@ INT_TEMPLATES_STRUCT *Classify::CreateIntTemplates(CLASSES FloatProtos,
     }
 
     for (ConfigId = 0; ConfigId < FClass->NumConfigs; ConfigId++) {
-      AddIntConfig(IClass);
+      if (AddIntConfig(IClass) < 0) {
+        // The class has more configs than the int templates can hold. The
+        // template set owns IClass by now, so deleting it cleans up the
+        // classes added so far.
+        tesserr << "Error: too many configs for class "
+                << target_unicharset.id_to_unichar(ClassId) << " in CreateIntTemplates\n";
+        delete IntTemplates;
+        return nullptr;
+      }
       ConvertConfig(FClass->Configurations[ConfigId], ConfigId, IClass);
     }
   }
@@ -635,12 +651,15 @@ INT_TEMPLATES_STRUCT::INT_TEMPLATES_STRUCT() : NumClasses(0), NumClassPruners(0)
 
 INT_TEMPLATES_STRUCT::~INT_TEMPLATES_STRUCT() {
   // The counts come from an untrusted file, so never trust them to bound
-  // the loops over the fixed-size arrays.
-  for (unsigned i = 0; i < NumClasses && i < MAX_NUM_CLASSES; i++) {
-    delete Class[i];
+  // the loops over the fixed-size arrays. ReadIntTemplates also stores the
+  // classes and class pruners of old formats by class id, so when it gives up
+  // on a bad file there can be entries at or above the counts; unused entries
+  // are nullptr.
+  for (auto *c : Class) {
+    delete c;
   }
-  for (unsigned i = 0; i < NumClassPruners && i < MAX_NUM_CLASS_PRUNERS; i++) {
-    delete ClassPruners[i];
+  for (auto *p : ClassPruners) {
+    delete p;
   }
 }
 
@@ -681,20 +700,28 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
   /* first read the high level template struct */
   Templates = new INT_TEMPLATES_STRUCT;
   // Read Templates in parts for 64 bit compatibility.
+  // A short read leaves the destination with whatever it held before, so a
+  // component that ends early is rejected instead of being used half-filled.
   uint32_t unicharset_size;
   if (fp->FReadEndian(&unicharset_size, sizeof(unicharset_size), 1) != 1) {
     tprintf("Bad read of inttemp!\n");
+    delete Templates;
+    return nullptr;
   }
   int32_t version_id = 0;
   if (fp->FReadEndian(&version_id, sizeof(version_id), 1) != 1 ||
       fp->FReadEndian(&Templates->NumClassPruners, sizeof(Templates->NumClassPruners), 1) != 1) {
     tprintf("Bad read of inttemp!\n");
+    delete Templates;
+    return nullptr;
   }
   if (version_id < 0) {
     // This file has a version id!
     version_id = -version_id;
     if (fp->FReadEndian(&Templates->NumClasses, sizeof(Templates->NumClasses), 1) != 1) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
   } else {
     Templates->NumClasses = version_id;
@@ -735,10 +762,14 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     std::vector<int16_t> IndexFor(MAX_NUM_CLASSES);
     if (fp->FReadEndian(&IndexFor[0], sizeof(IndexFor[0]), unicharset_size) != unicharset_size) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
     if (fp->FReadEndian(&ClassIdFor[0], sizeof(ClassIdFor[0]), Templates->NumClasses) !=
         Templates->NumClasses) {
       tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
     // Each class id indexes Class[] and (divided by CLASSES_PER_CP)
     // ClassPruners[]. A negative id does not raise max_class_id and therefore
@@ -772,6 +803,12 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     Pruner = new CLASS_PRUNER_STRUCT;
     if (fp->FReadEndian(Pruner, sizeof(Pruner->p[0][0][0][0]), kNumBuckets) != kNumBuckets) {
       tprintf("Bad read of inttemp!\n");
+      delete Pruner;
+      for (unsigned k = 0; k < i; k++) {
+        delete TempClassPruner[k];
+      }
+      delete Templates;
+      return nullptr;
     }
     if (version_id < 2) {
       TempClassPruner[i] = Pruner;
@@ -859,6 +896,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
         fp->FRead(&Class->NumProtoSets, sizeof(Class->NumProtoSets), 1) != 1 ||
         fp->FRead(&Class->NumConfigs, sizeof(Class->NumConfigs), 1) != 1) {
       tprintf("Bad read of inttemp!\n");
+      delete Class;
+      delete Templates;
+      return nullptr;
     }
     if (version_id == 0) {
       // Only version 0 writes 5 pointless pointers to the file.
@@ -866,6 +906,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
         int32_t junk;
         if (fp->FRead(&junk, sizeof(junk), 1) != 1) {
           tprintf("Bad read of inttemp!\n");
+          delete Class;
+          delete Templates;
+          return nullptr;
         }
       }
     }
@@ -875,8 +918,12 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     // instead of writing out of bounds. ProtoLengths and ProtoSets[] are
     // sized from NumProtoSets but indexed by proto id up to NumProtos (see
     // FindGoodProtos and AddIntProto), so the protos must fit in the sets.
+    // Class->NumConfigs bounds the loops over the arrays with MAX_NUM_CONFIGS
+    // entries in the integer matcher. Check the stored value itself: for a
+    // file older than version 4 num_configs is the fixed number of
+    // ConfigLengths in the file, not the number of configs of the class.
     if (Class->NumProtos > MAX_NUM_PROTOS || Class->NumProtoSets > MAX_NUM_PROTO_SETS ||
-        Class->NumProtos > MaxNumIntProtosIn(Class) || num_configs > MaxNumConfigs) {
+        Class->NumProtos > MaxNumIntProtosIn(Class) || Class->NumConfigs > MaxNumConfigs) {
       tprintf("Error: invalid counts for class %u in inttemp: NumProtos=%u, NumProtoSets=%u, "
               "NumConfigs=%u\n",
               i, Class->NumProtos, Class->NumProtoSets, Class->NumConfigs);
@@ -887,6 +934,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
     }
     if (fp->FReadEndian(Class->ConfigLengths.data(), sizeof(uint16_t), num_configs) != num_configs) {
       tprintf("Bad read of inttemp!\n");
+      delete Class;
+      delete Templates;
+      return nullptr;
     }
     if (version_id < 2) {
       ClassForClassId(Templates, ClassIdFor[i]) = Class;
@@ -901,6 +951,8 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
       if (fp->FRead(&Class->ProtoLengths[0], sizeof(uint8_t), MaxNumIntProtosIn(Class)) !=
           static_cast<size_t>(MaxNumIntProtosIn(Class))) {
         tprintf("Bad read of inttemp!\n");
+        delete Templates;
+        return nullptr;
       }
     }
 
@@ -911,6 +963,9 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
       if (fp->FReadEndian(&ProtoSet->ProtoPruner, sizeof(ProtoSet->ProtoPruner[0][0][0]),
                           num_buckets) != num_buckets) {
         tprintf("Bad read of inttemp!\n");
+        delete ProtoSet;
+        delete Templates;
+        return nullptr;
       }
       for (x = 0; x < PROTOS_PER_PROTO_SET; x++) {
         if (fp->FRead(&ProtoSet->Protos[x].A, sizeof(ProtoSet->Protos[x].A), 1) != 1 ||
@@ -918,19 +973,27 @@ INT_TEMPLATES_STRUCT *Classify::ReadIntTemplates(TFile *fp, bool install_font_ta
             fp->FRead(&ProtoSet->Protos[x].C, sizeof(ProtoSet->Protos[x].C), 1) != 1 ||
             fp->FRead(&ProtoSet->Protos[x].Angle, sizeof(ProtoSet->Protos[x].Angle), 1) != 1) {
           tprintf("Bad read of inttemp!\n");
+          delete ProtoSet;
+          delete Templates;
+          return nullptr;
         }
         if (fp->FReadEndian(ProtoSet->Protos[x].Configs.data(),
                             sizeof(ProtoSet->Protos[x].Configs[0]), WerdsPerConfigVec) !=
             WerdsPerConfigVec) {
           tprintf("Bad read of inttemp!\n");
+          delete ProtoSet;
+          delete Templates;
+          return nullptr;
         }
       }
       Class->ProtoSets[j] = ProtoSet;
     }
     if (version_id < 4) {
       Class->font_set_id = -1;
-    } else {
-      fp->FReadEndian(&Class->font_set_id, sizeof(Class->font_set_id), 1);
+    } else if (fp->FReadEndian(&Class->font_set_id, sizeof(Class->font_set_id), 1) != 1) {
+      tprintf("Bad read of inttemp!\n");
+      delete Templates;
+      return nullptr;
     }
   }
 
@@ -1239,19 +1302,16 @@ void FillPPCircularBits(uint32_t ParamTable[NUM_PP_BUCKETS][WERDS_PER_PP_VECTOR]
                         float Center, float Spread, bool debug) {
   int i, FirstBucket, LastBucket;
 
-  if (Spread > 0.5) {
-    Spread = 0.5;
-  }
+  // Spread comes from a parameter (classify_pp_angle_pad) that a config or
+  // traineddata may set to anything; a negative or too large value must not
+  // take the buckets outside the table.
+  Spread = ClipToRange(Spread, 0.0f, 0.5f);
 
   FirstBucket = static_cast<int>(std::floor((Center - Spread) * NUM_PP_BUCKETS));
-  if (FirstBucket < 0) {
-    FirstBucket += NUM_PP_BUCKETS;
-  }
+  FirstBucket = Modulo(FirstBucket, NUM_PP_BUCKETS);
 
   LastBucket = static_cast<int>(std::floor((Center + Spread) * NUM_PP_BUCKETS));
-  if (LastBucket >= NUM_PP_BUCKETS) {
-    LastBucket -= NUM_PP_BUCKETS;
-  }
+  LastBucket = Modulo(LastBucket, NUM_PP_BUCKETS);
   if (debug) {
     tprintf("Circular fill from %d to %d", FirstBucket, LastBucket);
   }

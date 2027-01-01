@@ -20,11 +20,36 @@
 
 #include "tprintf.h"
 
+#include <cstdint> // for INT16_MAX
 #include <limits>
 
 #include <utility> // for std::move
 
 namespace tesseract {
+
+// The maximum width or height of an image (coordinates are int16_t).
+const int kMaxImageSize = INT16_MAX;
+
+// Returns true if all the networks in the stack scale the height and the width
+// of their input in the same way, whatever the size of the input is.
+static bool OutputSizesMatch(const std::vector<Network *> &stack) {
+  // A network either divides a dimension by a scale factor or reduces it to 1.
+  // Two different scale factors which leave something of the largest image
+  // give different results (and not 1) for the square of that size. The
+  // largest size itself tells a large scale factor from a reduction to 1.
+  for (int size : {kMaxImageSize, kMaxImageSize * kMaxImageSize}) {
+    StaticShape input_shape;
+    input_shape.SetShape(1, size, size, stack[0]->NumInputs());
+    StaticShape shape0 = stack[0]->OutputShape(input_shape);
+    for (auto network : stack) {
+      StaticShape shape = network->OutputShape(input_shape);
+      if (shape.height() != shape0.height() || shape.width() != shape0.width()) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
 
 // ni_ and no_ will be set by AddToStack.
 Plumbing::Plumbing(const std::string &name) : Network(NT_PARALLEL, name, 0, 0) {}
@@ -75,6 +100,35 @@ void Plumbing::ConvertToInt() {
   for (auto &i : stack_) {
     i->ConvertToInt();
   }
+}
+
+// Checks the type of the input data and sets the type of the output data.
+// See network.h for details.
+bool Plumbing::CheckIntMode(bool *int_mode) const {
+  if (type_ == NT_SERIES) {
+    // The output of each network is the input of the next one.
+    for (auto &i : stack_) {
+      if (!i->CheckIntMode(int_mode)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  // All parallel types. Each network gets the same input, and the outputs are
+  // packed into a single output, so they must all have the same type.
+  const bool input_mode = *int_mode;
+  for (size_t i = 0; i < stack_.size(); ++i) {
+    bool output_mode = input_mode;
+    if (!stack_[i]->CheckIntMode(&output_mode)) {
+      return false;
+    }
+    if (i == 0) {
+      *int_mode = output_mode;
+    } else if (output_mode != *int_mode) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Provides a pointer to a TRand for any networks that care to use it.
@@ -253,6 +307,14 @@ bool Plumbing::DeSerialize(TFile *fp) {
   if (size == 0 || (type() == NT_SERIES && size == 1)) {
     return false;
   }
+  // A Reversed holds exactly one network (see Reversed::SetNetwork):
+  // Reversed::Forward only runs stack_[0], but AddToStack adds the outputs
+  // of every network to no_, so the next layer would read beyond the
+  // output that is actually produced.
+  if ((type() == NT_XREVERSED || type() == NT_YREVERSED || type() == NT_XYTRANSPOSE) &&
+      size != 1) {
+    return false;
+  }
   for (uint32_t i = 0; i < size; ++i) {
     Network *network = CreateFromFile(fp);
     if (network == nullptr) {
@@ -267,7 +329,30 @@ bool Plumbing::DeSerialize(TFile *fp) {
       delete network;
       return false;
     }
+    // An Input layer passes its data on unchanged, but its ni and no are the
+    // height and depth of the image, so the size checks above say nothing
+    // about the data which it passes on: the layers next to it would read
+    // or write out of bounds. Accept it only at the head of the network, as
+    // the first network of a Series (which may itself be first in a Series).
+    const Network *first = network;
+    while (first->IsPlumbingType()) {
+      first = static_cast<const Plumbing *>(first)->stack_[0];
+    }
+    if (first->type() == NT_INPUT && (type_ != NT_SERIES || i > 0)) {
+      tprintf("Error: Input layer %s is not at the head of the network\n",
+              first->name().c_str());
+      delete network;
+      return false;
+    }
     AddToStack(network);
+  }
+  // All parallel types pack the outputs of their networks into a single output
+  // (see Parallel::Forward), so these must all have the same size. As an Input
+  // is only accepted as the first layer, no network hides the scaling of the
+  // layers before it from this check.
+  if (type_ != NT_SERIES && !OutputSizesMatch(stack_)) {
+    tprintf("Error: the networks in %s produce outputs of different sizes\n", name_.c_str());
+    return false;
   }
   if ((network_flags_ & NF_LAYER_SPECIFIC_LR) && !fp->DeSerialize(learning_rates_)) {
     return false;

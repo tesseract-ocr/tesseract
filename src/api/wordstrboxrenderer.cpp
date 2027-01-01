@@ -68,8 +68,11 @@ char *TessBaseAPI::GetWordStrBoxText(int page_number = 0) {
       wordstr_box_str += " #";
     }
     do {
-      wordstr_box_str += std::unique_ptr<const char[]>(res_it->GetUTF8Text(RIL_WORD)).get();
-      wordstr_box_str += " ";
+      const std::unique_ptr<const char[]> word(res_it->GetUTF8Text(RIL_WORD));
+      if (word != nullptr) {
+        wordstr_box_str += word.get();
+        wordstr_box_str += " ";
+      }
       res_it->Next(RIL_WORD);
     } while (!res_it->Empty(RIL_BLOCK) && !res_it->IsAtBeginningOf(RIL_WORD));
   }

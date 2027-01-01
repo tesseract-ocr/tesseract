@@ -68,8 +68,8 @@ int CycleSize(EDGEPT *start) {
 // Two TESSLINEs walking the same cycle are true duplicates: only one may
 // remain, and the cycle's EDGEPTs must survive for the survivor. The two
 // outlines are deliberately rooted at *different* points of the cycle (as
-// SPLIT::UnsplitOutlineList produces them), so SameOutlineCycle must actually
-// traverse the cycle to recognize the shared points.
+// SPLIT::UnsplitOutlineList produces them), so the cycle must actually be
+// traversed to recognize the shared points.
 TEST(EliminateDuplicateOutlinesTest, SameCycleIsEliminated) {
   EDGEPT *cycle1 = MakeCycle({TPOINT(0, 0), TPOINT(0, 20), TPOINT(20, 20), TPOINT(20, 0)});
 
@@ -125,6 +125,48 @@ TEST(EliminateDuplicateOutlinesTest, SameBoxDifferentCycleIsKept) {
   // Both cycles must remain intact.
   EXPECT_EQ(CycleSize(outline1->loop), 4);
   EXPECT_EQ(CycleSize(outline2->loop), 4);
+}
+
+// Duplicates must be found wherever they are in the list, also among many
+// other outlines with the same bounding box. The first outline of each cycle
+// survives in its place and is no longer a hole, all others are untouched.
+TEST(EliminateDuplicateOutlinesTest, DuplicatesAmongManyOutlines) {
+  const int kNumCycles = 1000;
+  TBLOB blob;
+  std::vector<TESSLINE *> originals;
+  TESSLINE *last_outline = nullptr;
+  auto append = [&](EDGEPT *loop) {
+    auto *outline = new TESSLINE;
+    outline->topleft = {0, 20};
+    outline->botright = {20, 20};
+    outline->loop = loop;
+    outline->is_hole = true;
+    (last_outline != nullptr ? last_outline->next : blob.outlines) = outline;
+    last_outline = outline;
+    return outline;
+  };
+  for (int i = 0; i < kNumCycles; ++i) {
+    originals.push_back(
+        append(MakeCycle({TPOINT(0, 0), TPOINT(0, 20), TPOINT(20, 20), TPOINT(20, 0)})));
+    if (i == kNumCycles / 2) {
+      // Adjacent duplicate in the middle of the list.
+      append(originals.back()->loop->prev);
+    }
+  }
+  // Two duplicates of the first cycle and one of the last at the end.
+  append(originals.front()->loop->next);
+  append(originals.front()->loop);
+  append(originals.back()->loop->next->next);
+
+  blob.EliminateDuplicateOutlines();
+
+  ASSERT_EQ(blob.NumOutlines(), kNumCycles);
+  TESSLINE *outline = blob.outlines;
+  for (int i = 0; i < kNumCycles; ++i, outline = outline->next) {
+    ASSERT_EQ(outline, originals[i]);
+    EXPECT_EQ(CycleSize(outline->loop), 4);
+    EXPECT_EQ(outline->is_hole, i != 0 && i != kNumCycles / 2 && i != kNumCycles - 1);
+  }
 }
 
 // Returns the number of points of the polygonal approximation of an outline

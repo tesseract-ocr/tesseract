@@ -348,6 +348,11 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     if (tesseract_->init_tesseract(datapath, output_file_, language, oem, configs,
                                    configs_size, vars_vec, vars_values, set_only_non_debug_params,
                                    &mgr) != 0) {
+      // tesseract_ is only partly initialized now. Forget the last valid
+      // initialization, so that the next Init starts again in any case
+      // instead of taking the leftover object for a loaded engine.
+      datapath_.clear();
+      language_.clear();
       return -1;
     }
   }
@@ -1516,7 +1521,10 @@ char *TessBaseAPI::GetTSVText(int page_number) {
 #endif
 
     do {
-      tsv_str += std::unique_ptr<const char[]>(res_it->GetUTF8Text(RIL_SYMBOL)).get();
+      const std::unique_ptr<const char[]> grapheme(res_it->GetUTF8Text(RIL_SYMBOL));
+      if (grapheme != nullptr) {
+        tsv_str += grapheme.get();
+      }
       res_it->Next(RIL_SYMBOL);
     } while (!res_it->Empty(RIL_BLOCK) && !res_it->IsAtBeginningOf(RIL_WORD));
     tsv_str += "\n"; // end of row
@@ -1572,6 +1580,9 @@ char *TessBaseAPI::GetBoxText(int page_number) {
     int left, top, right, bottom;
     if (it->BoundingBox(RIL_SYMBOL, &left, &top, &right, &bottom)) {
       const std::unique_ptr</*non-const*/ char[]> text(it->GetUTF8Text(RIL_SYMBOL));
+      if (text == nullptr) {
+        continue; // Word without recognition result.
+      }
       // Tesseract uses space for recognition failure. Fix to a reject
       // character, kTesseractReject so we don't create illegal box files.
       for (int i = 0; text[i] != '\0'; ++i) {
@@ -1640,7 +1651,7 @@ char *TessBaseAPI::GetUNLVText() {
           last_char_was_newline = false;
         }
       }
-    } else {
+    } else if (word->best_choice != nullptr) {
       // NORMAL PROCESSING of non tilde crunched words.
       tilde_crunch_written = false;
       tesseract_->set_unlv_suspects(word);
@@ -1812,7 +1823,8 @@ int *TessBaseAPI::AllWordConfidences() {
   for (res_it.restart_page(); res_it.word() != nullptr; res_it.forward()) {
     WERD_RES *word = res_it.word();
     WERD_CHOICE *choice = word->best_choice;
-    int w_conf = static_cast<int>(100 + 5 * choice->certainty());
+    // A word without recognition result has no confidence.
+    int w_conf = choice == nullptr ? 0 : static_cast<int>(100 + 5 * choice->certainty());
     // This is the eq for converting Tesseract confidence to 1..100
     if (w_conf < 0) {
       w_conf = 0;
@@ -2165,7 +2177,7 @@ int TessBaseAPI::FindLines() {
     if (equ_detect_ == nullptr && !datapath_.empty()) {
       equ_detect_ = new EquationDetect(datapath_.c_str(), nullptr);
     }
-    if (equ_detect_ == nullptr) {
+    if (equ_detect_ == nullptr || !equ_detect_->IsLoaded()) {
       tprintf("Warning: Could not set equation detector\n");
     } else {
       tesseract_->SetEquationDetect(equ_detect_);

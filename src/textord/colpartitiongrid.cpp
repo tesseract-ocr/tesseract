@@ -25,6 +25,8 @@
 #include "imagefind.h"
 
 #include <algorithm>
+#include <set>
+#include <unordered_map>
 #include <utility>
 
 namespace tesseract {
@@ -628,6 +630,15 @@ void ColPartitionGrid::SplitOverlappingPartitions(
   }
 }
 
+// Returns the padding applied to part_box to make the box that is searched
+// for the neighbours of a partition in SmoothRegionType: the min dimension
+// of part_box, but at least min_padding and then scaled by kMaxPadFactor.
+static int SmoothingPadding(const TBOX &part_box, int min_padding) {
+  int padding = std::min(part_box.height(), part_box.width());
+  padding = std::max(padding, min_padding);
+  return padding * kMaxPadFactor;
+}
+
 // Filters partitions of source_type by looking at local neighbours.
 // Where a majority of neighbours have a text type, the partitions are
 // changed to text, where the neighbours have image type, they are changed
@@ -636,25 +647,81 @@ void ColPartitionGrid::SplitOverlappingPartitions(
 // im_box and rerotation are used to map blob coordinates onto the
 // nontext_map, which is used to prevent the spread of text neighbourhoods
 // into images.
+// Since a change of type can spread to the neighbours, the partitions are
+// revisited until nothing changes any more.
 // Returns true if anything was changed.
 bool ColPartitionGrid::GridSmoothNeighbours(BlobTextFlowType source_type,
                                             Image nontext_map,
                                             const TBOX &im_box,
                                             const FCOORD &rotation) {
-  // Iterate the ColPartitions in the grid.
+  // Iterate the ColPartitions in the grid to collect the candidates in
+  // search order.
+  std::vector<ColPartition *> parts;
+  std::unordered_map<const ColPartition *, size_t> part_indices;
+  int max_padding = 0;
   ColPartitionGridSearch gsearch(this);
   gsearch.StartFullSearch();
   ColPartition *part;
-  bool any_changed = false;
   while ((part = gsearch.NextFullSearch()) != nullptr) {
     if (part->flow() != source_type ||
         BLOBNBOX::IsLineType(part->blob_type())) {
       continue;
     }
+    part_indices[part] = parts.size();
+    parts.push_back(part);
+    max_padding = std::max(
+        max_padding, SmoothingPadding(part->bounding_box(), gridsize()));
+  }
+  // The result for a partition depends only on the partitions within its
+  // search box, so after the first round only the partitions that had a
+  // change within reach since they were last looked at are pending.
+  // They are processed in search order, round after round, which gives the
+  // same result as repeated full passes over the grid, without evaluating
+  // every partition again for every step of a spreading change.
+  std::set<size_t> pending;
+  for (size_t i = 0; i < parts.size(); ++i) {
+    pending.insert(pending.end(), i);
+  }
+  bool any_changed = false;
+  size_t next = 0;
+  while (!pending.empty()) {
+    auto it = pending.lower_bound(next);
+    if (it == pending.end()) {
+      it = pending.begin(); // Start the next round.
+    }
+    part = parts[*it];
+    next = *it + 1;
+    pending.erase(it);
     const TBOX &box = part->bounding_box();
     bool debug = AlignedBlob::WithinTestRegion(2, box.left(), box.bottom());
-    if (SmoothRegionType(nontext_map, im_box, rotation, debug, part)) {
-      any_changed = true;
+    if (!SmoothRegionType(nontext_map, im_box, rotation, debug, part)) {
+      continue;
+    }
+    any_changed = true;
+    // Every candidate whose search box overlaps part has to be looked at
+    // again. A rectangle search only returns partitions that overlap the
+    // rectangle, so part is within reach of a neighbour iff the gap between
+    // them is at most the padding of the neighbour.
+    // The box is padded with int arithmetic and clipped to the grid, as
+    // the coordinates of a TBOX could overflow for a large padding.
+    TBOX range(ClipToRange<int>(box.left() - max_padding, bleft().x(), tright().x()),
+               ClipToRange<int>(box.bottom() - max_padding, bleft().y(), tright().y()),
+               ClipToRange<int>(box.right() + max_padding, bleft().x(), tright().x()),
+               ClipToRange<int>(box.top() + max_padding, bleft().y(), tright().y()));
+    ColPartitionGridSearch rsearch(this);
+    rsearch.SetUniqueMode(true);
+    rsearch.StartRectSearch(range);
+    ColPartition *neighbour;
+    while ((neighbour = rsearch.NextRectSearch()) != nullptr) {
+      auto found = part_indices.find(neighbour);
+      if (found == part_indices.end() || neighbour->flow() != source_type) {
+        continue;
+      }
+      const TBOX &nbox = neighbour->bounding_box();
+      int padding = SmoothingPadding(nbox, gridsize());
+      if (nbox.x_gap(box) <= padding && nbox.y_gap(box) <= padding) {
+        pending.insert(found->second);
+      }
     }
   }
   return any_changed;
@@ -1520,11 +1587,7 @@ static void ComputeSearchBoxAndScaling(BlobNeighbourDir direction,
                                        const TBOX &part_box, int min_padding,
                                        TBOX *search_box, ICOORD *dist_scaling) {
   *search_box = part_box;
-  // Generate a pad value based on the min dimension of part_box, but at least
-  // min_padding and then scaled by kMaxPadFactor.
-  int padding = std::min(part_box.height(), part_box.width());
-  padding = std::max(padding, min_padding);
-  padding *= kMaxPadFactor;
+  int padding = SmoothingPadding(part_box, min_padding);
   search_box->pad(padding, padding);
   // Truncate the box in the appropriate direction and make the distance
   // metric slightly biased in the truncated direction.

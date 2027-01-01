@@ -34,6 +34,11 @@ public:
   // be partially unknown ie zero).
   StaticShape OutputShape(const StaticShape &input_shape) const override;
 
+  // Returns an estimate of the number of values in the outputs of this network
+  // and of the networks which it contains for an input of the given shape, and
+  // sets *output_shape to the shape of the output. See Network.
+  double ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const override;
+
   std::string spec() const override {
     std::string spec(type_ == NT_XREVERSED ? "Rx" : (type_ == NT_YREVERSED ? "Ry" : "Txy"));
     // For most simple cases, we will output Rx<net> or Ry<net> where <net> is

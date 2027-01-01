@@ -1340,12 +1340,8 @@ PartitionFindResult StrokeWidth::FindInitialPartitions(
   EasyMerges(part_grid);
   RemoveLargeUnusedBlobs(block, big_parts);
   TBOX grid_box(bleft(), tright());
-  while (part_grid->GridSmoothNeighbours(BTFT_CHAIN, nontext_map_, grid_box, rerotation)) {
-    ;
-  }
-  while (part_grid->GridSmoothNeighbours(BTFT_NEIGHBOURS, nontext_map_, grid_box, rerotation)) {
-    ;
-  }
+  part_grid->GridSmoothNeighbours(BTFT_CHAIN, nontext_map_, grid_box, rerotation);
+  part_grid->GridSmoothNeighbours(BTFT_NEIGHBOURS, nontext_map_, grid_box, rerotation);
   int pre_overlap = part_grid->ComputeTotalOverlap(nullptr);
   TestDiacritics(part_grid, block);
   MergeDiacritics(block, part_grid);
@@ -1363,16 +1359,10 @@ PartitionFindResult StrokeWidth::FindInitialPartitions(
   PartitionRemainingBlobs(pageseg_mode, part_grid);
   part_grid->SplitOverlappingPartitions(big_parts);
   EasyMerges(part_grid);
-  while (part_grid->GridSmoothNeighbours(BTFT_CHAIN, nontext_map_, grid_box, rerotation)) {
-    ;
-  }
-  while (part_grid->GridSmoothNeighbours(BTFT_NEIGHBOURS, nontext_map_, grid_box, rerotation)) {
-    ;
-  }
+  part_grid->GridSmoothNeighbours(BTFT_CHAIN, nontext_map_, grid_box, rerotation);
+  part_grid->GridSmoothNeighbours(BTFT_NEIGHBOURS, nontext_map_, grid_box, rerotation);
   // Now eliminate strong stuff in a sea of the opposite.
-  while (part_grid->GridSmoothNeighbours(BTFT_STRONG_CHAIN, nontext_map_, grid_box, rerotation)) {
-    ;
-  }
+  part_grid->GridSmoothNeighbours(BTFT_STRONG_CHAIN, nontext_map_, grid_box, rerotation);
 #ifndef GRAPHICS_DISABLED
   if (textord_tabfind_show_strokewidths) {
     smoothed_win_ = MakeWindow(800, 400, "Smoothed blobs");

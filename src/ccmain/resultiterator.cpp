@@ -158,29 +158,22 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
     }
   }
   // Scan for sequences of European Number Terminators around ENs and convert
-  // them to ENs.
+  // them to ENs. Each maximal sequence [i..j) is handled once: it becomes ENs
+  // if an EN is adjacent to either end of it, and the scan resumes at j.
   for (int i = 0; i < word_length_; i++) {
     if (letter_types[i] == U_EURO_NUM_TERM) {
       int j = i + 1;
       while (j < word_length_ && letter_types[j] == U_EURO_NUM_TERM) {
         j++;
       }
-      if (j < word_length_ && letter_types[j] == U_EURO_NUM) {
-        // The sequence [i..j] should be converted to all European Numbers.
+      if ((j < word_length_ && letter_types[j] == U_EURO_NUM) ||
+          (i > 0 && letter_types[i - 1] == U_EURO_NUM)) {
+        // The sequence [i..j) should be converted to all European Numbers.
         for (int k = i; k < j; k++) {
           letter_types[k] = U_EURO_NUM;
         }
       }
-      j = i - 1;
-      while (j > -1 && letter_types[j] == U_EURO_NUM_TERM) {
-        j--;
-      }
-      if (j > -1 && letter_types[j] == U_EURO_NUM) {
-        // The sequence [j..i] should be converted to all European Numbers.
-        for (int k = j; k <= i; k++) {
-          letter_types[k] = U_EURO_NUM;
-        }
-      }
+      i = j - 1;
     }
   }
   // Step 2: Convert all remaining types to either L or R.

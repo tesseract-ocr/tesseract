@@ -20,8 +20,8 @@
 #include "clusttool.h"
 
 #include <algorithm> // for std::clamp
-#include <cfloat>  // for FLT_MAX
-#include <cmath>   // for M_PI, std::isnan
+#include <cfloat>    // for FLT_MAX, FLT_MIN
+#include <cmath>     // for M_PI, std::exp, std::isnan, std::log
 #include <locale>  // for std::locale::classic
 #include <sstream> // for std::stringstream
 #include <string>  // for std::string
@@ -67,6 +67,47 @@ static bool ReadNFloats(TFile *fp, uint16_t N, float Buffer[]) {
     Buffer[i] = f;
   }
   return true;
+}
+
+/**
+ * This routine checks the variances of a prototype which were read from a
+ * file. The reciprocal of a variance is the weight of its dimension, so a
+ * variance must be a positive number which is not denormal. Zero would be a
+ * division by zero, and the reciprocal of a denormal number does not fit in
+ * a float (the tesseract program traps both with SIGFPE).
+ * @param N number of variances
+ * @param Variance array of variances to check
+ * @return true if all variances are valid
+ */
+static bool ValidVariances(uint16_t N, const float Variance[]) {
+  for (uint16_t i = 0; i < N; i++) {
+    if (!(Variance[i] >= FLT_MIN && Variance[i] <= FLT_MAX)) {
+      tprintf("Invalid variance %g in prototype\n",
+              static_cast<double>(Variance[i]));
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * This routine sets the total magnitude of a prototype and its logarithm.
+ * The total magnitude is the product of the magnitudes of all dimensions.
+ * It is calculated from the sum of their logarithms and limited to the
+ * range of the normal float values, as the product can be larger than any
+ * float, or zero, which has no logarithm, for variances from a file (the
+ * tesseract program traps both with SIGFPE).
+ * @param Proto prototype to set the total magnitude of
+ * @param LogMagnitude sum of the logarithms of the magnitudes
+ */
+static void SetTotalMagnitude(PROTOTYPE *Proto, double LogMagnitude) {
+  static const double kMinLog = std::log(static_cast<double>(FLT_MIN));
+  static const double kMaxLog = std::log(static_cast<double>(FLT_MAX));
+  const double magnitude = std::exp(std::clamp(LogMagnitude, kMinLog, kMaxLog));
+  // The rounding of exp can give a value just outside of the range.
+  Proto->TotalMagnitude = static_cast<float>(std::clamp(
+      magnitude, static_cast<double>(FLT_MIN), static_cast<double>(FLT_MAX)));
+  Proto->LogMagnitude = std::log(static_cast<double>(Proto->TotalMagnitude));
 }
 
 /**
@@ -148,17 +189,19 @@ static void WriteProtoStyle(FILE *File, PROTOSTYLE ProtoStyle) {
  * file and checks to ensure that it is between 0 and
  * MAXSAMPLESIZE.
  * @param fp open text file to read sample size from
- * @return Sample size
+ * @return Sample size, or -1 if it is missing or out of range
  * @note Globals: None
  */
-uint16_t ReadSampleSize(TFile *fp) {
+int ReadSampleSize(TFile *fp) {
   int SampleSize = 0;
 
   const int kMaxLineSize = 100;
   char line[kMaxLineSize];
-  ASSERT_HOST(fp->FGets(line, kMaxLineSize) != nullptr);
-  ASSERT_HOST(sscanf(line, "%d", &SampleSize) == 1);
-  ASSERT_HOST(SampleSize >= 0 && SampleSize <= MAXSAMPLESIZE);
+  if (fp->FGets(line, kMaxLineSize) == nullptr || sscanf(line, "%d", &SampleSize) != 1 ||
+      SampleSize < 0 || SampleSize > MAXSAMPLESIZE) {
+    tprintf("Invalid sample size\n");
+    return -1;
+  }
   return SampleSize;
 }
 
@@ -168,7 +211,8 @@ uint16_t ReadSampleSize(TFile *fp) {
  *
  * @param fp open text file to read N parameter descriptions from
  * @param N number of parameter descriptions to read
- * @return Pointer to an array of parameter descriptors.
+ * @return Pointer to an array of parameter descriptors, or nullptr
+ * if a description is missing or malformed.
  * @note Globals: None
  */
 PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
@@ -176,7 +220,11 @@ PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
   for (int i = 0; i < N; i++) {
     const int kMaxLineSize = TOKENSIZE * 4;
     char line[kMaxLineSize];
-    ASSERT_HOST(fp->FGets(line, kMaxLineSize) != nullptr);
+    if (fp->FGets(line, kMaxLineSize) == nullptr) {
+      tprintf("Hit EOF in ReadParamDesc!\n");
+      delete[] ParamDesc;
+      return nullptr;
+    }
     std::istringstream stream(line);
     // Use "C" locale (needed for float values Min, Max).
     stream.imbue(std::locale::classic());
@@ -186,7 +234,11 @@ PARAM_DESC *ReadParamDesc(TFile *fp, uint16_t N) {
     stream >> essential_token;
     stream >> ParamDesc[i].Min;
     stream >> ParamDesc[i].Max;
-    ASSERT_HOST(!stream.fail());
+    if (stream.fail()) {
+      tprintf("Invalid parameter description: %s\n", line);
+      delete[] ParamDesc;
+      return nullptr;
+    }
     ParamDesc[i].Circular = (linear_token[0] == 'c');
     ParamDesc[i].NonEssential = (essential_token[0] != 'e');
     // Min and Max come from the file and can be any float value. Limit them
@@ -223,7 +275,8 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
   char line[kMaxLineSize];
   if (fp->FGets(line, kMaxLineSize) == nullptr ||
       sscanf(line, "%" QUOTED_TOKENSIZE "s %" QUOTED_TOKENSIZE "s %d", sig_token, shape_token,
-             &SampleCount) != 3) {
+             &SampleCount) != 3 ||
+      SampleCount < 0) {
     tprintf("Invalid prototype: %s\n", line);
     return nullptr;
   }
@@ -249,64 +302,65 @@ PROTOTYPE *ReadPrototype(TFile *fp, uint16_t N) {
       Proto->Style = PROTOSTYLE::elliptical;
   }
 
-  ASSERT_HOST(SampleCount >= 0);
   Proto->NumSamples = SampleCount;
 
   Proto->Mean.resize(N);
-  ReadNFloats(fp, N, &Proto->Mean[0]);
+  if (!ReadNFloats(fp, N, &Proto->Mean[0])) {
+    delete Proto;
+    return nullptr;
+  }
 
   switch (Proto->Style) {
     case PROTOSTYLE::spherical:
-      ReadNFloats(fp, 1, &(Proto->Variance.Spherical));
+      if (!ReadNFloats(fp, 1, &(Proto->Variance.Spherical)) ||
+          !ValidVariances(1, &(Proto->Variance.Spherical))) {
+        delete Proto;
+        return nullptr;
+      }
       Proto->Magnitude.Spherical = 1.0 / sqrt(2.0 * M_PI * Proto->Variance.Spherical);
-      Proto->TotalMagnitude = std::pow(Proto->Magnitude.Spherical, static_cast<float>(N));
-      Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
+      SetTotalMagnitude(
+          Proto, N * std::log(static_cast<double>(Proto->Magnitude.Spherical)));
       Proto->Weight.Spherical = 1.0 / Proto->Variance.Spherical;
       Proto->Distrib.clear();
       break;
     case PROTOSTYLE::elliptical:
-      Proto->Variance.Elliptical = new float[N];
-      ReadNFloats(fp, N, Proto->Variance.Elliptical);
-      Proto->Magnitude.Elliptical = new float[N];
-      Proto->Weight.Elliptical = new float[N];
-      Proto->TotalMagnitude = 1.0;
-      for (i = 0; i < N; i++) {
-        Proto->Magnitude.Elliptical[i] = 1.0f / sqrt(2.0f * M_PI * Proto->Variance.Elliptical[i]);
-        Proto->Weight.Elliptical[i] = 1.0f / Proto->Variance.Elliptical[i];
-        Proto->TotalMagnitude *= Proto->Magnitude.Elliptical[i];
-      }
-      Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
-      Proto->Distrib.clear();
-      break;
-    case PROTOSTYLE::mixed:
+    case PROTOSTYLE::mixed: {
       // A mixed prototype is an elliptical one with a distribution for each
       // dimension. For a dimension which is not normal, the variance is half
       // of the range (see MakeDimUniform and MakeDimRandom in cluster.cpp).
-      if (!ReadNDistributions(fp, N, Proto->Distrib)) {
+      Proto->Distrib.clear();
+      if (Proto->Style == PROTOSTYLE::mixed &&
+          !ReadNDistributions(fp, N, Proto->Distrib)) {
         delete Proto;
         return nullptr;
       }
       Proto->Variance.Elliptical = new float[N];
-      if (!ReadNFloats(fp, N, Proto->Variance.Elliptical)) {
+      if (!ReadNFloats(fp, N, Proto->Variance.Elliptical) ||
+          !ValidVariances(N, Proto->Variance.Elliptical)) {
         delete[] Proto->Variance.Elliptical;
         delete Proto;
         return nullptr;
       }
       Proto->Magnitude.Elliptical = new float[N];
       Proto->Weight.Elliptical = new float[N];
-      Proto->TotalMagnitude = 1.0;
+      double log_magnitude = 0.0;
       for (i = 0; i < N; i++) {
-        if (Proto->Distrib[i] == DISTRIBUTION::normal) {
-          Proto->Magnitude.Elliptical[i] =
-              1.0f / sqrt(2.0f * M_PI * Proto->Variance.Elliptical[i]);
+        // Calculate with double values: twice the largest variance does not
+        // fit in a float.
+        const double variance = Proto->Variance.Elliptical[i];
+        if (Proto->Distrib.empty() ||
+            Proto->Distrib[i] == DISTRIBUTION::normal) {
+          Proto->Magnitude.Elliptical[i] = 1.0 / sqrt(2.0 * M_PI * variance);
         } else {
-          Proto->Magnitude.Elliptical[i] = 1.0f / (2.0f * Proto->Variance.Elliptical[i]);
+          Proto->Magnitude.Elliptical[i] = 1.0 / (2.0 * variance);
         }
-        Proto->Weight.Elliptical[i] = 1.0f / Proto->Variance.Elliptical[i];
-        Proto->TotalMagnitude *= Proto->Magnitude.Elliptical[i];
+        Proto->Weight.Elliptical[i] = 1.0 / variance;
+        log_magnitude +=
+            std::log(static_cast<double>(Proto->Magnitude.Elliptical[i]));
       }
-      Proto->LogMagnitude = log(static_cast<double>(Proto->TotalMagnitude));
+      SetTotalMagnitude(Proto, log_magnitude);
       break;
+    }
     default:
       delete Proto;
       tprintf("Invalid prototype style\n");

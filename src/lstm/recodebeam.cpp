@@ -146,7 +146,11 @@ void RecodeBeamSearch::SaveMostCertainChoices(const float *outputs,
   for (int i = 0; i < num_outputs; ++i) {
     if (outputs[i] >= 0.01f) {
       const char *character;
-      if (i + 2 >= num_outputs) {
+      // The unichar id derived from the output index is bounded by the number
+      // of outputs, but the unicharset of a model may have fewer entries than
+      // the network has outputs, so check against the charset size too.
+      if (i + 2 >= num_outputs ||
+          static_cast<unsigned>(i + 2) >= charset->size()) {
         character = "";
       } else if (i > 0) {
         character = charset->id_to_unichar_ext(i + 2);
@@ -416,10 +420,11 @@ void RecodeBeamSearch::PrintBeam2(bool uids,
   tprintf("***\n");
 }
 
-void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
+bool RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
   if (character_boundaries_.size() < 2) {
-    return;
+    return false;
   }
+  bool excluded_new = false;
   // For the first iteration the original beam is analyzed. After that a
   // new beam is calculated based on the results from the original beam.
   std::vector<RecodeBeam *> &currentBeam =
@@ -484,9 +489,14 @@ void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
       }
       if (j - 1 < excludedUnichars.size()) {
         for (auto elem : excludeCodeList) {
-          excludedUnichars[j - 1].insert(elem);
+          if (excludedUnichars[j - 1].insert(elem).second) {
+            excluded_new = true;
+          }
         }
       } else {
+        if (!excludeCodeList.empty()) {
+          excluded_new = true;
+        }
         excludedUnichars.push_back(std::move(excludeCodeList));
       }
       // Save the best choice for the choice iterator.
@@ -520,6 +530,7 @@ void RecodeBeamSearch::extractSymbolChoices(const UNICHARSET *unicharset) {
     delete data;
   }
   secondary_beam_.clear();
+  return excluded_new;
 }
 
 // Generates debug output of the content of the beams after a Decode.
@@ -917,7 +928,7 @@ void RecodeBeamSearch::ContinueContext(
   NodeContinuation prev_cont = ContinuationFromBeamsIndex(index);
   for (int p = length - 1; p >= 0 && previous != nullptr; --p) {
     while (previous->duplicate || previous->code == null_char_) {
-      previous = previous->prev;
+      previous = previous->prev_code;
       if (previous == nullptr) {
         break;
       }
@@ -1103,10 +1114,13 @@ void RecodeBeamSearch::ContinueDawg(int code, int unichar_id, float cert,
   }
   const RecodeNode *uni_prev = prev;
   // Prev may be a partial code, null_char, or duplicate, so scan back to the
-  // last valid unichar_id.
+  // last valid unichar_id. Follow prev_code rather than prev: on a line of
+  // nothing but null_chars and duplicates, prev walks all the way back to the
+  // start of the line for every candidate at every timestep, which is
+  // quadratic in the line length.
   while (uni_prev != nullptr &&
          (uni_prev->unichar_id == INVALID_UNICHAR_ID || uni_prev->duplicate)) {
-    uni_prev = uni_prev->prev;
+    uni_prev = uni_prev->prev_code;
   }
   if (unichar_id == UNICHAR_SPACE) {
     if (uni_prev != nullptr && uni_prev->end_of_word) {
@@ -1180,7 +1194,7 @@ void RecodeBeamSearch::PushInitialDawgIfBetter(int code, int unichar_id,
     auto *initial_dawgs = new DawgPositionVector;
     dict_->default_dawgs(initial_dawgs, false);
     RecodeNode node(code, unichar_id, permuter, true, start, end, false, cert,
-                    score, prev, initial_dawgs,
+                    score, prev, null_char_, initial_dawgs,
                     ComputeCodeHash(code, false, prev));
     *best_initial_dawg = node;
   }
@@ -1227,7 +1241,7 @@ void RecodeBeamSearch::PushHeapIfBetter(int max_size, int code, int unichar_id,
   if (heap->size() < max_size || score > heap->PeekTop().data().score) {
     uint64_t hash = ComputeCodeHash(code, dup, prev);
     RecodeNode node(code, unichar_id, permuter, dawg_start, word_start, end,
-                    dup, cert, score, prev, d, hash);
+                    dup, cert, score, prev, null_char_, d, hash);
     if (UpdateHeapIfMatched(&node, heap)) {
       return;
     }
@@ -1327,7 +1341,7 @@ void RecodeBeamSearch::ExtractBestPaths(
           while (dawg_node != nullptr &&
                  (dawg_node->unichar_id == INVALID_UNICHAR_ID ||
                   dawg_node->duplicate)) {
-            dawg_node = dawg_node->prev;
+            dawg_node = dawg_node->prev_code;
           }
           if (dawg_node == nullptr ||
               (!dawg_node->end_of_word &&

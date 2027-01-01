@@ -474,6 +474,7 @@ void RefreshWordBlobsFromNewBlobs(BLOCK_LIST *block_list, C_BLOB_LIST *new_blobs
                                   C_BLOB_LIST *not_found_blobs) {
   // Now iterate over all the blobs in the segmentation_block_list_, and just
   // replace the corresponding c-blobs inside the werds.
+  CBlobIndex new_blob_index(new_blobs);
   BLOCK_IT block_it(block_list);
   for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
     BLOCK *block = block_it.data();
@@ -490,7 +491,7 @@ void RefreshWordBlobsFromNewBlobs(BLOCK_LIST *block_list, C_BLOB_LIST *new_blobs
       WERD_IT new_words_it(&new_words);
       for (werd_it.mark_cycle_pt(); !werd_it.cycled_list(); werd_it.forward()) {
         WERD *werd = werd_it.extract();
-        WERD *new_werd = werd->ConstructWerdWithNewBlobs(new_blobs, not_found_blobs);
+        WERD *new_werd = werd->ConstructWerdWithNewBlobs(&new_blob_index, not_found_blobs);
         if (new_werd) {
           // Insert this new werd into the actual row's werd-list. Remove the
           // existing one.

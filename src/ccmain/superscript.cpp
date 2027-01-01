@@ -474,6 +474,8 @@ WERD_RES *Tesseract::TrySuperscriptSplits(int num_chopped_leading, float leading
     core = prefix;
     prefix = nullptr;
   }
+  // join_words() does not rebuild the box_word, so do it once for the result.
+  core->SetupBoxWord();
 
   if (superscript_debug >= 1) {
     tprintf("%s superscript fix: %s\n", *is_good ? "ACCEPT" : "REJECT",

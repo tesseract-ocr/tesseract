@@ -75,6 +75,11 @@ const TFloat kErrClip = 1.0f;
 
 // Calculate ceil(log2(n)).
 static inline uint32_t ceil_log2(uint32_t n) {
+  // __builtin_clz(0) and _BitScanReverse(&l2, 0) are undefined, so handle
+  // n == 0 (and the trivial n == 1) before the intrinsics.
+  if (n <= 1) {
+    return 0;
+  }
   // l2 = (unsigned)log2(n).
 #if defined(__GNUC__)
   // Use fast inline assembler code for gcc or clang.
@@ -84,10 +89,6 @@ static inline uint32_t ceil_log2(uint32_t n) {
   unsigned long l2 = 0;
   _BitScanReverse(&l2, n);
 #else
-  if (n == 0)
-    return UINT_MAX;
-  if (n == 1)
-    return 0;
   uint32_t val = n;
   uint32_t l2 = 0;
   while (val > 1) {
@@ -190,11 +191,11 @@ int LSTM::InitWeights(float range, TRand *randomizer) {
 
 // Recursively searches the network for softmaxes with old_no outputs,
 // and remaps their outputs according to code_map. See network.h for details.
-int LSTM::RemapOutputs(int old_no, const std::vector<int> &code_map) {
-  if (softmax_ != nullptr) {
-    num_weights_ -= softmax_->num_weights();
-    num_weights_ += softmax_->RemapOutputs(old_no, code_map);
-  }
+// The outputs of softmax_ are the outputs of this layer (no_) and are fed back
+// into the gates (nf_, na_ and the gate weights are sized for them), so the
+// softmax cannot be resized on its own and is left unchanged.
+int LSTM::RemapOutputs([[maybe_unused]] int old_no,
+                       [[maybe_unused]] const std::vector<int> &code_map) {
   return num_weights_;
 }
 
@@ -209,6 +210,28 @@ void LSTM::ConvertToInt() {
   if (softmax_ != nullptr) {
     softmax_->ConvertToInt();
   }
+}
+
+// Checks the type of the input data and sets the type of the output data.
+// See network.h for details.
+bool LSTM::CheckIntMode(bool *int_mode) const {
+  for (int w = 0; w < WT_COUNT; ++w) {
+    if (w == GFS && !Is2D()) {
+      continue;
+    }
+    if (gate_weights_[w].is_int_mode() != *int_mode) {
+      return false;
+    }
+  }
+  if (softmax_ != nullptr) {
+    // The softmax gets data of the same type as the input, and the output
+    // is always float (see Forward).
+    if (!softmax_->CheckIntMode(int_mode)) {
+      return false;
+    }
+    *int_mode = false;
+  }
+  return true;
 }
 
 // Sets up the network for training using the given weight_range.
@@ -252,6 +275,13 @@ bool LSTM::Serialize(TFile *fp) const {
 
 bool LSTM::DeSerialize(TFile *fp) {
   if (!fp->DeSerialize(&na_)) {
+    return false;
+  }
+  // A softmax LSTM feeds its nf_ softmax outputs back into the input of the
+  // next time step, and the forward pass relies on nf_ <= no_ when it copies
+  // them out of the softmax output buffer. With no outputs there is nothing
+  // to feed back, so reject the corrupt model.
+  if ((type_ == NT_LSTM_SOFTMAX || type_ == NT_LSTM_SOFTMAX_ENCODED) && no_ < 1) {
     return false;
   }
   if (type_ == NT_LSTM_SOFTMAX) {
@@ -300,7 +330,27 @@ bool LSTM::DeSerialize(TFile *fp) {
   delete softmax_;
   softmax_ = nullptr;
   if (type_ == NT_LSTM_SOFTMAX || type_ == NT_LSTM_SOFTMAX_ENCODED) {
-    Network *network = Network::CreateFromFile(fp);
+    // The softmax must be a FullyConnected, but that is only known when it
+    // was read. An LSTM in the softmax of an LSTM is therefore rejected here,
+    // so that a model cannot nest LSTM layers to any depth and exhaust the
+    // stack.
+    static thread_local bool reading_softmax = false;
+    if (reading_softmax) {
+      return false;
+    }
+    struct SoftmaxReader {
+      SoftmaxReader() {
+        reading_softmax = true;
+      }
+      ~SoftmaxReader() {
+        reading_softmax = false;
+      }
+    };
+    Network *network;
+    {
+      SoftmaxReader softmax_reader;
+      network = Network::CreateFromFile(fp);
+    }
     auto *softmax = dynamic_cast<FullyConnected *>(network);
     if (softmax == nullptr || softmax->NumInputs() != ns_ ||
         softmax->NumOutputs() != no_) {
@@ -463,7 +513,12 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
   NetworkScratch::FloatVec softmax_output;
   NetworkScratch::IO int_output;
   if (softmax_ != nullptr) {
-    softmax_output.Init(no_, scratch);
+    // The integer SIMD matrix multiply writes a rounded number of outputs.
+    int softmax_ro = no_;
+    if (input.int_mode() && IntSimdMatrix::intSimdMatrix) {
+      softmax_ro = IntSimdMatrix::intSimdMatrix->RoundOutputs(softmax_ro);
+    }
+    softmax_output.Init(no_, softmax_ro, scratch);
     ZeroVector<TFloat>(no_, softmax_output);
     int rounded_softmax_inputs = gate_weights_[CI].RoundInputs(ns_);
     if (input.int_mode()) {
@@ -472,7 +527,8 @@ void LSTM::Forward(bool debug, const NetworkIO &input,
     softmax_->SetupForward(input, nullptr);
   }
   NetworkScratch::FloatVec curr_input;
-  curr_input.Init(na_, scratch);
+  // ReadTimeStep copies the full (possibly rounded) width of source_.
+  curr_input.Init(na_, source_.NumFeatures(), scratch);
   // With SIMD code which can split the matrix product (aarch64 with i8mm,
   // AVX512-VNNI): the products of the weights with the inputs from the
   // previous layer do not depend on the recurrence, so they are computed for

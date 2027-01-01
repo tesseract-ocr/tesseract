@@ -567,16 +567,27 @@ void Tesseract::SetBlackAndWhitelist() {
   }
 }
 
+// Returns the splitter strategy selected by the given parameter, which may
+// come from a traineddata config or a user config file. A value outside the
+// SplitStrategy range is replaced by NO_SPLIT so it never reaches the
+// splitter, which asserts on unknown strategies.
+static ShiroRekhaSplitter::SplitStrategy GetSplitStrategy(IntParam &strategy) {
+  if (strategy < ShiroRekhaSplitter::NO_SPLIT || strategy > ShiroRekhaSplitter::MAXIMAL_SPLIT) {
+    tprintf("Warning: Invalid value %d for %s. Using %d instead.\n", static_cast<int>(strategy),
+            strategy.name_str(), static_cast<int>(ShiroRekhaSplitter::NO_SPLIT));
+    strategy = ShiroRekhaSplitter::NO_SPLIT;
+  }
+  return static_cast<ShiroRekhaSplitter::SplitStrategy>(static_cast<int32_t>(strategy));
+}
+
 // Perform steps to prepare underlying binary image/other data structures for
 // page segmentation.
 void Tesseract::PrepareForPageseg() {
   textord_.set_use_cjk_fp_model(textord_use_cjk_fp_model);
   // Find the max splitter strategy over all langs.
-  auto max_pageseg_strategy = static_cast<ShiroRekhaSplitter::SplitStrategy>(
-      static_cast<int32_t>(pageseg_devanagari_split_strategy));
+  auto max_pageseg_strategy = GetSplitStrategy(pageseg_devanagari_split_strategy);
   for (auto &sub_lang : sub_langs_) {
-    auto pageseg_strategy = static_cast<ShiroRekhaSplitter::SplitStrategy>(
-        static_cast<int32_t>(sub_lang->pageseg_devanagari_split_strategy));
+    auto pageseg_strategy = GetSplitStrategy(sub_lang->pageseg_devanagari_split_strategy);
     if (pageseg_strategy > max_pageseg_strategy) {
       max_pageseg_strategy = pageseg_strategy;
     }
@@ -601,11 +612,9 @@ void Tesseract::PrepareForPageseg() {
 // value of devanagari_ocr_split_strategy.
 void Tesseract::PrepareForTessOCR(BLOCK_LIST *block_list) {
   // Find the max splitter strategy over all langs.
-  auto max_ocr_strategy = static_cast<ShiroRekhaSplitter::SplitStrategy>(
-      static_cast<int32_t>(ocr_devanagari_split_strategy));
+  auto max_ocr_strategy = GetSplitStrategy(ocr_devanagari_split_strategy);
   for (auto &sub_lang : sub_langs_) {
-    auto ocr_strategy = static_cast<ShiroRekhaSplitter::SplitStrategy>(
-        static_cast<int32_t>(sub_lang->ocr_devanagari_split_strategy));
+    auto ocr_strategy = GetSplitStrategy(sub_lang->ocr_devanagari_split_strategy);
     if (ocr_strategy > max_ocr_strategy) {
       max_ocr_strategy = ocr_strategy;
     }

@@ -246,6 +246,10 @@ bool Dict::NoDangerousAmbig(WERD_CHOICE *best_choice, DANGERR *fixpt, bool fix_r
             }
             ReplaceAmbig(i, ambig_spec->wrong_ngram_size, ambig_spec->correct_ngram_id, best_choice,
                          ratings);
+            // best_choice has changed: position i now holds the replacement,
+            // so wrong_ngram and the rest of this AMBIG_SPEC_LIST no longer
+            // apply. Continue with the next position of best_choice.
+            break;
           } else if (i > 0 || ambig_spec->type != CASE_AMBIG) {
             // We found dang ambig - update ambig_blob_choices.
             if (stopper_debug_level > 2) {

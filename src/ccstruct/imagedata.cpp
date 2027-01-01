@@ -34,6 +34,7 @@
 #include "serialis.h" // for TFile
 
 #include <cinttypes>    // for PRId64
+#include <cstdint>      // for INT16_MAX
 #include <fstream>      // for std::ifstream
 
 namespace tesseract {
@@ -41,6 +42,14 @@ namespace tesseract {
 // Number of documents to read ahead while training. Doesn't need to be very
 // large.
 const int kMaxReadAhead = 8;
+// Maximum width of an image after scaling it to the target height. The scale
+// factor is the target height divided by the height of the image, so it is
+// the image which decides how much wider it gets, and recognition needs time
+// and memory in proportion to the scaled width. Even a line which is as wide
+// as the largest image that Tesseract accepts (INT16_MAX) only gets wider than
+// this if it is lower than a quarter of the target height, which is too small
+// for readable text.
+const int kMaxScaledWidth = 4 * INT16_MAX;
 
 ImageData::ImageData() : page_number_(-1), vertical_text_(false) {}
 // Takes ownership of the pix. The pix is kept as it is, because most callers
@@ -242,6 +251,12 @@ Image ImageData::PreScale(int target_height, int max_height,
     target_height = std::min(input_height, max_height);
   }
   float im_factor = static_cast<float>(target_height) / input_height;
+  if (im_factor * input_width > kMaxScaledWidth) {
+    tprintf("Scaling pix of size %d, %d by factor %g makes it too wide!!\n",
+            input_width, input_height, im_factor);
+    src_pix.destroy();
+    return nullptr;
+  }
   if (scaled_width != nullptr) {
     *scaled_width = IntCastRounded(im_factor * input_width);
   }

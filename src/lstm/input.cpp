@@ -17,11 +17,15 @@
 
 #include "input.h"
 
+#include <cstdint> // for INT16_MAX
+
 #include "image.h"     // for Image
 #include "imagedata.h"
 #include "pageres.h"
 #include "scrollview.h"
 #include "tprintf.h"
+
+#include <stdexcept> // for std::length_error
 
 namespace tesseract {
 
@@ -47,6 +51,18 @@ bool Input::DeSerialize(TFile *fp) {
   if (!shape_.DeSerialize(fp)) {
     return false;
   }
+  // The shape gives the sizes of the StrideMap and of the NetworkIO for the
+  // image of a line (NetworkIO::FromPixes). Batch, height and width can be 0,
+  // which means variable, but a negative value would make
+  // NetworkIO::ZeroInvalidElements write in front of the array, and no
+  // dimension can be larger than an image (int16_t coordinates).
+  if (shape_.batch() < 0 || shape_.batch() > INT16_MAX || shape_.height() < 0 ||
+      shape_.height() > INT16_MAX || shape_.width() < 0 || shape_.width() > INT16_MAX ||
+      shape_.depth() > INT16_MAX) {
+    tprintf("Error: invalid Input shape: batch=%d height=%d width=%d depth=%d\n", shape_.batch(),
+            shape_.height(), shape_.width(), shape_.depth());
+    return false;
+  }
   // NetworkIO::FromPixes fills all the features of a 1-d input (height 1),
   // where depth is the image height, but only 1 (grey) or 3 (color) features
   // of a 2-d input. Any other depth would leave the rest uninitialized.
@@ -54,6 +70,14 @@ bool Input::DeSerialize(TFile *fp) {
       (shape_.height() != 1 && shape_.depth() != 1 && shape_.depth() != 3)) {
     tprintf("Error: invalid Input parameters: height=%d depth=%d\n", shape_.height(),
             shape_.depth());
+    return false;
+  }
+  // The number of inputs is the image height (0 if it is variable), see the
+  // constructor. The image is scaled to the number of inputs, but the arrays
+  // get their size from the shape.
+  const int height = shape_.height() == 1 ? shape_.depth() : shape_.height();
+  if (height < 0 || ni_ != height) {
+    tprintf("Error: Input layer with %d inputs, but height %d\n", ni_, height);
     return false;
   }
   // Forward passes the input on unchanged, so the number of outputs is the
@@ -123,9 +147,12 @@ Image Input::PrepareLSTMInputs(const ImageData &image_data, const Network *netwo
 // If depth == 3, convert to 24 bit color, otherwise normalized grey.
 // Scale to target height, if the shape's height is > 1, or its depth if the
 // height == 1. If height == 0 then no scaling.
+// Returns false if the pix could not be converted or scaled (for example
+// because the result would be too large for Leptonica). The input is not
+// changed in that case.
 // NOTE: It isn't safe for multiple threads to call this on the same pix.
 /* static */
-void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *randomizer,
+bool Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *randomizer,
                             NetworkIO *input) {
   bool color = shape.depth() == 3;
   Image var_pix = pix;
@@ -148,6 +175,11 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
       normed_pix = pixConvertTo8(var_pix, false);
     }
   }
+  if (normed_pix == nullptr) {
+    tprintf("Image too large to convert!! Size = %dx%d\n", pixGetWidth(var_pix),
+            pixGetHeight(var_pix));
+    return false;
+  }
   int height = pixGetHeight(normed_pix);
   int target_height = shape.height();
   if (target_height == 1) {
@@ -159,6 +191,15 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     Image scaled_pix = pixScale(normed_pix, im_factor, im_factor);
     normed_pix.destroy();
     normed_pix = scaled_pix;
+    if (normed_pix == nullptr) {
+      tprintf("Image too large to scale!! Size = %dx%d to height %d\n", pixGetWidth(var_pix),
+              pixGetHeight(var_pix), target_height);
+      return false;
+    }
+  }
+  if (normed_pix == nullptr) {
+    // The caller skips the line, as it does for too large arrays.
+    throw std::length_error("Input::PreparePixInput");
   }
   try {
     input->FromPix(shape, normed_pix, randomizer);
@@ -168,6 +209,7 @@ void Input::PreparePixInput(const StaticShape &shape, const Image pix, TRand *ra
     throw;
   }
   normed_pix.destroy();
+  return true;
 }
 
 } // namespace tesseract.

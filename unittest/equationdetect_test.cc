@@ -519,4 +519,16 @@ TEST_F(EquationFinderTest, SplitCPHor) {
   delete (part);
 }
 
+// A detector without equation training data must refuse to work instead of
+// classifying blobs with an engine that was never initialized.
+TEST(EquationDetectTest, MissingTrainedData) {
+  Tesseract tesseract;
+  EquationDetect equation_det(TESSDATA_DIR, "equINTENTIONALLY_MISSING_FILE");
+  equation_det.SetLangTesseract(&tesseract);
+  EXPECT_FALSE(equation_det.IsLoaded());
+  ColPartitionGrid part_grid(10, ICOORD(0, 0), ICOORD(1000, 1000));
+  ColPartitionSet *best_columns = nullptr;
+  EXPECT_EQ(-1, equation_det.FindEquationParts(&part_grid, &best_columns));
+}
+
 } // namespace tesseract

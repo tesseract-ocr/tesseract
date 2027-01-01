@@ -336,7 +336,14 @@ void Trie::initialize_patterns(UNICHARSET *unicharset) {
   unicharset->unichar_insert(kUpperPatternUnicode);
   upper_pattern_ = unicharset->unichar_to_id(kUpperPatternUnicode);
   initialized_patterns_ = true;
-  unicharset_size_ = unicharset->size();
+  // The pattern unichars were added after the bit masks were computed by the
+  // constructor, so recompute them from the new size: otherwise the new ids do
+  // not fit into the letter field when the old size was just below a power of
+  // two, and an EDGE_REF can then be decoded into an invalid node index.
+  // The Trie only holds the empty node 0 at this point, so no edge has been
+  // encoded with the old masks yet.
+  init(unicharset->size());
+  deref_node_index_mask_ = ~letter_mask_;
 }
 
 void Trie::unichar_id_to_patterns(UNICHAR_ID unichar_id, const UNICHARSET &unicharset,

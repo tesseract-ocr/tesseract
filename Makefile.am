@@ -1236,6 +1236,7 @@ check_PROGRAMS += bitvector_test
 endif # !DISABLED_LEGACY_ENGINE
 endif # ENABLE_TRAINING
 check_PROGRAMS += blobs_test
+check_PROGRAMS += cblobindex_test
 check_PROGRAMS += ccnontextdetect_test
 check_PROGRAMS += cleanapi_test
 check_PROGRAMS += colpartition_test
@@ -1285,6 +1286,7 @@ endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += matrix_deserializesize_test
 check_PROGRAMS += matrix_test
 check_PROGRAMS += multicolumn_test
+check_PROGRAMS += network_intmode_test
 if ENABLE_TRAINING
 check_PROGRAMS += networkbuilder_test
 endif # ENABLE_TRAINING
@@ -1338,7 +1340,9 @@ check_PROGRAMS += textlineprojection_test
 endif # !DISABLED_LEGACY_ENGINE
 check_PROGRAMS += tfile_test
 check_PROGRAMS += thresholder_test
+check_PROGRAMS += to_row_test
 check_PROGRAMS += tprintf_test
+check_PROGRAMS += unicharmap_test
 if ENABLE_TRAINING
 check_PROGRAMS += unichar_test
 check_PROGRAMS += unicharcompress_test
@@ -1403,6 +1407,10 @@ endif # !DISABLED_LEGACY_ENGINE
 blobs_test_SOURCES = unittest/blobs_test.cc
 blobs_test_CPPFLAGS = $(unittest_CPPFLAGS)
 blobs_test_LDADD = $(TESS_LIBS)
+
+cblobindex_test_SOURCES = unittest/cblobindex_test.cc
+cblobindex_test_CPPFLAGS = $(unittest_CPPFLAGS)
+cblobindex_test_LDADD = $(TESS_LIBS)
 
 ccnontextdetect_test_SOURCES = unittest/ccnontextdetect_test.cc
 ccnontextdetect_test_CPPFLAGS = $(unittest_CPPFLAGS)
@@ -1584,6 +1592,10 @@ multicolumn_test_SOURCES = unittest/multicolumn_test.cc
 multicolumn_test_CPPFLAGS = $(unittest_CPPFLAGS)
 multicolumn_test_LDADD = $(TRAINING_LIBS) $(LEPTONICA_LIBS)
 
+network_intmode_test_SOURCES = unittest/network_intmode_test.cc
+network_intmode_test_CPPFLAGS = $(unittest_CPPFLAGS)
+network_intmode_test_LDADD = $(TESS_LIBS)
+
 networkbuilder_test_SOURCES = unittest/networkbuilder_test.cc
 networkbuilder_test_CPPFLAGS = $(unittest_CPPFLAGS)
 networkbuilder_test_LDADD = $(TRAINING_LIBS)
@@ -1749,6 +1761,10 @@ thresholder_test_SOURCES = unittest/thresholder_test.cc
 thresholder_test_CPPFLAGS = $(unittest_CPPFLAGS)
 thresholder_test_LDADD = $(TESS_LIBS) $(LEPTONICA_LIBS)
 
+to_row_test_SOURCES = unittest/to_row_test.cc
+to_row_test_CPPFLAGS = $(unittest_CPPFLAGS)
+to_row_test_LDADD = $(TESS_LIBS)
+
 tprintf_test_SOURCES = unittest/tprintf_test.cc
 tprintf_test_CPPFLAGS = $(unittest_CPPFLAGS)
 tprintf_test_LDADD = $(TESS_LIBS)
@@ -1756,6 +1772,10 @@ tprintf_test_LDADD = $(TESS_LIBS)
 unichar_test_SOURCES = unittest/unichar_test.cc
 unichar_test_CPPFLAGS = $(unittest_CPPFLAGS)
 unichar_test_LDADD = $(TRAINING_LIBS) $(ICU_UC_LIBS)
+
+unicharmap_test_SOURCES = unittest/unicharmap_test.cc
+unicharmap_test_CPPFLAGS = $(unittest_CPPFLAGS)
+unicharmap_test_LDADD = $(TESS_LIBS)
 
 unicharcompress_test_SOURCES = unittest/unicharcompress_test.cc
 unicharcompress_test_CPPFLAGS = $(unittest_CPPFLAGS)

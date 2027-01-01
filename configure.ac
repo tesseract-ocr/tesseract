@@ -28,8 +28,8 @@ AM_INIT_AUTOMAKE([foreign subdir-objects nostdinc])
 
 # Define date of package, etc. Could be useful in auto-generated
 # documentation.
-PACKAGE_YEAR=2026
-PACKAGE_DATE="12/19"
+PACKAGE_YEAR=2027
+PACKAGE_DATE="01/01"
 
 abs_top_srcdir=`AS_DIRNAME([$0])`
 

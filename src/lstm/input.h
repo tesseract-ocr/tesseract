@@ -49,6 +49,12 @@ public:
       [[maybe_unused]] const StaticShape &input_shape) const override {
     return shape_;
   }
+  // Returns the number of values of the input, which is also the output, and
+  // sets *output_shape to its shape. See Network.
+  double ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const override {
+    *output_shape = input_shape;
+    return ShapeSize(input_shape, input_shape.depth());
+  }
   // Writes to the given file. Returns false in case of error.
   // Should be overridden by subclasses, but called by their Serialize.
   bool Serialize(TFile *fp) const override;
@@ -89,8 +95,11 @@ public:
   // If depth == 3, convert to 24 bit color, otherwise normalized grey.
   // Scale to target height, if the shape's height is > 1, or its depth if the
   // height == 1. If height == 0 then no scaling.
+  // Returns false if the pix could not be converted or scaled (for example
+  // because the result would be too large for Leptonica). The input is not
+  // changed in that case.
   // NOTE: It isn't safe for multiple threads to call this on the same pix.
-  static void PreparePixInput(const StaticShape &shape, const Image pix,
+  static bool PreparePixInput(const StaticShape &shape, const Image pix,
                               TRand *randomizer, NetworkIO *input);
 
 private:

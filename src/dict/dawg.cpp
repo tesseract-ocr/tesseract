@@ -399,8 +399,15 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
   // Validate the loaded edge structure: check that next_node values are in
   // bounds and that forward edge runs are properly terminated.
   for (uint32_t i = 0; i < num_edges_; ++i) {
-    if (edges_[i] == next_node_mask_) {
-      continue; // Empty slot.
+    if (!edge_occupied(i)) {
+      // write_squished_dawg() never writes empty slots, and the searches
+      // would follow one that is not the first edge of a node as an edge
+      // with an all-ones next_node.
+      tprintf("Dawg edge %u is an empty slot\n", i);
+      delete[] edges_;
+      edges_ = nullptr;
+      num_edges_ = 0;
+      return false;
     }
     if (forward_edge(i)) {
       // Validate the entire forward-edge run and skip to its terminator.
@@ -408,7 +415,7 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
       uint32_t j = i;
       do {
         NODE_REF nj = next_node_from_edge_rec(edges_[j]);
-        if (nj != 0 && static_cast<uint32_t>(nj) >= num_edges_) {
+        if (nj != 0 && static_cast<uint64_t>(nj) >= num_edges_) {
           tprintf("Dawg edge %u has out-of-bounds next_node\n", j);
           delete[] edges_;
           edges_ = nullptr;
@@ -431,7 +438,7 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
       }
     } else {
       NODE_REF next = next_node_from_edge_rec(edges_[i]);
-      if (next != 0 && static_cast<uint32_t>(next) >= num_edges_) {
+      if (next != 0 && static_cast<uint64_t>(next) >= num_edges_) {
         tprintf("Dawg edge %u has out-of-bounds next_node\n", i);
         delete[] edges_;
         edges_ = nullptr;

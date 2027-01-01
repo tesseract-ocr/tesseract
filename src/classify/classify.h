@@ -133,7 +133,7 @@ public:
   int PruneClasses(const INT_TEMPLATES_STRUCT *int_templates, int num_features, int keep_this,
                    const INT_FEATURE_STRUCT *features, const uint8_t *normalization_factors,
                    const uint16_t *expected_num_features, std::vector<CP_RESULT_STRUCT> *results);
-  void ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs);
+  bool ReadNewCutoffs(TFile *fp, uint16_t *Cutoffs);
   void PrintAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates);
   void WriteAdaptedTemplates(FILE *File, ADAPT_TEMPLATES_STRUCT *Templates);
   ADAPT_TEMPLATES_STRUCT *ReadAdaptedTemplates(TFile *File);
@@ -232,6 +232,10 @@ public:
   // Converts a shape_table_ index to a classifier class_id index (not a
   // unichar-id!). Uses a search, so not fast.
   int ShapeIDToClassID(int shape_id) const;
+  // Returns true if every id that the font sets of PreTrainedTemplates lead
+  // to (font set ids, shape ids or fontinfo ids in the font sets, unichar ids
+  // and fontinfo ids in the shapes) is an index into its table.
+  bool FontSetIdsInRange();
   UNICHAR_ID *BaselineClassifier(TBLOB *Blob, const std::vector<INT_FEATURE_STRUCT> &int_features,
                                  const INT_FX_RESULT_STRUCT &fx_info, ADAPT_TEMPLATES_STRUCT *Templates,
                                  ADAPT_RESULTS *Results);

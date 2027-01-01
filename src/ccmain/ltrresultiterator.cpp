@@ -154,7 +154,8 @@ float LTRResultIterator::Confidence(PageIteratorLevel level) const {
       break;
     case RIL_SYMBOL:
       best_choice = res_it.word()->best_choice;
-      if (best_choice != nullptr) {
+      // A word without symbols has no confidence for a symbol.
+      if (best_choice != nullptr && static_cast<unsigned>(blob_index_) < best_choice->length()) {
         mean_certainty = best_choice->certainty(blob_index_);
         certainty_count = 1;
       }
@@ -450,6 +451,38 @@ ChoiceIterator::ChoiceIterator(const LTRResultIterator &result_it) {
     LSTM_choice_it_ = LSTM_choices_->begin();
   }
 }
+// The iterator over the blob choices is owned, so each copy needs its own.
+// All other members refer to data of the API or of the result iterator.
+ChoiceIterator::ChoiceIterator(const ChoiceIterator &other)
+    : word_res_(other.word_res_),
+      choice_it_(other.choice_it_ != nullptr
+                     ? new BLOB_CHOICE_IT(*other.choice_it_)
+                     : nullptr),
+      LSTM_choices_(other.LSTM_choices_),
+      LSTM_choice_it_(other.LSTM_choice_it_),
+      tstep_index_(other.tstep_index_),
+      rating_coefficient_(other.rating_coefficient_),
+      blanks_before_word_(other.blanks_before_word_),
+      oemLSTM_(other.oemLSTM_) {}
+
+ChoiceIterator &ChoiceIterator::operator=(const ChoiceIterator &other) {
+  if (this != &other) {
+    BLOB_CHOICE_IT *choice_it = other.choice_it_ != nullptr
+                                    ? new BLOB_CHOICE_IT(*other.choice_it_)
+                                    : nullptr;
+    delete choice_it_;
+    choice_it_ = choice_it;
+    word_res_ = other.word_res_;
+    LSTM_choices_ = other.LSTM_choices_;
+    LSTM_choice_it_ = other.LSTM_choice_it_;
+    tstep_index_ = other.tstep_index_;
+    rating_coefficient_ = other.rating_coefficient_;
+    blanks_before_word_ = other.blanks_before_word_;
+    oemLSTM_ = other.oemLSTM_;
+  }
+  return *this;
+}
+
 ChoiceIterator::~ChoiceIterator() {
   delete choice_it_;
 }

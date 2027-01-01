@@ -31,10 +31,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint> // for INT32_MAX
 #include <cstdlib>
 #include <cstring>
 
 namespace tesseract {
+
+// Max number of buckets in a histogram. The ranges used by the engine are
+// derived from image coordinates (TDimension) and need far fewer than this;
+// wider ranges come from bad parameters and would overflow the int32_t
+// bucket count or exhaust memory.
+const int64_t kMaxBuckets = 1 << 24;
+
+// Returns true if [min_bucket_value, max_bucket_value] is a non-empty range
+// that is narrow enough to have a bucket for each value. The width is computed
+// in 64 bits so that it cannot overflow. The largest int32_t value is no valid
+// maximum, because the code computes 1 + max_bucket_value.
+static bool ValidRange(int32_t min_bucket_value, int32_t max_bucket_value) {
+  return min_bucket_value <= max_bucket_value && max_bucket_value < INT32_MAX &&
+         static_cast<int64_t>(max_bucket_value) - min_bucket_value < kMaxBuckets;
+}
 
 /**********************************************************************
  * STATS::STATS
@@ -42,7 +58,7 @@ namespace tesseract {
  * Construct a new stats element by allocating and zeroing the memory.
  **********************************************************************/
 STATS::STATS(int32_t min_bucket_value, int32_t max_bucket_value) {
-  if (max_bucket_value < min_bucket_value) {
+  if (!ValidRange(min_bucket_value, max_bucket_value)) {
     min_bucket_value = 0;
     max_bucket_value = 1;
   }
@@ -58,10 +74,10 @@ STATS::STATS(int32_t min_bucket_value, int32_t max_bucket_value) {
  * Alter the range on an existing stats element.
  **********************************************************************/
 bool STATS::set_range(int32_t min_bucket_value, int32_t max_bucket_value) {
-  if (max_bucket_value < min_bucket_value) {
+  if (!ValidRange(min_bucket_value, max_bucket_value)) {
     return false;
   }
-  if (rangemax_ - rangemin_ != max_bucket_value - min_bucket_value) {
+  if (buckets_ == nullptr || rangemax_ - rangemin_ != max_bucket_value - min_bucket_value) {
     delete[] buckets_;
     buckets_ = new int32_t[1 + max_bucket_value - min_bucket_value];
   }

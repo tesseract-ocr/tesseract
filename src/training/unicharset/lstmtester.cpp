@@ -86,6 +86,16 @@ std::string LSTMTester::RunEvalSync(int iteration,
   if (!model_mgr.GetComponent(TESSDATA_LSTM, &fp) || !trainer.DeSerialize(&model_mgr, &fp)) {
     return "Deserialize failed";
   }
+  // The recoded codes of the truth text index the CTC targets, and the beam
+  // search indexes the network outputs by code, all sized to the network
+  // output count. Unlike LSTMTrainer::TryLoadingCheckpoint, nothing remaps the
+  // outputs here, so the recoder must fit them, as LSTMRecognizer::Load
+  // requires for recognition.
+  if (trainer.NumOutputs() > 0 && trainer.GetRecoder().code_range() > trainer.NumOutputs()) {
+    tprintf("Error: recoder code range %d exceeds network output count %d\n",
+            trainer.GetRecoder().code_range(), trainer.NumOutputs());
+    return "Recoder does not fit network";
+  }
   // The evaluation must use the network like a recognizer does. Otherwise
   // dropout layers would still drop activations and report errors which are
   // too high.

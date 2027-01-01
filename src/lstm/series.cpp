@@ -41,6 +41,19 @@ StaticShape Series::OutputShape(const StaticShape &input_shape) const {
   return result;
 }
 
+// Returns an estimate of the number of values in the outputs of this network
+// and of the networks which it contains for an input of the given shape, and
+// sets *output_shape to the shape of the output. See Network.
+double Series::ForwardSize(const StaticShape &input_shape, StaticShape *output_shape) const {
+  double size = 0.0;
+  *output_shape = input_shape;
+  for (auto *network : stack_) {
+    StaticShape shape(*output_shape);
+    size += network->ForwardSize(shape, output_shape);
+  }
+  return size;
+}
+
 // Sets up the network for training. Initializes weights using weights of
 // scale `range` picked according to the random number generator `randomizer`.
 // Note that series has its own implementation just for debug purposes.
@@ -62,7 +75,10 @@ int Series::RemapOutputs(int old_no, const std::vector<int> &code_map) {
   num_weights_ = 0;
   tprintf("Num (Extended) outputs,weights in Series:\n");
   for (auto &i : stack_) {
-    int weights = i->RemapOutputs(old_no, code_map);
+    // Only the last network produces the outputs of the series. The outputs of
+    // any other are the inputs of the next network, which is not resized with
+    // them, so they are left unchanged.
+    int weights = i == stack_.back() ? i->RemapOutputs(old_no, code_map) : i->num_weights();
     tprintf("  %s:%d, %d\n", i->spec().c_str(), i->NumOutputs(), weights);
     num_weights_ += weights;
   }
