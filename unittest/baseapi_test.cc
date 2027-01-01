@@ -274,6 +274,35 @@ TEST_F(TesseractTest, HOCRPageBboxWithRectangle) {
   src_pix.destroy();
 }
 
+// Both XML formats use the input image's coordinate system, even when
+// recognition is restricted to the second word in "Hello Google".
+TEST_F(TesseractTest, XMLPageDimensionsWithRectangle) {
+  tesseract::TessBaseAPI api;
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  if (api.Init(TessdataPath().c_str(), "eng", tesseract::OEM_LSTM_ONLY) == -1) {
+    GTEST_SKIP();
+  }
+  Image src_pix = pixRead(TestDataNameToPath("HelloGoogle.tif").c_str());
+  ASSERT_TRUE(src_pix);
+  api.SetImage(src_pix);
+  src_pix.destroy();
+  api.SetRectangle(140, 10, 210, 80);
+
+  std::unique_ptr<const char[]> alto(api.GetAltoText(0));
+  ASSERT_NE(alto, nullptr);
+  EXPECT_THAT(alto.get(), HasSubstr("<Page WIDTH=\"400\" HEIGHT=\"200\""));
+  EXPECT_THAT(
+      alto.get(),
+      HasSubstr(
+          "<PrintSpace HPOS=\"140\" VPOS=\"10\" WIDTH=\"210\" HEIGHT=\"80\""));
+  EXPECT_THAT(alto.get(), HasSubstr("<String "));
+
+  std::unique_ptr<const char[]> page(api.GetPAGEText(0));
+  ASSERT_NE(page, nullptr);
+  EXPECT_THAT(page.get(), HasSubstr("imageWidth=\"400\" imageHeight=\"200\""));
+  EXPECT_THAT(page.get(), HasSubstr("<TextRegion "));
+}
+
 // hOCR output should contain baseline info for upright textlines.
 TEST_F(TesseractTest, HOCRContainsBaseline) {
   tesseract::TessBaseAPI api;
