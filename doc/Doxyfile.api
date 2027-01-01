@@ -1,0 +1,5 @@
+# Run make doc-api to document only the public headers.
+@INCLUDE         = "$(srcdir)/doc/Doxyfile"
+INPUT            = "$(srcdir)/include/tesseract"
+HTML_OUTPUT      = api
+WARN_LOGFILE     = "$(builddir)/doc/DoxyWarn-api.log"
