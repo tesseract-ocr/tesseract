@@ -28,10 +28,12 @@
 #include "parallel.h"
 #include "plumbing.h" // for kMaxNetworkNestingDepth
 #include "serialis.h" // for TFile
+#include "series.h"
 #include "stridemap.h"
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -408,6 +410,99 @@ TEST(NestedNetworkTest, RejectsTooDeepNesting) {
   EXPECT_EQ(WriteAndRead(*nested), nullptr);
   // The count of the levels starts again after a rejected network.
   EXPECT_NE(WriteAndRead(*MakeNestedNetwork(kMaxNetworkNestingDepth)), nullptr);
+}
+
+// Serializes the network to a byte vector.
+std::vector<char> SerializeNetwork(const Network &network) {
+  std::vector<char> bytes;
+  TFile writer;
+  writer.OpenWrite(&bytes);
+  EXPECT_TRUE(network.Serialize(&writer));
+  return bytes;
+}
+
+// Reads the serialized training state byte from the network header.
+bool ReadSerializedTrainingState(const std::vector<char> &bytes,
+                                 std::string *type_name,
+                                 int8_t *training_state) {
+  TFile reader;
+  if (!reader.Open(bytes.data(), bytes.size())) {
+    return false;
+  }
+  int8_t marker = -1;
+  if (!reader.DeSerialize(&marker) || marker != NT_NONE) {
+    return false;
+  }
+  if (!reader.DeSerialize(*type_name)) {
+    return false;
+  }
+  return reader.DeSerialize(training_state);
+}
+
+// Serializing a network while training is temporarily disabled
+// (TS_TEMP_DISABLE, as used by LSTMTrainer::SaveRecognitionDump) must write
+// TS_DISABLED in every layer header so the output matches a recognizer
+// serialized with TS_DISABLED, while still allowing TS_RE_ENABLE afterwards.
+TEST(NetworkSerializeTest, TempDisableWritesDisabledHeader) {
+  StaticShape shape;
+  shape.SetShape(1, 1, 0, 4);
+  std::unique_ptr<Plumbing> series(new Series("Series"));
+  series->AddToStack(new Input("Input", shape));
+  series->AddToStack(new LSTM("LSTM", 4, 8, 8, false, NT_LSTM));
+  series->AddToStack(new FullyConnected("Softmax", 8, 5, NT_SOFTMAX));
+
+  Network *net = series.get();
+  net->SetNetworkFlags(NF_LAYER_SPECIFIC_LR | NF_ADAM);
+  TRand random;
+  net->InitWeights(0.1f, &random);
+
+  // When training is enabled, Serialize must still write TS_ENABLED.
+  {
+    std::vector<char> enabled_bytes = SerializeNetwork(*net);
+    std::string type_name;
+    int8_t state = -1;
+    ASSERT_TRUE(ReadSerializedTrainingState(enabled_bytes, &type_name, &state));
+    EXPECT_EQ(type_name, "Series");
+    EXPECT_EQ(state, TS_ENABLED);
+    auto restored = WriteAndRead(*net);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_TRUE(restored->IsTraining());
+  }
+
+  // Convert to int and freeze one child layer to verify TS_RE_ENABLE does not
+  // re-enable permanently disabled layers.
+  net->ConvertToInt();
+  series->stack()[0]->SetEnableTraining(TS_DISABLED);
+
+  net->SetEnableTraining(TS_TEMP_DISABLE);
+  std::vector<char> temp_disabled_bytes = SerializeNetwork(*net);
+  {
+    std::string type_name;
+    int8_t state = -1;
+    ASSERT_TRUE(ReadSerializedTrainingState(temp_disabled_bytes, &type_name, &state));
+    EXPECT_EQ(type_name, "Series");
+    EXPECT_EQ(state, TS_DISABLED);
+  }
+
+  // Serializing must not disturb the in-memory TS_TEMP_DISABLE state so
+  // TS_RE_ENABLE still restores trainable layers and keeps frozen ones off.
+  net->SetEnableTraining(TS_RE_ENABLE);
+  EXPECT_TRUE(net->IsTraining());
+  EXPECT_FALSE(series->stack()[0]->IsTraining());
+  EXPECT_TRUE(series->stack()[1]->IsTraining());
+  EXPECT_TRUE(series->stack()[2]->IsTraining());
+
+  // The bytes written under TS_TEMP_DISABLE must match TS_DISABLED across
+  // the Series header and every nested child layer.
+  net->SetEnableTraining(TS_DISABLED);
+  std::vector<char> disabled_bytes = SerializeNetwork(*net);
+  EXPECT_EQ(temp_disabled_bytes, disabled_bytes);
+
+  TFile reader;
+  ASSERT_TRUE(reader.Open(temp_disabled_bytes.data(), temp_disabled_bytes.size()));
+  std::unique_ptr<Network> restored(Network::CreateFromFile(&reader));
+  ASSERT_NE(restored, nullptr);
+  EXPECT_FALSE(restored->IsTraining());
 }
 
 } // namespace

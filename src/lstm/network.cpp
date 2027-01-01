@@ -162,7 +162,10 @@ bool Network::Serialize(TFile *fp) const {
   if (!fp->Serialize(type_name)) {
     return false;
   }
-  data = training_;
+  // TS_TEMP_DISABLE is only an in-memory state used while serializing a
+  // recognition dump; write it as TS_DISABLED so the header matches a
+  // recognizer.
+  data = IsTraining() ? TS_ENABLED : TS_DISABLED;
   if (!fp->Serialize(&data)) {
     return false;
   }
