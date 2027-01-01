@@ -25,7 +25,7 @@
 #define TESSERACT_CCSTRUCT_MATRIX_H_
 
 #include "errcode.h" // for ASSERT_HOST
-#include "helpers.h" // for ReverseN, ClipToRange
+#include "helpers.h" // for ClipToRange
 #include "kdpair.h"  // for KDPairInc
 #include "points.h"  // for ICOORD
 
@@ -238,27 +238,15 @@ public:
 
   // Reads from the given file. Returns false in case of error.
   // Only works with bitwise-serializable types!
-  // If swap is true, assumes a big/little-endian swap is needed.
-  bool DeSerialize(bool swap, FILE *fp) {
-    if (!DeSerializeSize(swap, fp)) {
+  bool DeSerialize(FILE *fp) {
+    if (!DeSerializeSize(fp)) {
       return false;
     }
     if (!tesseract::DeSerialize(fp, &empty_)) {
       return false;
     }
-    if (swap) {
-      ReverseN(&empty_, sizeof(empty_));
-    }
     int size = num_elements();
-    if (!tesseract::DeSerialize(fp, &array_[0], size)) {
-      return false;
-    }
-    if (swap) {
-      for (int i = 0; i < size; ++i) {
-        ReverseN(&array_[i], sizeof(array_[i]));
-      }
-    }
-    return true;
+    return tesseract::DeSerialize(fp, &array_[0], size);
   }
 
   bool DeSerialize(TFile *fp) {
@@ -285,18 +273,17 @@ public:
   }
 
   // Reads from the given file. Returns false in case of error.
-  // Assumes a T::DeSerialize(bool swap, FILE*) function.
-  // If swap is true, assumes a big/little-endian swap is needed.
-  bool DeSerializeClasses(bool swap, FILE *fp) {
-    if (!DeSerializeSize(swap, fp)) {
+  // Assumes a T::DeSerialize(FILE*) function.
+  bool DeSerializeClasses(FILE *fp) {
+    if (!DeSerializeSize(fp)) {
       return false;
     }
-    if (!empty_.DeSerialize(swap, fp)) {
+    if (!empty_.DeSerialize(fp)) {
       return false;
     }
     int size = num_elements();
     for (int i = 0; i < size; ++i) {
-      if (!array_[i].DeSerialize(swap, fp)) {
+      if (!array_[i].DeSerialize(fp)) {
         return false;
       }
     }
@@ -598,18 +585,13 @@ protected:
     return fp->Serialize(&size);
   }
   // Factored helper to deserialize the size.
-  // If swap is true, assumes a big/little-endian swap is needed.
-  bool DeSerializeSize(bool swap, FILE *fp) {
+  bool DeSerializeSize(FILE *fp) {
     uint32_t size1, size2;
     if (!tesseract::DeSerialize(fp, &size1)) {
       return false;
     }
     if (!tesseract::DeSerialize(fp, &size2)) {
       return false;
-    }
-    if (swap) {
-      ReverseN(&size1, sizeof(size1));
-      ReverseN(&size2, sizeof(size2));
     }
     // Arbitrarily limit the number of elements to protect against bad data.
     if (size1 > UINT16_MAX) {

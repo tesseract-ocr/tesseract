@@ -28,6 +28,7 @@
 #include "intproto.h" // for INT_TEMPLATES_STRUCT, AddIntProto, AddIntConfig
 #include "oldlist.h"  // for push
 #include "serialis.h" // for TFile
+#include "util/littleendian.h" // for AppendLittleEndian
 
 #include <algorithm>
 #include <cstdint>
@@ -301,9 +302,10 @@ class ReadAdaptedTemplatesTest : public testing::Test {
                                              int32_t num_spacing_infos = 1,
                                              int32_t spacing_reserved = 1) {
     std::vector<char> data(sizeof(ADAPT_TEMPLATES_STRUCT), 0);
-    auto append = [&data](const void *p, size_t n) {
-      const char *b = static_cast<const char *>(p);
-      data.insert(data.end(), b, b + n);
+    // Appends n bytes of values as little-endian data, which the integer
+    // templates and their font tables are.
+    auto append = [&data](const auto *p, size_t n) {
+      AppendLittleEndian(&data, p, n / sizeof(*p));
     };
     // unicharset size, version id, NumClassPruners, NumClasses
     const int32_t header[] = {0, -5, 0, 0};
@@ -394,10 +396,8 @@ TEST_F(ReadAdaptedTemplatesTest, RejectsNonContiguousClassIds) {
     // unicharset size, version id, NumClassPruners, NumClasses
     const int32_t header[] = {0, -1, 0, static_cast<int32_t>(class_ids.size())};
     std::vector<char> record(sizeof(ADAPT_TEMPLATES_STRUCT), 0);
-    const char *b = reinterpret_cast<const char *>(header);
-    record.insert(record.end(), b, b + sizeof(header));
-    b = reinterpret_cast<const char *>(class_ids.data());
-    record.insert(record.end(), b, b + class_ids.size() * sizeof(class_ids[0]));
+    AppendLittleEndian(&record, header, countof(header));
+    AppendLittleEndian(&record, class_ids.data(), class_ids.size());
     // Classes without protos: three counts and OLD_MAX_NUM_CONFIGS (32)
     // config lengths.
     record.resize(record.size() + class_ids.size() * (4 + 32 * sizeof(uint16_t)));
@@ -470,8 +470,8 @@ TEST_F(ReadAdaptedTemplatesTest, MapsFontsOfFileToFontsOfClassifier) {
 TEST_F(ReadAdaptedTemplatesTest, KeepsFontIdsOfFileWithoutFontTables) {
   // unicharset size, version id, NumClassPruners, NumClasses
   const int32_t header[] = {0, -3, 0, 0};
-  const char *b = reinterpret_cast<const char *>(header);
-  const std::vector<char> record(b, b + sizeof(header));
+  std::vector<char> record;
+  AppendLittleEndian(&record, header, countof(header));
   for (const char *name : {"E", "F"}) {
     FontInfo font;
     font.name = new char[2]{name[0], '\0'};

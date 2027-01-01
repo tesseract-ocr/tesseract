@@ -195,35 +195,13 @@ inline int IntCastRounded(float x) {
   return x >= 0.0F ? static_cast<int>(x + 0.5F) : -static_cast<int>(-x + 0.5F);
 }
 
-// Reverse the order of bytes in a n byte quantity for big/little-endian switch.
-inline void ReverseN(void *ptr, int num_bytes) {
-  assert(num_bytes == 1 || num_bytes == 2 || num_bytes == 4 || num_bytes == 8);
-  char *cptr = static_cast<char *>(ptr);
-  int halfsize = num_bytes / 2;
-  for (int i = 0; i < halfsize; ++i) {
-    char tmp = cptr[i];
-    cptr[i] = cptr[num_bytes - 1 - i];
-    cptr[num_bytes - 1 - i] = tmp;
-  }
-}
-
-// Reverse the order of bytes in a 32 bit quantity for big/little-endian switch.
-inline void Reverse32(void *ptr) {
-  ReverseN(ptr, 4);
-}
-
-// Reads a vector of simple types from the given file. Assumes that bitwise
-// read/write will work with ReverseN according to sizeof(T).
-// Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
+// Reads a vector from the given file, which has little-endian data, as
+// Serialize wrote it. Returns false in case of error.
 template <typename T>
-bool DeSerialize(bool swap, FILE *fp, std::vector<T> &data) {
+bool DeSerialize(FILE *fp, std::vector<T> &data) {
   uint32_t size;
-  if (fread(&size, sizeof(size), 1, fp) != 1) {
+  if (!DeSerialize(fp, &size)) {
     return false;
-  }
-  if (swap) {
-    Reverse32(&size);
   }
   // Arbitrarily limit the number of elements to protect against bad data.
   assert(size <= UINT16_MAX);
@@ -232,25 +210,39 @@ bool DeSerialize(bool swap, FILE *fp, std::vector<T> &data) {
   }
   // TODO: optimize.
   data.resize(size);
-  if (size > 0) {
-    if (fread(&data[0], sizeof(T), size, fp) != size) {
-      return false;
-    }
-    if (swap) {
-      for (uint32_t i = 0; i < size; ++i) {
-        ReverseN(&data[i], sizeof(T));
+  if constexpr (std::is_class<T>::value) {
+    // Deserialize a tesseract class.
+    for (auto &item : data) {
+      if (!item.DeSerialize(fp)) {
+        return false;
       }
     }
+  } else if constexpr (std::is_pointer<T>::value) {
+    // Deserialize pointers.
+    for (auto &item : data) {
+      uint8_t non_null;
+      if (!DeSerialize(fp, &non_null)) {
+        return false;
+      }
+      if (non_null) {
+        item = new typename std::remove_pointer<T>::type;
+        if (!item->DeSerialize(fp)) {
+          return false;
+        }
+      }
+    }
+  } else if (size > 0) {
+    return DeSerialize(fp, &data[0], size);
   }
   return true;
 }
 
-// Writes a vector of simple types to the given file. Assumes that bitwise
-// read/write of T will work. Returns false in case of error.
+// Writes a vector of simple types, of classes or of pointers to classes to
+// the given file as little-endian data. Returns false in case of error.
 template <typename T>
 bool Serialize(FILE *fp, const std::vector<T> &data) {
   uint32_t size = data.size();
-  if (fwrite(&size, sizeof(size), 1, fp) != 1) {
+  if (!Serialize(fp, &size)) {
     return false;
   } else if constexpr (std::is_class<T>::value) {
     // Serialize a tesseract class.
@@ -273,9 +265,7 @@ bool Serialize(FILE *fp, const std::vector<T> &data) {
       }
     }
   } else if (size > 0) {
-    if (fwrite(&data[0], sizeof(T), size, fp) != size) {
-      return false;
-    }
+    return Serialize(fp, &data[0], size);
   }
   return true;
 }

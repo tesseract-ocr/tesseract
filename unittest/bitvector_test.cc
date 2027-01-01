@@ -133,7 +133,7 @@ TEST_F(BitVectorTest, Primes) {
   fp = fopen(filename.c_str(), "rb");
   ASSERT_TRUE(fp != nullptr);
   BitVector read_map;
-  EXPECT_TRUE(read_map.DeSerialize(false, fp));
+  EXPECT_TRUE(read_map.DeSerialize(fp));
   fclose(fp);
   TestPrimes(read_map);
 }

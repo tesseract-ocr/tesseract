@@ -144,8 +144,8 @@ public:
   // Read/Write the array to a file. This does _NOT_ read/write the callbacks.
   // The callback given must be permanent since they will be called more than
   // once. The given callback will be deleted at the end.
-  // If the callbacks are nullptr, then the data is simply read/written using
-  // fread (and swapping)/fwrite.
+  // If the callbacks are nullptr, then the data (which must have a simple
+  // type) is simply read/written as little-endian data.
   // Returns false on error or if the callback returns false.
   // DEPRECATED. Use [De]Serialize[Classes] instead.
   bool write(FILE *f, const std::function<bool(FILE *, const T &)> &cb) const;
@@ -155,22 +155,18 @@ public:
   // TODO(rays) Change all callers to use TFile and remove deprecated methods.
   bool Serialize(FILE *fp) const;
   bool Serialize(TFile *fp) const;
-  // Reads a vector of simple types from the given file. Assumes that bitwise
-  // read/write will work with ReverseN according to sizeof(T).
-  // Returns false in case of error.
-  // If swap is true, assumes a big/little-endian swap is needed.
-  // TFile is assumed to know about swapping.
-  bool DeSerialize(bool swap, FILE *fp);
+  // Reads a vector of simple types from the given file, which has
+  // little-endian data. Returns false in case of error.
+  bool DeSerialize(FILE *fp);
   bool DeSerialize(TFile *fp);
   // Writes a vector of classes to the given file. Assumes the existence of
   // bool T::Serialize(FILE* fp) const that returns false in case of error.
   // Returns false in case of error.
   bool SerializeClasses(FILE *fp) const;
   // Reads a vector of classes from the given file. Assumes the existence of
-  // bool T::Deserialize(bool swap, FILE* fp) that returns false in case of
+  // bool T::Deserialize(TFile* fp) that returns false in case of
   // error. Also needs T::T() and T::T(constT&), as init_to_size is used in
   // this function. Returns false in case of error.
-  // If swap is true, assumes a big/little-endian swap is needed.
   bool DeSerializeClasses(TFile *fp);
 
   // Reverses the elements of the vector.
@@ -362,12 +358,12 @@ public:
   // Returns false in case of error.
   bool Serialize(FILE *fp) const {
     int32_t used = GenericVector<T *>::size_used_;
-    if (fwrite(&used, sizeof(used), 1, fp) != 1) {
+    if (!tesseract::Serialize(fp, &used)) {
       return false;
     }
     for (int i = 0; i < used; ++i) {
       int8_t non_null = GenericVector<T *>::data_[i] != nullptr;
-      if (fwrite(&non_null, sizeof(non_null), 1, fp) != 1) {
+      if (!tesseract::Serialize(fp, &non_null)) {
         return false;
       }
       if (non_null && !GenericVector<T *>::data_[i]->Serialize(fp)) {
@@ -378,12 +374,12 @@ public:
   }
   bool Serialize(TFile *fp) const {
     int32_t used = GenericVector<T *>::size_used_;
-    if (fp->FWrite(&used, sizeof(used), 1) != 1) {
+    if (!fp->Serialize(&used)) {
       return false;
     }
     for (int i = 0; i < used; ++i) {
       int8_t non_null = GenericVector<T *>::data_[i] != nullptr;
-      if (fp->FWrite(&non_null, sizeof(non_null), 1) != 1) {
+      if (!fp->Serialize(&non_null)) {
         return false;
       }
       if (non_null && !GenericVector<T *>::data_[i]->Serialize(fp)) {
@@ -393,19 +389,15 @@ public:
     return true;
   }
   // Reads a vector of (pointers to) classes to the given file. Assumes the
-  // existence of bool T::DeSerialize(bool, Tfile*) const that returns false in
+  // existence of bool T::DeSerialize(FILE*) that returns false in
   // case of error. There is no Serialize for simple types, as you would have a
   // normal GenericVector of those.
-  // If swap is true, assumes a big/little-endian swap is needed.
   // Also needs T::T(), as new T is used in this function.
   // Returns false in case of error.
-  bool DeSerialize(bool swap, FILE *fp) {
+  bool DeSerialize(FILE *fp) {
     uint32_t reserved;
-    if (fread(&reserved, sizeof(reserved), 1, fp) != 1) {
+    if (!tesseract::DeSerialize(fp, &reserved)) {
       return false;
-    }
-    if (swap) {
-      Reverse32(&reserved);
     }
     // Arbitrarily limit the number of elements to protect against bad data.
     assert(reserved <= UINT16_MAX);
@@ -416,13 +408,13 @@ public:
     truncate(0);
     for (uint32_t i = 0; i < reserved; ++i) {
       int8_t non_null;
-      if (fread(&non_null, sizeof(non_null), 1, fp) != 1) {
+      if (!tesseract::DeSerialize(fp, &non_null)) {
         return false;
       }
       T *item = nullptr;
       if (non_null != 0) {
         item = new T;
-        if (!item->DeSerialize(swap, fp)) {
+        if (!item->DeSerialize(fp)) {
           delete item;
           return false;
         }
@@ -628,10 +620,10 @@ void GenericVector<T>::delete_data_pointers() {
 
 template <typename T>
 bool GenericVector<T>::write(FILE *f, const std::function<bool(FILE *, const T &)> &cb) const {
-  if (fwrite(&size_reserved_, sizeof(size_reserved_), 1, f) != 1) {
+  if (!tesseract::Serialize(f, &size_reserved_)) {
     return false;
   }
-  if (fwrite(&size_used_, sizeof(size_used_), 1, f) != 1) {
+  if (!tesseract::Serialize(f, &size_used_)) {
     return false;
   }
   if (cb != nullptr) {
@@ -640,10 +632,11 @@ bool GenericVector<T>::write(FILE *f, const std::function<bool(FILE *, const T &
         return false;
       }
     }
+  } else if constexpr (kIsSerializableValue<T>) {
+    return tesseract::Serialize(f, data_, size_used_);
   } else {
-    if (fwrite(data_, sizeof(T), size_used_, f) != unsigned_size()) {
-      return false;
-    }
+    // A class needs a callback.
+    return false;
   }
   return true;
 }
@@ -690,49 +683,33 @@ bool GenericVector<T>::read(TFile *f, const std::function<bool(TFile *, T *)> &c
         return false;
       }
     }
+  } else if constexpr (kIsSerializableValue<T>) {
+    return f->DeSerialize(data_, size_used_);
   } else {
-    if (f->FReadEndian(data_, sizeof(T), size_used_) != static_cast<unsigned>(size_used_)) {
-      return false;
-    }
+    // A class needs a callback.
+    return false;
   }
   return true;
 }
 
-// Writes a vector of simple types to the given file. Assumes that bitwise
-// read/write of T will work. Returns false in case of error.
+// Writes a vector of simple types to the given file as little-endian data.
+// Returns false in case of error.
 template <typename T>
 bool GenericVector<T>::Serialize(FILE *fp) const {
-  if (fwrite(&size_used_, sizeof(size_used_), 1, fp) != 1) {
-    return false;
-  }
-  if (fwrite(data_, sizeof(*data_), size_used_, fp) != unsigned_size()) {
-    return false;
-  }
-  return true;
+  return tesseract::Serialize(fp, &size_used_) && tesseract::Serialize(fp, data_, size_used_);
 }
 template <typename T>
 bool GenericVector<T>::Serialize(TFile *fp) const {
-  if (fp->FWrite(&size_used_, sizeof(size_used_), 1) != 1) {
-    return false;
-  }
-  if (fp->FWrite(data_, sizeof(*data_), size_used_) != size_used_) {
-    return false;
-  }
-  return true;
+  return fp->Serialize(&size_used_) && fp->Serialize(data_, size_used_);
 }
 
-// Reads a vector of simple types from the given file. Assumes that bitwise
-// read/write will work with ReverseN according to sizeof(T).
-// Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
+// Reads a vector of simple types from the given file, which has
+// little-endian data. Returns false in case of error.
 template <typename T>
-bool GenericVector<T>::DeSerialize(bool swap, FILE *fp) {
+bool GenericVector<T>::DeSerialize(FILE *fp) {
   uint32_t reserved;
-  if (fread(&reserved, sizeof(reserved), 1, fp) != 1) {
+  if (!tesseract::DeSerialize(fp, &reserved)) {
     return false;
-  }
-  if (swap) {
-    Reverse32(&reserved);
   }
   // Arbitrarily limit the number of elements to protect against bad data.
   assert(reserved <= UINT16_MAX);
@@ -741,20 +718,12 @@ bool GenericVector<T>::DeSerialize(bool swap, FILE *fp) {
   }
   reserve(reserved);
   size_used_ = reserved;
-  if (fread(data_, sizeof(T), size_used_, fp) != unsigned_size()) {
-    return false;
-  }
-  if (swap) {
-    for (int i = 0; i < size_used_; ++i) {
-      ReverseN(&data_[i], sizeof(data_[i]));
-    }
-  }
-  return true;
+  return tesseract::DeSerialize(fp, data_, size_used_);
 }
 template <typename T>
 bool GenericVector<T>::DeSerialize(TFile *fp) {
   uint32_t reserved;
-  if (fp->FReadEndian(&reserved, sizeof(reserved), 1) != 1) {
+  if (!fp->DeSerialize(&reserved)) {
     return false;
   }
   // Arbitrarily limit the number of elements to protect against bad data.
@@ -765,7 +734,7 @@ bool GenericVector<T>::DeSerialize(TFile *fp) {
   }
   reserve(reserved);
   size_used_ = reserved;
-  return fp->FReadEndian(data_, sizeof(T), size_used_) == size_used_;
+  return fp->DeSerialize(data_, size_used_);
 }
 
 // Writes a vector of classes to the given file. Assumes the existence of
@@ -773,7 +742,7 @@ bool GenericVector<T>::DeSerialize(TFile *fp) {
 // Returns false in case of error.
 template <typename T>
 bool GenericVector<T>::SerializeClasses(FILE *fp) const {
-  if (fwrite(&size_used_, sizeof(size_used_), 1, fp) != 1) {
+  if (!tesseract::Serialize(fp, &size_used_)) {
     return false;
   }
   for (int i = 0; i < size_used_; ++i) {
@@ -785,10 +754,9 @@ bool GenericVector<T>::SerializeClasses(FILE *fp) const {
 }
 
 // Reads a vector of classes from the given file. Assumes the existence of
-// bool T::Deserialize(bool swap, FILE* fp) that returns false in case of
+// bool T::Deserialize(TFile* fp) that returns false in case of
 // error. Also needs T::T() and T::T(constT&), as init_to_size is used in
 // this function. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
 template <typename T>
 bool GenericVector<T>::DeSerializeClasses(TFile *fp) {
   int32_t reserved;

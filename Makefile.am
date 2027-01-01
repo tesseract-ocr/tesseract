@@ -20,6 +20,7 @@ endif
 EXTRA_DIST += CMakeLists.txt tesseract.pc.cmake cmake VERSION
 EXTRA_DIST += src/tesseract.rc
 # Header shared by the unit tests, not listed in any _SOURCES.
+EXTRA_DIST += unittest/util/littleendian.h
 EXTRA_DIST += unittest/util/tempdir.h
 EXTRA_DIST += unittest/weightmatrix_test_helper.h
 

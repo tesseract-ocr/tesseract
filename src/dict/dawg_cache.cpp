@@ -58,7 +58,6 @@ Dawg *DawgCache::GetSquishedDawg(const std::string &lang, TessdataType tessdata_
   data_id += '\0';
   data_id += lang;
   data_id += '\0';
-  data_id += data_file->swap() ? 'S' : 'N';
   const size_t header_size = data_id.size();
   data_id.resize(header_size + fp.RemainingBytes());
   fp.FRead(&data_id[header_size], 1, data_id.size() - header_size);

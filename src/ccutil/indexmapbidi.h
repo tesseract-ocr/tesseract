@@ -72,10 +72,9 @@ public:
   void CopyFrom(const IndexMapBiDi &src);
 
   // Writes to the given file. Returns false in case of error.
-  bool Serialize(FILE *fp) const;
+  virtual bool Serialize(FILE *fp) const;
   // Reads from the given file. Returns false in case of error.
-  // If swap is true, assumes a big/little-endian swap is needed.
-  bool DeSerialize(bool swap, FILE *fp);
+  virtual bool DeSerialize(FILE *fp);
 
 protected:
   // The sparse space covers integers in the range [0, sparse_size_-1].
@@ -159,10 +158,9 @@ public:
   void CopyFrom(const IndexMapBiDi &src);
 
   // Writes to the given file. Returns false in case of error.
-  bool Serialize(FILE *fp) const;
+  bool Serialize(FILE *fp) const override;
   // Reads from the given file. Returns false in case of error.
-  // If swap is true, assumes a big/little-endian swap is needed.
-  bool DeSerialize(bool swap, FILE *fp);
+  bool DeSerialize(FILE *fp) override;
 
   // Bulk calls to SparseToCompact.
   // Maps the given array of sparse indices to an array of compact indices.

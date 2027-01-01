@@ -94,7 +94,7 @@ TEST_F(IndexMapBiDiTest, Primes) {
   fp = fopen(filename.c_str(), "rb");
   CHECK(fp != nullptr);
   IndexMapBiDi read_map;
-  EXPECT_TRUE(read_map.DeSerialize(false, fp));
+  EXPECT_TRUE(read_map.DeSerialize(fp));
   fclose(fp);
   TestPrimes(read_map);
 }
@@ -159,7 +159,7 @@ TEST_F(IndexMapBiDiTest, DeSerializeRejectsBadIndices) {
     FILE *fp = fopen(good.c_str(), "rb");
     ASSERT_TRUE(fp != nullptr);
     IndexMapBiDi m;
-    ASSERT_TRUE(m.DeSerialize(false, fp));
+    ASSERT_TRUE(m.DeSerialize(fp));
     fclose(fp);
     EXPECT_EQ(13, m.SparseSize());
     EXPECT_EQ(3, m.CompactSize());
@@ -175,7 +175,7 @@ TEST_F(IndexMapBiDiTest, DeSerializeRejectsBadIndices) {
     FILE *fp = fopen(path.c_str(), "rb");
     ASSERT_TRUE(fp != nullptr);
     IndexMapBiDi m;
-    EXPECT_FALSE(m.DeSerialize(false, fp));
+    EXPECT_FALSE(m.DeSerialize(fp));
     fclose(fp);
   };
 

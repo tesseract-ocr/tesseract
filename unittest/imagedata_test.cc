@@ -136,7 +136,7 @@ TEST_F(ImagedataTest, KeepsPixUntilSerialized) {
   int pages = 0;
   uint8_t non_null = 0;
   ASSERT_TRUE(fp.Open(filename.c_str(), nullptr));
-  ASSERT_TRUE(fp.DeSerializeSize(&pages));
+  ASSERT_TRUE(fp.DeSerialize(&pages));
   ASSERT_EQ(1, pages);
   ASSERT_TRUE(fp.DeSerialize(&non_null));
   ASSERT_NE(0, non_null);

@@ -20,6 +20,7 @@
 #define SERIALIS_H
 
 #include <tesseract/baseapi.h> // FileReader
+#include <cassert>             // for assert
 #include <cstddef>             // for size_t
 #include <cstdint>             // uint8_t
 #include <cstdio>
@@ -45,16 +46,67 @@ bool LoadDataFromFile(const char *filename, std::vector<char> *data);
 TESS_API
 bool SaveDataToFile(const std::vector<char> &data, const char *filename);
 
-// Deserialize data from file.
-template <typename T>
-bool DeSerialize(FILE *fp, T *data, size_t n = 1) {
-  return fread(data, sizeof(T), n, fp) == n;
+// All serialized binary data (traineddata files and their components, lstmf
+// files, checkpoints, ...) is little endian, whatever the byte order of the
+// host is. kHostIsBigEndian is true if the bytes of each value therefore have
+// to be reversed when the value is read or written.
+#if (defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && \
+     __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__) || \
+    defined(__BIG_ENDIAN__)
+constexpr bool kHostIsBigEndian = true;
+#else
+constexpr bool kHostIsBigEndian = false;
+#endif
+
+// Reverse the order of bytes in a n byte quantity for big/little-endian switch.
+inline void ReverseN(void *ptr, int num_bytes) {
+  assert(num_bytes == 1 || num_bytes == 2 || num_bytes == 4 || num_bytes == 8);
+  char *cptr = static_cast<char *>(ptr);
+  int halfsize = num_bytes / 2;
+  for (int i = 0; i < halfsize; ++i) {
+    char tmp = cptr[i];
+    cptr[i] = cptr[num_bytes - 1 - i];
+    cptr[num_bytes - 1 - i] = tmp;
+  }
 }
 
-// Serialize data to file.
+// True for the types which can be serialized as they are: the bytes of a
+// value are reversed as a whole on a big-endian host, which is wrong for
+// a struct or a class.
+template <typename T>
+constexpr bool kIsSerializableValue = std::is_arithmetic<T>::value || std::is_enum<T>::value;
+
+// Deserialize little-endian data from file.
+template <typename T>
+bool DeSerialize(FILE *fp, T *data, size_t n = 1) {
+  static_assert(kIsSerializableValue<T>, "Serialize the members of a struct one by one");
+  if (fread(data, sizeof(T), n, fp) != n) {
+    return false;
+  }
+  if constexpr (kHostIsBigEndian && sizeof(T) > 1) {
+    for (size_t i = 0; i < n; ++i) {
+      ReverseN(&data[i], sizeof(T));
+    }
+  }
+  return true;
+}
+
+// Serialize data to file as little-endian data.
 template <typename T>
 bool Serialize(FILE *fp, const T *data, size_t n = 1) {
-  return fwrite(data, sizeof(T), n, fp) == n;
+  static_assert(kIsSerializableValue<T>, "Serialize the members of a struct one by one");
+  if constexpr (kHostIsBigEndian && sizeof(T) > 1) {
+    for (size_t i = 0; i < n; ++i) {
+      T value = data[i];
+      ReverseN(&value, sizeof(T));
+      if (fwrite(&value, sizeof(T), 1, fp) != 1) {
+        return false;
+      }
+    }
+    return true;
+  } else {
+    return fwrite(data, sizeof(T), n, fp) == n;
+  }
 }
 
 // Simple file class.
@@ -76,23 +128,19 @@ public:
   bool Open(const char *data, size_t size);
   // From an open file and an end offset.
   bool Open(FILE *fp, int64_t end_offset);
-  // Sets the value of the swap flag, so that FReadEndian does the right thing.
-  void set_swap(bool value) {
-    swap_ = value;
-  }
   // Returns the number of bytes remaining to be read.
   size_t RemainingBytes() const {
     return data_ != nullptr && offset_ < data_->size() ? data_->size() - offset_ : 0;
   }
 
   // Deserialize data.
-  bool DeSerializeSize(int32_t *data);
   bool DeSerializeSkip(size_t size = 1);
   bool DeSerialize(std::string &data);
   bool DeSerialize(std::vector<char> &data);
   //bool DeSerialize(std::vector<std::string> &data);
   template <typename T>
   bool DeSerialize(T *data, size_t count = 1) {
+    static_assert(kIsSerializableValue<T>, "Deserialize the members of a struct one by one");
     return FReadEndian(data, sizeof(T), count) == count;
   }
   template <typename T>
@@ -181,7 +229,8 @@ public:
   bool Serialize(const std::vector<char> &data);
   template <typename T>
   bool Serialize(const T *data, size_t count = 1) {
-    return FWrite(data, sizeof(T), count) == count;
+    static_assert(kIsSerializableValue<T>, "Serialize the members of a struct one by one");
+    return FWriteEndian(data, sizeof(T), count) == count;
   }
   template <typename T>
   bool Serialize(const std::vector<T> &data) {
@@ -230,11 +279,12 @@ public:
   // Reads at most buffer_size bytes, including '\0' terminator, even if
   // the line is longer. Does nothing if buffer_size <= 0.
   char *FGets(char *buffer, int buffer_size);
-  // Replicates fread, followed by a swap of the bytes if needed, returning the
-  // number of items read. If swap_ is true then the count items will each have
-  // size bytes reversed.
+  // Replicates fread for count little-endian items of size bytes each,
+  // returning the number of items read. The bytes of each item are reversed
+  // on a big-endian host.
   size_t FReadEndian(void *buffer, size_t size, size_t count);
-  // Replicates fread, returning the number of items read.
+  // Replicates fread, returning the number of items read. The bytes are
+  // copied as they are, so use it only for single bytes.
   size_t FRead(void *buffer, size_t size, size_t count);
   // Resets the TFile as if it has been Opened, but nothing read.
   // Only allowed while reading!
@@ -246,9 +296,14 @@ public:
   void OpenWrite(std::vector<char> *data);
   bool CloseWrite(const char *filename, FileWriter writer);
 
-  // Replicates fwrite, returning the number of items written.
+  // Replicates fwrite, returning the number of items written. The bytes are
+  // copied as they are, so use it only for single bytes.
   // To use fprintf, use snprintf and FWrite.
   size_t FWrite(const void *buffer, size_t size, size_t count);
+  // Replicates fwrite for count items of size bytes each, which are written
+  // as little-endian data, returning the number of items written. The bytes
+  // of each item are reversed on a big-endian host.
+  size_t FWriteEndian(const void *buffer, size_t size, size_t count);
 
 private:
   // The buffered data from the file.
@@ -259,8 +314,6 @@ private:
   bool data_is_owned_ = false;
   // True if the TFile is open for writing.
   bool is_writing_ = false;
-  // True if bytes need to be swapped in FReadEndian.
-  bool swap_ = false;
 };
 
 } // namespace tesseract.

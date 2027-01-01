@@ -9,12 +9,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include "helpers.h" // for Serialize, DeSerialize with std::vector
 #include "serialis.h"
+#include "tessdatamanager.h"
 #include "unicharcompress.h" // for RecodedCharID
 
 #include "include_gunit.h"
 
 #include <cstdint> // for uint32_t
+#include <cstdio>  // for tmpfile
+#include <string>
+#include <utility> // for std::swap
+#include <vector>
 
 namespace tesseract {
 
@@ -56,13 +62,13 @@ protected:
       }
     }
     bool Serialize(TFile *fp) {
-      if (fp->FWrite(&num_squares_, sizeof(num_squares_), 1) != 1) {
+      if (fp->FWriteEndian(&num_squares_, sizeof(num_squares_), 1) != 1) {
         return false;
       }
       if (!fp->Serialize(squares_)) {
         return false;
       }
-      if (fp->FWrite(&num_triangles_, sizeof(num_triangles_), 1) != 1) {
+      if (fp->FWriteEndian(&num_triangles_, sizeof(num_triangles_), 1) != 1) {
         return false;
       }
       if (!fp->Serialize(triangles_)) {
@@ -83,62 +89,6 @@ protected:
       if (!fp->DeSerialize(triangles_)) {
         return false;
       }
-      return true;
-    }
-    bool SerializeBigEndian(TFile *fp) {
-      ReverseN(&num_squares_, sizeof(num_squares_));
-      if (fp->FWrite(&num_squares_, sizeof(num_squares_), 1) != 1) {
-        return false;
-      }
-      // Write an additional reversed size before the vector, which will get
-      // used as its size on reading.
-      if (fp->FWrite(&num_squares_, sizeof(num_squares_), 1) != 1) {
-        return false;
-      }
-      for (int &square : squares_) {
-        ReverseN(&square, sizeof(square));
-      }
-      if (!fp->Serialize(squares_)) {
-        return false;
-      }
-      ReverseN(&num_triangles_, sizeof(num_triangles_));
-      if (fp->FWrite(&num_triangles_, sizeof(num_triangles_), 1) != 1) {
-        return false;
-      }
-      if (fp->FWrite(&num_triangles_, sizeof(num_triangles_), 1) != 1) {
-        return false;
-      }
-      for (auto &triangle : triangles_) {
-        ReverseN(&triangle, sizeof(triangles_[0]));
-      }
-      return fp->Serialize(triangles_);
-    }
-    bool DeSerializeBigEndian(TFile *fp) {
-      if (fp->FReadEndian(&num_squares_, sizeof(num_squares_), 1) != 1) {
-        return false;
-      }
-      if (!fp->DeSerialize(squares_)) {
-        return false;
-      }
-      // The first element is the size that was written, so we will delete it
-      // and read the last element separately.
-      int last_element;
-      if (fp->FReadEndian(&last_element, sizeof(last_element), 1) != 1) {
-        return false;
-      }
-      squares_.erase(squares_.begin());
-      squares_.push_back(last_element);
-      if (fp->FReadEndian(&num_triangles_, sizeof(num_triangles_), 1) != 1) {
-        return false;
-      }
-      if (!fp->DeSerialize(triangles_)) {
-        return false;
-      }
-      if (fp->FReadEndian(&last_element, sizeof(last_element), 1) != 1) {
-        return false;
-      }
-      triangles_.erase(triangles_.begin());
-      triangles_.push_back(last_element);
       return true;
     }
 
@@ -196,23 +146,149 @@ TEST_F(TfileTest, FGets) {
   m1.ExpectEq(m3);
 }
 
-TEST_F(TfileTest, BigEndian) {
-  // This test verifies that Tfile can auto-reverse big-endian data.
-  MathData m1;
-  m1.Setup();
+// Values of all sizes and the bytes which they are serialized to.
+struct EndianData {
+  uint8_t u8 = 0x01;
+  int16_t s16 = 0x0203;
+  uint32_t u32 = 0x04050607;
+  int64_t s64 = 0x08090a0b0c0d0e0f;
+  float f32 = -2.0f;  // 0xc0000000
+  double f64 = 1.5;   // 0x3ff8000000000000
+  std::vector<uint16_t> vec = {0x1011, 0x1213};
+  uint32_t array[2] = {0x14151617, 0x18191a1b};
+
+  static std::vector<char> Bytes() {
+    const unsigned char bytes[] = {
+        0x01,                                           // u8
+        0x03, 0x02,                                     // s16
+        0x07, 0x06, 0x05, 0x04,                         // u32
+        0x0f, 0x0e, 0x0d, 0x0c, 0x0b, 0x0a, 0x09, 0x08, // s64
+        0x00, 0x00, 0x00, 0xc0,                         // f32
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x3f, // f64
+        0x02, 0x00, 0x00, 0x00, 0x11, 0x10, 0x13, 0x12, // vec
+        0x17, 0x16, 0x15, 0x14, 0x1b, 0x1a, 0x19, 0x18, // array
+    };
+    return std::vector<char>(bytes, bytes + sizeof(bytes));
+  }
+  // Sets all values to something else.
+  void Clear() {
+    u8 = 0;
+    s16 = 0;
+    u32 = 0;
+    s64 = 0;
+    f32 = 0;
+    f64 = 0;
+    vec.clear();
+    array[0] = array[1] = 0;
+  }
+  void ExpectEq(const EndianData &other) const {
+    EXPECT_EQ(u8, other.u8);
+    EXPECT_EQ(s16, other.s16);
+    EXPECT_EQ(u32, other.u32);
+    EXPECT_EQ(s64, other.s64);
+    EXPECT_EQ(f32, other.f32);
+    EXPECT_EQ(f64, other.f64);
+    EXPECT_EQ(vec, other.vec);
+    EXPECT_EQ(array[0], other.array[0]);
+    EXPECT_EQ(array[1], other.array[1]);
+  }
+};
+
+TEST_F(TfileTest, LittleEndian) {
+  // This test verifies that TFile writes and reads little-endian data,
+  // whatever the byte order of the host is.
+  const EndianData expected;
   std::vector<char> data;
   TFile fpw;
   fpw.OpenWrite(&data);
-  EXPECT_TRUE(m1.SerializeBigEndian(&fpw));
+  EXPECT_TRUE(fpw.Serialize(&expected.u8));
+  EXPECT_TRUE(fpw.Serialize(&expected.s16));
+  EXPECT_TRUE(fpw.Serialize(&expected.u32));
+  EXPECT_TRUE(fpw.Serialize(&expected.s64));
+  EXPECT_TRUE(fpw.Serialize(&expected.f32));
+  EXPECT_TRUE(fpw.Serialize(&expected.f64));
+  EXPECT_TRUE(fpw.Serialize(expected.vec));
+  EXPECT_TRUE(fpw.Serialize(&expected.array[0], 2));
+  EXPECT_EQ(data, EndianData::Bytes());
+  // Serialize must not have changed the values.
+  expected.ExpectEq(EndianData());
+
+  const auto bytes = EndianData::Bytes();
   TFile fpr;
-  EXPECT_TRUE(fpr.Open(&data[0], data.size()));
-  fpr.set_swap(true);
-  MathData m2;
-  EXPECT_TRUE(m2.DeSerializeBigEndian(&fpr));
-  // That serialize was destructive, so test against a fresh MathData.
-  MathData m3;
-  m3.Setup();
-  m3.ExpectEq(m2);
+  EXPECT_TRUE(fpr.Open(&bytes[0], bytes.size()));
+  EndianData result;
+  result.Clear();
+  EXPECT_TRUE(fpr.DeSerialize(&result.u8));
+  EXPECT_TRUE(fpr.DeSerialize(&result.s16));
+  EXPECT_TRUE(fpr.DeSerialize(&result.u32));
+  EXPECT_TRUE(fpr.DeSerialize(&result.s64));
+  EXPECT_TRUE(fpr.DeSerialize(&result.f32));
+  EXPECT_TRUE(fpr.DeSerialize(&result.f64));
+  EXPECT_TRUE(fpr.DeSerialize(result.vec));
+  EXPECT_TRUE(fpr.DeSerialize(&result.array[0], 2));
+  EXPECT_EQ(fpr.RemainingBytes(), 0u);
+  expected.ExpectEq(result);
+}
+
+TEST_F(TfileTest, LittleEndianFile) {
+  // This test verifies that the functions for a FILE write and read
+  // little-endian data, whatever the byte order of the host is.
+  const EndianData expected;
+  FILE *fp = tmpfile();
+  ASSERT_NE(fp, nullptr);
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.u8));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.s16));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.u32));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.s64));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.f32));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.f64));
+  EXPECT_TRUE(tesseract::Serialize(fp, expected.vec));
+  EXPECT_TRUE(tesseract::Serialize(fp, &expected.array[0], 2));
+  expected.ExpectEq(EndianData());
+
+  const auto bytes = EndianData::Bytes();
+  std::vector<char> data(bytes.size() + 1);
+  rewind(fp);
+  EXPECT_EQ(fread(&data[0], 1, data.size(), fp), bytes.size());
+  data.resize(bytes.size());
+  EXPECT_EQ(data, bytes);
+
+  rewind(fp);
+  EndianData result;
+  result.Clear();
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.u8));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.s16));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.u32));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.s64));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.f32));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.f64));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, result.vec));
+  EXPECT_TRUE(tesseract::DeSerialize(fp, &result.array[0], 2));
+  fclose(fp);
+  expected.ExpectEq(result);
+}
+
+TEST_F(TfileTest, LittleEndianTraineddata) {
+  // This test verifies that the number of entries at the start of a
+  // traineddata file is little endian, and that a file with big-endian
+  // data, which old versions wrote on a big-endian host, is rejected.
+  const std::string version = "test";
+  TessdataManager writer;
+  writer.OverwriteEntry(TESSDATA_VERSION, version.data(), version.size());
+  std::vector<char> data;
+  writer.Serialize(&data);
+  ASSERT_GE(data.size(), 4 + version.size());
+  EXPECT_EQ(data[0], TESSDATA_NUM_ENTRIES);
+  EXPECT_EQ(data[1], 0);
+  EXPECT_EQ(data[2], 0);
+  EXPECT_EQ(data[3], 0);
+  TessdataManager reader;
+  EXPECT_TRUE(reader.LoadMemBuffer("test", &data[0], data.size()));
+  EXPECT_EQ(reader.VersionString(), version);
+
+  std::swap(data[0], data[3]);
+  TessdataManager big_endian_reader;
+  EXPECT_FALSE(big_endian_reader.LoadMemBuffer("test", &data[0], data.size()));
 }
 
 // Builds a little-endian uint32 followed by the given number of zero

@@ -1143,14 +1143,16 @@ void Classify::WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates,
   }
 
   /* first write the high level template struct */
-  fwrite(&unicharset_size, sizeof(unicharset_size), 1, File);
-  fwrite(&version_id, sizeof(version_id), 1, File);
-  fwrite(&Templates->NumClassPruners, sizeof(Templates->NumClassPruners), 1, File);
-  fwrite(&Templates->NumClasses, sizeof(Templates->NumClasses), 1, File);
+  tesseract::Serialize(File, &unicharset_size);
+  tesseract::Serialize(File, &version_id);
+  tesseract::Serialize(File, &Templates->NumClassPruners);
+  tesseract::Serialize(File, &Templates->NumClasses);
 
   /* then write out the class pruners */
+  const unsigned kNumBuckets =
+      NUM_CP_BUCKETS * NUM_CP_BUCKETS * NUM_CP_BUCKETS * WERDS_PER_CP_VECTOR;
   for (unsigned i = 0; i < Templates->NumClassPruners; i++) {
-    fwrite(Templates->ClassPruners[i], sizeof(CLASS_PRUNER_STRUCT), 1, File);
+    tesseract::Serialize(File, &Templates->ClassPruners[i]->p[0][0][0][0], kNumBuckets);
   }
 
   /* then write out each class */
@@ -1158,29 +1160,36 @@ void Classify::WriteIntTemplates(FILE *File, INT_TEMPLATES_STRUCT *Templates,
     Class = Templates->Class[i];
 
     /* first write out the high level struct for the class */
-    fwrite(&Class->NumProtos, sizeof(Class->NumProtos), 1, File);
-    fwrite(&Class->NumProtoSets, sizeof(Class->NumProtoSets), 1, File);
+    tesseract::Serialize(File, &Class->NumProtos);
+    tesseract::Serialize(File, &Class->NumProtoSets);
     // A class with a font set has one font (or shape) per config. Adapted
     // classes and classes from old inttemps have no font set (id -1).
     ASSERT_HOST(Class->font_set_id < 0 ||
                 Class->NumConfigs == this->fontset_table_.at(Class->font_set_id).size());
-    fwrite(&Class->NumConfigs, sizeof(Class->NumConfigs), 1, File);
-    for (int j = 0; j < Class->NumConfigs; ++j) {
-      fwrite(&Class->ConfigLengths[j], sizeof(uint16_t), 1, File);
-    }
+    tesseract::Serialize(File, &Class->NumConfigs);
+    tesseract::Serialize(File, Class->ConfigLengths.data(), Class->NumConfigs);
 
     /* then write out the proto lengths */
     if (MaxNumIntProtosIn(Class) > 0) {
-      fwrite(&Class->ProtoLengths[0], sizeof(uint8_t), MaxNumIntProtosIn(Class), File);
+      tesseract::Serialize(File, &Class->ProtoLengths[0], MaxNumIntProtosIn(Class));
     }
 
-    /* then write out the proto sets */
+    /* then write out the proto sets, member by member as they are read */
+    const unsigned num_buckets = NUM_PP_PARAMS * NUM_PP_BUCKETS * WERDS_PER_PP_VECTOR;
     for (int j = 0; j < Class->NumProtoSets; j++) {
-      fwrite(Class->ProtoSets[j], sizeof(PROTO_SET_STRUCT), 1, File);
+      const PROTO_SET_STRUCT *ProtoSet = Class->ProtoSets[j];
+      tesseract::Serialize(File, &ProtoSet->ProtoPruner[0][0][0], num_buckets);
+      for (const auto &Proto : ProtoSet->Protos) {
+        tesseract::Serialize(File, &Proto.A);
+        tesseract::Serialize(File, &Proto.B);
+        tesseract::Serialize(File, &Proto.C);
+        tesseract::Serialize(File, &Proto.Angle);
+        tesseract::Serialize(File, Proto.Configs.data(), Proto.Configs.size());
+      }
     }
 
     /* then write the fonts info */
-    fwrite(&Class->font_set_id, sizeof(int), 1, File);
+    tesseract::Serialize(File, &Class->font_set_id);
   }
 
   /* Write the fonts info tables */

@@ -614,8 +614,11 @@ bool DocumentData::ReCachePages() {
   }
 #endif
   TFile fp;
-  if (!fp.Open(document_name_.c_str(), reader_) ||
-      !fp.DeSerializeSize(&loaded_pages) || loaded_pages <= 0) {
+  // Each page takes at least one byte. A larger number of pages is either
+  // bad data or big-endian data, which old versions wrote on a big-endian
+  // host.
+  if (!fp.Open(document_name_.c_str(), reader_) || !fp.DeSerialize(&loaded_pages) ||
+      loaded_pages <= 0 || static_cast<size_t>(loaded_pages) > fp.RemainingBytes()) {
     tprintf("Deserialize header failed: %s\n", document_name_.c_str());
     return false;
   }

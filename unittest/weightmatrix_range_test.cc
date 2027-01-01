@@ -16,6 +16,7 @@
 #include "include_gunit.h"
 
 #include "serialis.h"                 // for TFile
+#include "util/littleendian.h"        // for PutLittleEndian
 #include "weightmatrix.h"             // for WeightMatrix
 #include "weightmatrix_test_helper.h" // for DeserializeWeightMatrix
 
@@ -33,7 +34,7 @@ using namespace unittest;
 // Overwrites the double stored at the given byte offset of a blob.
 void PutDouble(std::vector<char> &blob, size_t offset, double value) {
   ASSERT_LE(offset + sizeof(value), blob.size());
-  std::memcpy(&blob[offset], &value, sizeof(value));
+  PutLittleEndian(&blob, offset, value);
 }
 
 // Serializes a valid float-mode WeightMatrix with WeightMatrix::Serialize

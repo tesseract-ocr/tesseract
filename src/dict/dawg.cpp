@@ -332,8 +332,9 @@ bool SquishedDawg::read_squished_dawg(TFile *file) {
     tprintf("Reading squished dawg\n");
   }
 
-  // Read the magic number and check that it matches kDawgMagicNumber, as
-  // auto-endian fixing should make sure it is always correct.
+  // Read the magic number and check that it matches kDawgMagicNumber. It
+  // does not for big-endian data, which old versions wrote on a big-endian
+  // host.
   int16_t magic;
   if (!file->DeSerialize(&magic)) {
     return false;

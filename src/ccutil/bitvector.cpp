@@ -93,14 +93,10 @@ bool BitVector::Serialize(FILE *fp) const {
 }
 
 // Reads from the given file. Returns false in case of error.
-// If swap is true, assumes a big/little-endian swap is needed.
-bool BitVector::DeSerialize(bool swap, FILE *fp) {
+bool BitVector::DeSerialize(FILE *fp) {
   uint32_t new_bit_size;
   if (!tesseract::DeSerialize(fp, &new_bit_size)) {
     return false;
-  }
-  if (swap) {
-    ReverseN(&new_bit_size, sizeof(new_bit_size));
   }
   // Reject unreasonably large bit vectors.
   if (new_bit_size > 500000000) {
@@ -108,15 +104,7 @@ bool BitVector::DeSerialize(bool swap, FILE *fp) {
   }
   Alloc(new_bit_size);
   int wordlen = WordLength();
-  if (!tesseract::DeSerialize(fp, &array_[0], wordlen)) {
-    return false;
-  }
-  if (swap) {
-    for (int i = 0; i < wordlen; ++i) {
-      ReverseN(&array_[i], sizeof(array_[i]));
-    }
-  }
-  return true;
+  return tesseract::DeSerialize(fp, &array_[0], wordlen);
 }
 
 void BitVector::SetAllFalse() {
