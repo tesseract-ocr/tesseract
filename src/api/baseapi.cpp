@@ -1266,6 +1266,9 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
                               TessResultRenderer *renderer) {
   SetInputName(filename);
   SetImage(pix);
+  ETEXT_DESC monitor;
+  monitor.set_deadline_msecs(timeout_millisec);
+  ETEXT_DESC *recognition_monitor = timeout_millisec > 0 ? &monitor : nullptr;
   bool failed = false;
 
   if (tesseract_->tessedit_pageseg_mode == PSM_AUTO_ONLY) {
@@ -1275,18 +1278,8 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
     }
   } else if (tesseract_->tessedit_pageseg_mode == PSM_OSD_ONLY) {
     failed = FindLines() != 0;
-  } else if (timeout_millisec > 0) {
-    // Running with a timeout.
-    ETEXT_DESC monitor;
-    monitor.cancel = nullptr;
-    monitor.cancel_this = nullptr;
-    monitor.set_deadline_msecs(timeout_millisec);
-
-    // Now run the main recognition.
-    failed = Recognize(&monitor) < 0;
   } else {
-    // Normal layout and character recognition with no timeout.
-    failed = Recognize(nullptr) < 0;
+    failed = Recognize(recognition_monitor) < 0;
   }
 
   if (tesseract_->tessedit_write_images) {
@@ -1300,14 +1293,16 @@ bool TessBaseAPI::ProcessPage(Pix *pix, int page_index, const char *filename,
     pixDestroy(&page_pix);
   }
 
-  if (failed && retry_config != nullptr && retry_config[0] != '\0') {
+  if (failed && retry_config != nullptr && retry_config[0] != '\0' &&
+      !monitor.deadline_exceeded()) {
     // Save current config variables before switching modes.
     ParamsBackup old_vars;
     ParamUtils::SaveParams(SET_PARAM_CONSTRAINT_NON_INIT_ONLY, tesseract_->params(), &old_vars);
     // Switch to alternate mode for retry.
     ReadConfigFile(retry_config);
     SetImage(pix);
-    Recognize(nullptr);
+    // The retry shares the original page deadline.
+    failed = monitor.deadline_exceeded() || Recognize(recognition_monitor) < 0;
     // Restore saved config variables.
     ParamUtils::RestoreParams(old_vars);
   }

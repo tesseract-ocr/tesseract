@@ -24,6 +24,7 @@
 
 #include "gmock/gmock-matchers.h"
 
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -32,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 namespace tesseract {
@@ -1361,6 +1363,55 @@ TEST_F(TesseractTest, HOCREscapesDocumentTitle) {
   EXPECT_THAT(hocr, HasSubstr("<title>&lt;b&gt;title&lt;/b&gt; &amp; co</title>"));
 
   src_pix.destroy();
+}
+
+// HelloGoogle.tif has no box file. Training fails, but the retry can read
+// the same page with ordinary OCR.
+TEST_F(TesseractTest, ProcessPagesRendersSuccessfulRetry) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  file::MakeTmpdir();
+  const std::string image = TestDataNameToPath("HelloGoogle.tif");
+  const std::string output = file::JoinPath(FLAGS_test_tmpdir, "retry");
+  const std::string config = output + ".config";
+  ASSERT_TRUE(file::WriteStringToFile("tessedit_train_line_recognizer 0\n", config));
+  tesseract::TessBaseAPI api;
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  ASSERT_TRUE(api.SetVariable("tessedit_train_line_recognizer", "1"));
+  EXPECT_FALSE(api.ProcessPages(image.c_str(), nullptr, 0, nullptr));
+
+  {
+    tesseract::TessTextRenderer renderer(output.c_str());
+    EXPECT_TRUE(api.ProcessPages(image.c_str(), config.c_str(), 60000, &renderer));
+    EXPECT_EQ(0, renderer.imagenum());
+  }
+  std::string text;
+  CHECK_OK(file::GetContents(output + ".txt", &text, file::Defaults()));
+  EXPECT_THAT(text, HasSubstr("Hello"));
+}
+
+TEST_F(TesseractTest, ProcessPageDoesNotRetryAfterDeadline) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  class SlowFirstThreshold : public TessBaseAPI {
+  public:
+    int threshold_calls = 0;
+
+  protected:
+    bool Threshold(Pix **pix) override {
+      if (++threshold_calls == 1) {
+        // Force the first attempt to fail after its 1 ms budget has expired.
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return false;
+      }
+      return TessBaseAPI::Threshold(pix);
+    }
+  } api;
+  file::MakeTmpdir();
+  const std::string image = TestDataNameToPath("HelloGoogle.tif");
+  const std::string config = file::JoinPath(FLAGS_test_tmpdir, "deadline-retry.config");
+  ASSERT_TRUE(file::WriteStringToFile("tessedit_pageseg_mode 6\n", config));
+  ASSERT_EQ(0, api.Init(TessdataPath().c_str(), "eng"));
+  EXPECT_FALSE(api.ProcessPages(image.c_str(), config.c_str(), 1, nullptr));
+  EXPECT_EQ(1, api.threshold_calls);
 }
 
 // ProcessPage tries a page which failed again with the parameters from

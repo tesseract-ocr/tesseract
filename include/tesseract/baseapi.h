@@ -473,11 +473,12 @@ public:
    * or a plain text list of image filenames.
    *
    * retry_config is useful for debugging. If not nullptr, you can fall
-   * back to an alternate configuration if a page fails for some
-   * reason.
+   * back to an alternate configuration if a page fails. A successful
+   * retry counts as a successful page and is sent to the renderer.
    *
    * timeout_millisec terminates processing if any single page
-   * takes too long. Set to 0 for unlimited time.
+   * takes too long. The same deadline applies to any retry of that page.
+   * Set to 0 for unlimited time.
    *
    * renderer is responsible for creating the output. For example,
    * use the TessTextRenderer if you want plaintext output, or
