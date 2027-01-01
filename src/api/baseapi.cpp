@@ -337,7 +337,7 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
   bool reset_classifier = true;
   if (tesseract_ == nullptr) {
     reset_classifier = false;
-    tesseract_ = new Tesseract;
+    auto engine = std::make_unique<Tesseract>();
     if (reader != nullptr) {
       reader_ = reader;
     }
@@ -345,11 +345,14 @@ int TessBaseAPI::Init(const char *data, int data_size, const char *language, Ocr
     if (data_size != 0) {
       mgr.LoadMemBuffer(language, data, data_size);
     }
-    if (tesseract_->init_tesseract(datapath, output_file_, language, oem, configs,
-                                   configs_size, vars_vec, vars_values, set_only_non_debug_params,
-                                   &mgr) != 0) {
+    if (engine->init_tesseract(datapath, output_file_, language, oem, configs,
+                               configs_size, vars_vec, vars_values, set_only_non_debug_params,
+                               &mgr) != 0) {
+      // A caller can create a layout-only engine before retrying Init.
+      datapath_.clear();
       return -1;
     }
+    tesseract_ = engine.release();
   }
 
   // Update datapath and language requested for the last valid initialization.
