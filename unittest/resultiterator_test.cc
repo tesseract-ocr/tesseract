@@ -775,6 +775,54 @@ TEST_F(ResultIteratorTest, TextlineOrderSanityCheck) {
   }
 }
 
+// Tests the reading order of the symbols of a word in a right-to-left context.
+// The directions are given in left-to-right (visual) order, as recognized.
+TEST_F(ResultIteratorTest, RightToLeftBlobOrderTest) {
+  const int L = UNICHARSET::U_LEFT_TO_RIGHT;
+  const int R = UNICHARSET::U_RIGHT_TO_LEFT;
+  const int AL = UNICHARSET::U_RIGHT_TO_LEFT_ARABIC;
+  const int EN = UNICHARSET::U_EUROPEAN_NUMBER;
+  const int ES = UNICHARSET::U_EUROPEAN_NUMBER_SEPARATOR;
+  const int ET = UNICHARSET::U_EUROPEAN_NUMBER_TERMINATOR;
+  const int AN = UNICHARSET::U_ARABIC_NUMBER;
+  const int CS = UNICHARSET::U_COMMON_NUMBER_SEPARATOR;
+  const struct {
+    std::vector<int> directions;
+    std::vector<int> reading_order;
+  } cases[] = {
+      // Arabic or Hebrew letters are read from right to left.
+      {{AL, AL, AL}, {2, 1, 0}},
+      {{R, R, R}, {2, 1, 0}},
+      // Numbers are read from left to right: "1996", and "١٩٩٦" with
+      // Arabic-Indic digits (#4544).
+      {{EN, EN, EN, EN}, {0, 1, 2, 3}},
+      {{AN, AN, AN, AN}, {0, 1, 2, 3}},
+      // A date: "١٩٩٦/١٢/٣١" is shown as is.
+      {{AN, AN, AN, AN, CS, AN, AN, CS, AN, AN}, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}},
+      // A number after a word and a slash: "تحويل/١١٤٨" is shown as
+      // "١١٤٨/ليوحت".
+      {{AN, AN, AN, AN, CS, AL, AL, AL, AL, AL}, {9, 8, 7, 6, 5, 4, 0, 1, 2, 3}},
+      // A decimal number after the letter waw: "و٣٫١٤" is shown as "٣٫١٤و".
+      {{AN, AN, AN, AN, AL}, {4, 0, 1, 2, 3}},
+      // Numbers joined by a hyphen are read from right to left, but European
+      // numbers with a separator between them are one number: "١٢٣-٤٥٦" is
+      // shown as "٤٥٦-١٢٣", while "12-34" is shown as is.
+      {{AN, AN, AN, ES, AN, AN, AN}, {4, 5, 6, 3, 0, 1, 2}},
+      {{EN, EN, ES, EN, EN}, {0, 1, 2, 3, 4}},
+      // A European number terminator stays with the number: "50%".
+      {{EN, EN, ET}, {0, 1, 2}},
+      // Hebrew letters before a number: "מס12" is shown as "12סמ".
+      {{EN, EN, R, R}, {3, 2, 0, 1}},
+      // Latin letters keep their order too.
+      {{L, L, R}, {2, 0, 1}},
+  };
+  for (const auto &c : cases) {
+    std::vector<int> reading_order;
+    ResultIterator::CalculateRtlBlobOrder(c.directions, &reading_order);
+    EXPECT_EQ(c.reading_order, reading_order);
+  }
+}
+
 TEST_F(ResultIteratorTest, NullBestChoiceRegressionTest) {
   SetImage("phototest.tif");
   ASSERT_EQ(api_.Recognize(nullptr), 0);

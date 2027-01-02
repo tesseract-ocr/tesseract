@@ -26,6 +26,7 @@
 #include "unicharset.h"
 
 #include <set>
+#include <utility> // for std::move
 #include <vector>
 
 static const char *const kLRM = "\u200E"; // Left-to-Right Mark
@@ -135,9 +136,22 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
 
   // The blobs are in left-to-right order, but the current reading context
   // is right-to-left.
+  std::vector<int> letter_types;
+  letter_types.reserve(word_length_);
+  for (int i = 0; i < word_length_; i++) {
+    letter_types.push_back(it_->word()->SymbolDirection(i));
+  }
+  CalculateRtlBlobOrder(std::move(letter_types), blob_indices);
+}
+
+void ResultIterator::CalculateRtlBlobOrder(std::vector<int> letter_types,
+                                           std::vector<int> *blob_indices) {
+  const int word_length = letter_types.size();
+  blob_indices->clear();
   const int U_LTR = UNICHARSET::U_LEFT_TO_RIGHT;
   const int U_RTL = UNICHARSET::U_RIGHT_TO_LEFT;
   const int U_EURO_NUM = UNICHARSET::U_EUROPEAN_NUMBER;
+  const int U_ARABIC_NUM = UNICHARSET::U_ARABIC_NUMBER;
   const int U_EURO_NUM_SEP = UNICHARSET::U_EUROPEAN_NUMBER_SEPARATOR;
   const int U_EURO_NUM_TERM = UNICHARSET::U_EUROPEAN_NUMBER_TERMINATOR;
   const int U_COMMON_NUM_SEP = UNICHARSET::U_COMMON_NUMBER_SEPARATOR;
@@ -145,13 +159,8 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
 
   // Step 1: Scan for and mark European Number sequences
   //   [:ET:]*[:EN:]+(([:ES:]|[:CS:])?[:EN:]+)*[:ET:]*
-  std::vector<int> letter_types;
-  letter_types.reserve(word_length_);
-  for (int i = 0; i < word_length_; i++) {
-    letter_types.push_back(it_->word()->SymbolDirection(i));
-  }
   // Convert a single separator sandwiched between two ENs into an EN.
-  for (int i = 0; i + 2 < word_length_; i++) {
+  for (int i = 0; i + 2 < word_length; i++) {
     if (letter_types[i] == U_EURO_NUM && letter_types[i + 2] == U_EURO_NUM &&
         (letter_types[i + 1] == U_EURO_NUM_SEP || letter_types[i + 1] == U_COMMON_NUM_SEP)) {
       letter_types[i + 1] = U_EURO_NUM;
@@ -160,13 +169,13 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
   // Scan for sequences of European Number Terminators around ENs and convert
   // them to ENs. Each maximal sequence [i..j) is handled once: it becomes ENs
   // if an EN is adjacent to either end of it, and the scan resumes at j.
-  for (int i = 0; i < word_length_; i++) {
+  for (int i = 0; i < word_length; i++) {
     if (letter_types[i] == U_EURO_NUM_TERM) {
       int j = i + 1;
-      while (j < word_length_ && letter_types[j] == U_EURO_NUM_TERM) {
+      while (j < word_length && letter_types[j] == U_EURO_NUM_TERM) {
         j++;
       }
-      if ((j < word_length_ && letter_types[j] == U_EURO_NUM) ||
+      if ((j < word_length && letter_types[j] == U_EURO_NUM) ||
           (i > 0 && letter_types[i - 1] == U_EURO_NUM)) {
         // The sequence [i..j) should be converted to all European Numbers.
         for (int k = i; k < j; k++) {
@@ -177,16 +186,17 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
     }
   }
   // Step 2: Convert all remaining types to either L or R.
-  // Sequences ([:L:]|[:EN:])+ (([:CS:]|[:ON:])+ ([:L:]|[:EN:])+)* -> L.
+  // Sequences ([:L:]|[:EN:]|[:AN:])+ (([:CS:]|[:ON:])+ ([:L:]|[:EN:]|[:AN:])+)*
+  // -> L: numbers keep their order in right-to-left text.
   // All other are R.
-  for (int i = 0; i < word_length_;) {
+  for (int i = 0; i < word_length;) {
     int ti = letter_types[i];
-    if (ti == U_LTR || ti == U_EURO_NUM) {
+    if (ti == U_LTR || ti == U_EURO_NUM || ti == U_ARABIC_NUM) {
       // Left to right sequence; scan to the end of it.
       int last_good = i;
-      for (int j = i + 1; j < word_length_; j++) {
+      for (int j = i + 1; j < word_length; j++) {
         int tj = letter_types[j];
-        if (tj == U_LTR || tj == U_EURO_NUM) {
+        if (tj == U_LTR || tj == U_EURO_NUM || tj == U_ARABIC_NUM) {
           last_good = j;
         } else if (tj == U_COMMON_NUM_SEP || tj == U_OTHER_NEUTRAL) {
           // do nothing.
@@ -206,7 +216,7 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
   }
 
   // At this point, letter_types is entirely U_LTR or U_RTL.
-  for (int i = word_length_ - 1; i >= 0;) {
+  for (int i = word_length - 1; i >= 0;) {
     if (letter_types[i] == U_RTL) {
       blob_indices->push_back(i);
       i--;
@@ -222,7 +232,7 @@ void ResultIterator::CalculateBlobOrder(std::vector<int> *blob_indices) const {
       i = j;
     }
   }
-  ASSERT_HOST(blob_indices->size() == static_cast<size_t>(word_length_));
+  ASSERT_HOST(blob_indices->size() == static_cast<size_t>(word_length));
 }
 
 static void PrintScriptDirs(const std::vector<StrongScriptDirection> &dirs) {
