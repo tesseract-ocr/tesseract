@@ -138,6 +138,30 @@ TEST(ValidateIndicTest, Nukta) {
   ExpectGraphemeModeResults(str2, UnicodeNormMode::kNFC, 4, 3, 1, str);
 }
 
+// U+093A DEVANAGARI VOWEL SIGN OE and U+093B DEVANAGARI VOWEL SIGN OOE are
+// dependent vowel signs, not consonants.
+TEST(ValidateIndicTest, DevanagariVowelSignOeOoe) {
+  std::string str = "\u0915\u093a"; // KA + vowel sign OE
+  ExpectGraphemeModeResults(str, UnicodeNormMode::kNFC, 2, 2, 1, str);
+  str = "\u0915\u093b"; // KA + vowel sign OOE
+  ExpectGraphemeModeResults(str, UnicodeNormMode::kNFC, 2, 2, 1, str);
+  // Dependent vowel signs cannot start a word.
+  str = "\u093a\u0915"; // vowel sign OE + KA
+  std::string dest;
+  EXPECT_FALSE(NormalizeUTF8String(UnicodeNormMode::kNFC, OCRNorm::kNone, GraphemeNorm::kNormalize,
+                                   str.c_str(), &dest))
+      << PrintString32WithUnicodes(str);
+  str = "\u093b\u0915"; // vowel sign OOE + KA
+  EXPECT_FALSE(NormalizeUTF8String(UnicodeNormMode::kNFC, OCRNorm::kNone, GraphemeNorm::kNormalize,
+                                   str.c_str(), &dest))
+      << PrintString32WithUnicodes(str);
+  // Only one dependent vowel is allowed.
+  str = "\u0915\u093a\u093b"; // KA + vowel sign OE + vowel sign OOE
+  EXPECT_FALSE(NormalizeUTF8String(UnicodeNormMode::kNFC, OCRNorm::kNone, GraphemeNorm::kNormalize,
+                                   str.c_str(), &dest))
+      << PrintString32WithUnicodes(str);
+}
+
 // Sinhala has some of its own specific rules. See www.macciato.com/sinhala
 TEST(ValidateIndicTest, SinhalaRakaransaya) {
   std::string str = "\u0d9a\u0dca\u200d\u0dbb"; // KA Virama ZWJ Rayanna

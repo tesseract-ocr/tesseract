@@ -85,6 +85,10 @@ Validator::CharClass ValidateIndic::UnicodeToCharClass(char32 ch) const {
     if (off <= 0x14 || off == 0x50) {
       return CharClass::kVowel;
     }
+    // Devanagari vowel signs OE and OOE are dependent vowels, not consonants.
+    if (script_ == ViramaScript::kDevanagari && (off == 0x3a || off == 0x3b)) {
+      return CharClass::kMatra;
+    }
     if (off <= 0x3b || (0x58 <= off && off <= 0x5f)) {
       return CharClass::kConsonant;
     }
