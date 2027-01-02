@@ -83,7 +83,7 @@ Only needed if building training tools (`make training` or `-DBUILD_TRAINING_TOO
 ### Optional Dependencies
 
 - **libarchive-dev**, **libcurl4-openssl-dev** - For advanced features
-- **OpenMP** - For parallel processing (enabled by default if available)
+- **OpenMP** - For parallel processing (disabled by default, use `--enable-openmp` or `-DOPENMP_BUILD=ON`)
 - **cabextract** - For testing with CAB archives
 
 ### Traineddata Files

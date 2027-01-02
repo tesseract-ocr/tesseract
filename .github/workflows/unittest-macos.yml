@@ -1,5 +1,5 @@
 name: unittest-macos
-# autotools build on homebrew. unittests with address sanitizers. with openmp.
+# autotools build on homebrew. unittests with address sanitizers. without openmp.
 on:
   #push:
   # Started by the nightly workflow (nightly.yml).
