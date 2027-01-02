@@ -2450,7 +2450,7 @@ void assign_blobs_to_rows( // find lines
         dest_row = row;
         overlap_result = most_overlapping_row(&row_it, dest_row, top, bottom, block->line_size,
                                               blob->bounding_box().contains(testpt));
-        if (overlap_result == NEW_ROW && !reject_misses) {
+        if (overlap_result == NEW_ROW && !reject_misses && pass != 1) {
           overlap_result = ASSIGN;
         }
       } else {
@@ -2633,9 +2633,11 @@ OVERLAP_STATE most_overlapping_row( // find best row
   while (row_it->data() != row) {
     row_it->backward(); // make it point to row
   }
-                        // doesn't overlap much
-  if (top - bottom - bestover > rowsize * textord_overlap_x &&
-      (!textord_fix_makerow_bug || bestover < rowsize * textord_overlap_x) && result == ASSIGN) {
+  const double min_overlap_fraction =
+      std::min(static_cast<double>(textord_overlap_x), tesseract::CCStruct::kDescenderFraction);
+  // doesn't overlap much
+  if (top - bottom - bestover > rowsize * min_overlap_fraction &&
+      (!textord_fix_makerow_bug || bestover < rowsize * min_overlap_fraction) && result == ASSIGN) {
     result = NEW_ROW; // doesn't overlap enough
   }
   best_row = row;
