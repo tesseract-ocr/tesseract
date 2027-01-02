@@ -1115,8 +1115,11 @@ void ColumnFinder::GridMergePartitions() {
       if (neighbour_box.right() < box.left() || neighbour_box.left() > box.right()) {
         continue; // Not within the same column.
       }
-      if (part->VSignificantCoreOverlap(*neighbour) && part->TypesMatch(*neighbour)) {
-        // There is vertical overlap and the gross types match, but only
+      if (part->TypesMatch(*neighbour) &&
+          (part->VSignificantCoreOverlap(*neighbour) ||
+           part->IsSmallStrayOfLine(*neighbour) || neighbour->IsSmallStrayOfLine(*part))) {
+        // There is vertical overlap (or one is a small stray mark belonging
+        // to the other partition) and the gross types match, but only
         // merge if the horizontal gap is small enough, as one of the
         // partitions may be a figure caption within a column.
         // If there is only one column, then the mean_column_gap_ is large
