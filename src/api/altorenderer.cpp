@@ -288,6 +288,8 @@ char *TessBaseAPI::GetAltoText(ETEXT_DESC *monitor, int page_number) {
     if (last_word_in_line) {
       alto_str << "\n\t\t\t\t\t\t</TextLine>\n";
       lcnt++;
+    } else if (!res_it->HasSpaceBeforeWord()) {
+      alto_str << "\n";
     } else {
       int hpos = right;
       int vpos = top;

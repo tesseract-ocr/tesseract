@@ -269,6 +269,22 @@ int LTRResultIterator::BlanksBeforeWord() const {
   return it_->word()->word->space();
 }
 
+// Returns false if there is no space between the previous word and the
+// current one. That is the case for words of languages like Chinese,
+// Japanese and Thai, which are written without spaces between the words.
+bool LTRResultIterator::HasSpaceBeforeWord() const {
+  if (BlanksBeforeWord() > 0 || it_->prev_word() == nullptr || it_->row() != it_->prev_row()) {
+    return true;
+  }
+  const WERD_CHOICE *previous = it_->prev_word()->best_choice;
+  const WERD_CHOICE *current = it_->word()->best_choice;
+  if (previous == nullptr || previous->empty() || current == nullptr || current->empty()) {
+    return true;
+  }
+  return previous->unicharset()->IsSpaceDelimited(previous->unichar_id(previous->length() - 1)) &&
+         current->unicharset()->IsSpaceDelimited(current->unichar_id(0));
+}
+
 // Returns true if the current word is numeric.
 bool LTRResultIterator::WordIsNumeric() const {
   if (it_->word() == nullptr || it_->word()->best_choice == nullptr) {

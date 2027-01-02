@@ -471,9 +471,21 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
     }
 
     // Where is word origin and how long is it?
+    int num_words = 1;
     {
       int word_x1, word_y1, word_x2, word_y2;
       res_it->Baseline(RIL_WORD, &word_x1, &word_y1, &word_x2, &word_y2);
+      // Write words without a space between them as a single word, because
+      // PDF readers take the gaps between words as spaces.
+      if (!paragraph_rtl && res_it->WordDirection() != DIR_RIGHT_TO_LEFT) {
+        ResultIterator next(*res_it);
+        while (next.Next(RIL_WORD) && !next.Empty(RIL_WORD) && !next.HasSpaceBeforeWord() &&
+               next.WordDirection() != DIR_RIGHT_TO_LEFT) {
+          int next_x1, next_y1;
+          next.Baseline(RIL_WORD, &next_x1, &next_y1, &word_x2, &word_y2);
+          ++num_words;
+        }
+      }
       GetWordBaseline(word.direction, ppi, height, word_x1, word_y1, word_x2, word_y2, line_x1,
                       line_y1, line_x2, line_y2, &word.x, &word.y, &word.length);
     }
@@ -492,10 +504,15 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
       }
     }
 
-    bool last_word_in_line = res_it->IsAtFinalElement(RIL_TEXTLINE, RIL_WORD);
-    bool last_word_in_block = res_it->IsAtFinalElement(RIL_BLOCK, RIL_WORD);
+    bool last_word_in_line = false;
+    bool last_word_in_block = false;
     std::vector<char32> &codes = word.codes;
     do {
+      if (res_it->IsAtBeginningOf(RIL_WORD)) {
+        last_word_in_line = res_it->IsAtFinalElement(RIL_TEXTLINE, RIL_WORD);
+        last_word_in_block = res_it->IsAtFinalElement(RIL_BLOCK, RIL_WORD);
+        --num_words;
+      }
       const std::unique_ptr<const char[]> grapheme(res_it->GetUTF8Text(RIL_SYMBOL));
       if (grapheme && grapheme[0] != '\0') {
         for (char32 code : UNICHAR::UTF8ToUTF32(grapheme.get())) {
@@ -507,7 +524,8 @@ char *TessPDFRenderer::GetPDFTextObjects(TessBaseAPI *api, double width, double 
         }
       }
       res_it->Next(RIL_SYMBOL);
-    } while (!res_it->Empty(RIL_BLOCK) && !res_it->IsAtBeginningOf(RIL_WORD));
+    } while (!res_it->Empty(RIL_BLOCK) &&
+             (num_words > 0 || !res_it->IsAtBeginningOf(RIL_WORD)));
     // The space after the word is written, but not counted for the
     // stretch, so that it falls into the gap before the next word.
     word.space_after = res_it->IsAtBeginningOf(RIL_WORD);

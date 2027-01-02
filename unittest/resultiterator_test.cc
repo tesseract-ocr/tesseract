@@ -1037,4 +1037,72 @@ TEST_F(ResultIteratorTest, ChoiceIteratorCopyTest) {
   EXPECT_EQ(confidences[0], cache[0].Confidence());
 }
 
+// Tests that words of languages which are written without spaces only have a
+// space between them if it was recognized.
+TEST_F(ResultIteratorTest, HasSpaceBeforeWordTest) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  SetImage("phototest.tif");
+  ASSERT_EQ(api_.Recognize(nullptr), 0);
+  std::unique_ptr<ResultIterator> r_it(api_.GetIterator());
+  ASSERT_NE(r_it, nullptr);
+
+  const TestResultIterator first(*r_it);
+  TestResultIterator second(first);
+  ASSERT_TRUE(second.Next(RIL_WORD));
+  TestResultIterator third(second);
+  ASSERT_TRUE(third.Next(RIL_WORD));
+  ASSERT_FALSE(third.IsAtBeginningOf(RIL_TEXTLINE));
+  EXPECT_TRUE(first.HasSpaceBeforeWord());
+  EXPECT_TRUE(second.HasSpaceBeforeWord());
+  EXPECT_TRUE(third.HasSpaceBeforeWord());
+
+  auto count_alto_spaces = [this]() {
+    std::unique_ptr<const char[]> alto(api_.GetAltoText(0));
+    const std::string text(alto ? alto.get() : "");
+    int count = 0;
+    for (auto pos = text.find("<SP "); pos != std::string::npos; pos = text.find("<SP ", pos + 1)) {
+      ++count;
+    }
+    return count;
+  };
+  const int num_spaces = count_alto_spaces();
+  EXPECT_GT(num_spaces, 2);
+
+  UNICHARSET unicharset;
+  unicharset.unichar_insert(" ");
+  unicharset.unichar_insert("a");
+  unicharset.set_script(unicharset.unichar_to_id("a"), "Latin");
+  unicharset.unichar_insert("\u4e2d");
+  unicharset.set_script(unicharset.unichar_to_id("\u4e2d"), "Han");
+  unicharset.post_load_setup();
+
+  WERD_RES *words[] = {second.CurrentWord(), third.CurrentWord()};
+  WERD_CHOICE *best_choices[] = {words[0]->best_choice, words[1]->best_choice};
+  const uint8_t blanks = words[1]->word->space();
+  for (const char *previous : {"a", "\u4e2d"}) {
+    for (const char *current : {"a", "\u4e2d"}) {
+      // Replace all characters of both words.
+      WERD_CHOICE choices[] = {WERD_CHOICE(&unicharset), WERD_CHOICE(&unicharset)};
+      const char *characters[] = {previous, current};
+      for (int i = 0; i < 2; ++i) {
+        for (unsigned j = 0; j < best_choices[i]->length(); ++j) {
+          choices[i].append_unichar_id(unicharset.unichar_to_id(characters[i]), 1, 1.0f, -1.0f);
+        }
+        words[i]->best_choice = &choices[i];
+      }
+      const bool is_latin = *previous == 'a' && *current == 'a';
+      words[1]->word->set_blanks(0);
+      EXPECT_EQ(is_latin, third.HasSpaceBeforeWord()) << previous << current;
+      EXPECT_EQ(is_latin ? num_spaces : num_spaces - 1, count_alto_spaces()) << previous << current;
+      words[1]->word->set_blanks(1);
+      EXPECT_TRUE(third.HasSpaceBeforeWord()) << previous << current;
+      EXPECT_EQ(num_spaces, count_alto_spaces()) << previous << current;
+    }
+  }
+
+  words[0]->best_choice = best_choices[0];
+  words[1]->best_choice = best_choices[1];
+  words[1]->word->set_blanks(blanks);
+}
+
 } // namespace tesseract
