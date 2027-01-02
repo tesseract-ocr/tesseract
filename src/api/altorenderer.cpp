@@ -20,6 +20,7 @@
 #include <tesseract/baseapi.h>
 #include <tesseract/renderer.h>
 
+#include <algorithm> // for std::max, std::min
 #include <iomanip> // for std::fixed, std::setprecision
 #include <locale>  // for std::locale::classic
 #include <memory>
@@ -171,6 +172,20 @@ static std::string GetWordStyle(const ResultIterator *it) {
 }
 
 ///
+/// Check whether the words of the current text line are above each other in the
+/// image, because the page is rotated by 90 degrees or the text is vertical.
+///
+static bool IsVerticalLine(const ResultIterator *it) {
+  tesseract::Orientation orientation;
+  tesseract::WritingDirection writing_direction;
+  tesseract::TextlineOrder textline_order;
+  float deskew_angle;
+  it->Orientation(&orientation, &writing_direction, &textline_order, &deskew_angle);
+  const bool rotated = orientation == ORIENTATION_PAGE_RIGHT || orientation == ORIENTATION_PAGE_LEFT;
+  return rotated != (writing_direction == WRITING_DIRECTION_TOP_TO_BOTTOM);
+}
+
+///
 /// Make an XML-formatted string with ALTO markup from the internal
 /// data structures.
 ///
@@ -268,6 +283,7 @@ char *TessBaseAPI::GetAltoText(ETEXT_DESC *monitor, int page_number) {
     bool last_word_in_cblock = res_it->IsAtFinalElement(RIL_BLOCK, RIL_WORD);
 
     res_it->BoundingBox(RIL_WORD, &left, &top, &right, &bottom);
+    const bool vertical_line = IsVerticalLine(res_it.get());
 
     do {
       const std::unique_ptr<const char[]> grapheme(res_it->GetUTF8Text(RIL_SYMBOL));
@@ -289,12 +305,21 @@ char *TessBaseAPI::GetAltoText(ETEXT_DESC *monitor, int page_number) {
       alto_str << "\n\t\t\t\t\t\t</TextLine>\n";
       lcnt++;
     } else {
-      int hpos = right;
-      int vpos = top;
-      res_it->BoundingBox(RIL_WORD, &left, &top, &right, &bottom);
-      int width = left - hpos;
-      alto_str << "<SP WIDTH=\"" << width << "\" VPOS=\"" << vpos << "\" HPOS=\"" << hpos
-               << "\"/>\n";
+      int next_left, next_top, next_right, next_bottom;
+      res_it->BoundingBox(RIL_WORD, &next_left, &next_top, &next_right, &next_bottom);
+      if (vertical_line) {
+        // The next word is below or above this one.
+        int vpos = std::min(bottom, next_bottom);
+        int height = std::max(0, std::max(top, next_top) - vpos);
+        alto_str << "<SP WIDTH=\"" << right - left << "\" HEIGHT=\"" << height << "\" VPOS=\""
+                 << vpos << "\" HPOS=\"" << left << "\"/>\n";
+      } else {
+        // The next word is left of this one in right-to-left or upside down text.
+        int hpos = std::min(right, next_right);
+        int width = std::max(0, std::max(left, next_left) - hpos);
+        alto_str << "<SP WIDTH=\"" << width << "\" VPOS=\"" << top << "\" HPOS=\"" << hpos
+                 << "\"/>\n";
+      }
     }
 
     if (last_word_in_tblock) {

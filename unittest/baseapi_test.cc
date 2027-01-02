@@ -24,6 +24,7 @@
 
 #include "gmock/gmock-matchers.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -1163,6 +1164,56 @@ TEST_F(TesseractTest, PAGEXMLRightToLeftPolygon) {
   // A line polygon should have been generated (this is the structure the
   // dangling pointer corrupted on the unfixed code).
   EXPECT_THAT(page_str, HasSubstr("<Coords points=\""));
+}
+
+// The space between two words was written with a negative width if the next word
+// is not right of the current one, so for right-to-left and for rotated text.
+TEST_F(TesseractTest, ALTOSpaceIsBetweenWords) {
+  const std::regex word_space_word(
+      "HPOS=\"(\\d+)\" VPOS=\"(\\d+)\" WIDTH=\"(\\d+)\" HEIGHT=\"(\\d+)\" WC=[^>]*/>"
+      "<SP WIDTH=\"(-?\\d+)\"(?: HEIGHT=\"(-?\\d+)\")? VPOS=\"(\\d+)\" HPOS=\"(\\d+)\"/>\\s*"
+      "<String ID=\"\\w+\" HPOS=\"(\\d+)\" VPOS=\"(\\d+)\" WIDTH=\"(\\d+)\" HEIGHT=\"(\\d+)\"");
+  const struct {
+    const char *image;
+    const char *lang;
+    bool vertical;
+  } kTests[] = {{"phototest.tif", "eng", false},
+                {"phototest-rotated-180.png", "eng", false},
+                {"phototest-rotated-L.png", "eng", true},
+                {"phototest-rotated-R.png", "eng", true},
+                {"hebrew.png", "heb", false}};
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "osd");
+  for (const auto &test : kTests) {
+    SCOPED_TRACE(test.image);
+    REQUIRE_TRAINEDDATA(TESSDATA_DIR, test.lang);
+    tesseract::TessBaseAPI api;
+    ASSERT_EQ(0, api.Init(TessdataPath().c_str(), test.lang));
+    api.SetPageSegMode(tesseract::PSM_AUTO_OSD);
+    Image src_pix = pixRead(TestDataNameToPath(test.image).c_str());
+    ASSERT_TRUE(src_pix);
+    api.SetImage(src_pix);
+    src_pix.destroy();
+    std::unique_ptr<const char[]> text(api.GetAltoText(0));
+    ASSERT_TRUE(text != nullptr);
+    const std::string alto(text.get());
+
+    int num_spaces = 0;
+    std::smatch match;
+    for (auto it = alto.cbegin(); std::regex_search(it, alto.cend(), match, word_space_word);
+         it = match[5].first) {
+      auto value = [&match](int i) { return std::stoi(match[i]); };
+      // Position and size along the text line of both words and of the space.
+      const int offset = test.vertical ? 1 : 0;
+      const int word1 = value(1 + offset), size1 = value(3 + offset);
+      const int word2 = value(9 + offset), size2 = value(11 + offset);
+      ASSERT_EQ(test.vertical, match[6].matched);
+      const int space = value(8 - offset), space_size = value(5 + offset);
+      EXPECT_EQ(space, std::min(word1 + size1, word2 + size2)) << match[0];
+      EXPECT_EQ(space_size, std::max(0, std::max(word1, word2) - space)) << match[0];
+      ++num_spaces;
+    }
+    EXPECT_GT(num_spaces, 20);
+  }
 }
 
 // The PAGE schema allows the element Baseline for a text line, but not for a
