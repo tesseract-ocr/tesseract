@@ -492,6 +492,30 @@ bool ColPartition::OKDiacriticMerge(const ColPartition &candidate,
   return result;
 }
 
+// Returns true if this is a small singleton partition that is likely a
+// stray mark belonging to the given text line (for example punctuation
+// hanging beyond the end of the line), even though its vertical core does
+// not overlap the median core of the line.
+// A quotation mark at the end of a line sits entirely above the median top
+// of the line, so without this test it stays a text block of its own.
+bool ColPartition::IsSmallStrayOfLine(const ColPartition &line) const {
+  if (!IsSingleton() || line.IsSingleton() || line.IsVerticalType()) {
+    return false;
+  }
+  int line_height = line.median_height();
+  if (line_height <= 0 || bounding_box_.height() > line_height) {
+    return false;
+  }
+  // The mark must lie mostly within the vertical extent of the line.
+  const TBOX &line_box = line.bounding_box();
+  int y_gap = bounding_box_.y_gap(line_box);
+  if (y_gap > 0 || -y_gap * 2 < bounding_box_.height()) {
+    return false;
+  }
+  // It must be horizontally adjacent to or overlapping the line.
+  return bounding_box_.x_gap(line_box) <= line_height / 2;
+}
+
 // Sets the sort key using either the tab vector, or the bounding box if
 // the tab vector is nullptr. If the tab_vector lies inside the bounding_box,
 // use the edge of the box as a key any way.

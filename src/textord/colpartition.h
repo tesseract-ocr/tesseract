@@ -519,6 +519,12 @@ public:
   // with this as the diacritic.
   bool OKDiacriticMerge(const ColPartition &candidate, bool debug) const;
 
+  // Returns true if this is a small singleton partition that is likely a
+  // stray mark belonging to the given text line (for example punctuation
+  // hanging beyond the end of the line), even though its vertical core does
+  // not overlap the median core of the line.
+  bool IsSmallStrayOfLine(const ColPartition &line) const;
+
   // Sets the sort key using either the tab vector, or the bounding box if
   // the tab vector is nullptr. If the tab_vector lies inside the bounding_box,
   // use the edge of the box as a key any way.
