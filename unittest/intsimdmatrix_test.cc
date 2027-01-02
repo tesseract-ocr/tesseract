@@ -184,6 +184,26 @@ TEST_F(IntSimdMatrixTest, SSEExtremeValues) {
 #endif
 }
 
+// Tests that the implementation for WebAssembly with relaxed SIMD gets the
+// same result as the vanilla.
+TEST_F(IntSimdMatrixTest, WASMRelaxed) {
+#if defined(HAVE_WASM_RELAXED_SIMD)
+  ExpectEqualResults(IntSimdMatrix::intSimdMatrixWASMRelaxed);
+#else
+  GTEST_LOG_(INFO) << "WebAssembly relaxed SIMD unsupported! Not tested!";
+  GTEST_SKIP();
+#endif
+}
+
+TEST_F(IntSimdMatrixTest, WASMRelaxedExtremeValues) {
+#if defined(HAVE_WASM_RELAXED_SIMD)
+  ExpectEqualResultsForExtremeValues(IntSimdMatrix::intSimdMatrixWASMRelaxed);
+#else
+  GTEST_LOG_(INFO) << "WebAssembly relaxed SIMD unsupported! Not tested!";
+  GTEST_SKIP();
+#endif
+}
+
 // Tests that the AVX2 implementation gets the same result as the vanilla.
 TEST_F(IntSimdMatrixTest, AVX2) {
 #if defined(HAVE_AVX2)
