@@ -939,6 +939,7 @@ int TessBaseAPI::GetSourceYResolution() {
 // Seems convoluted, but is the easiest way I know of to meet multiple
 // goals. Support streaming from stdin, and also work on platforms
 // lacking fmemopen.
+// Empty lines are skipped and don't count as pages.
 // TODO: check different logic for flist/buf and simplify.
 bool TessBaseAPI::ProcessPagesFileList(FILE *flist, std::string *buf, const char *retry_config,
                                        int timeout_millisec, TessResultRenderer *renderer,
@@ -954,13 +955,15 @@ bool TessBaseAPI::ProcessPagesFileList(FILE *flist, std::string *buf, const char
     std::string line;
     for (const auto ch : *buf) {
       if (ch == '\n') {
-        lines.push_back(std::move(line));
+        if (!line.empty() && line != "\r") {
+          lines.push_back(std::move(line));
+        }
         line.clear();
       } else {
         line.push_back(ch);
       }
     }
-    if (!line.empty()) {
+    if (!line.empty() && line != "\r") {
       // Add last line without terminating LF.
       lines.push_back(std::move(line));
     }
@@ -969,10 +972,20 @@ bool TessBaseAPI::ProcessPagesFileList(FILE *flist, std::string *buf, const char
     }
   }
 
+  // Reads the next line of flist which is not empty to pagename.
+  auto read_pagename = [&pagename, flist]() {
+    do {
+      if (fgets(pagename, sizeof(pagename), flist) == nullptr) {
+        return false;
+      }
+    } while (strcmp(pagename, "\n") == 0 || strcmp(pagename, "\r\n") == 0);
+    return true;
+  };
+
   // Skip to the requested page number.
   for (unsigned i = 0; i < page; i++) {
     if (flist) {
-      if (fgets(pagename, sizeof(pagename), flist) == nullptr) {
+      if (!read_pagename()) {
         break;
       }
     }
@@ -986,7 +999,7 @@ bool TessBaseAPI::ProcessPagesFileList(FILE *flist, std::string *buf, const char
   // Loop over all pages - or just the requested one
   while (true) {
     if (flist) {
-      if (fgets(pagename, sizeof(pagename), flist) == nullptr) {
+      if (!read_pagename()) {
         break;
       }
     } else {
