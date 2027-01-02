@@ -1009,7 +1009,9 @@ bool TessPDFRenderer::imageToPDFObj(Pix *pix, const char *filename, long int obj
   } else {
     switch (cid->spp) {
       case 1:
-        if (cid->bps == 1 && pixGetInputFormat(pix) == IFF_PNG) {
+        // Leptonica's raster data has 1 for black, but PDF expects 0 for black.
+        // CCITT G4 data is already decoded to 0 for black.
+        if (cid->bps == 1 && cid->type == L_FLATE_ENCODE) {
           colorspace.str(
               "  /ColorSpace /DeviceGray\n"
               "  /Decode [1 0]\n");

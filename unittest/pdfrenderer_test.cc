@@ -300,6 +300,55 @@ TEST(PDFRendererTest, CombiningMarksHaveNoWidth) {
   EXPECT_EQ(gid_of(0x05D0), 1);
 }
 
+// Tests that a bilevel image is not inverted in the PDF. The image data is
+// either raster data from Leptonica, where 1 is black and which needs
+// /Decode [1 0], or CCITT G4 data, which must not have it. Leptonica writes
+// raster data if the name is that of a PNG file and G4 data for other names
+// like stdin (https://github.com/tesseract-ocr/tesseract/issues/2059).
+TEST(PDFRendererTest, BilevelImageIsNotInverted) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  std::error_code ec;
+  std::filesystem::create_directories(FLAGS_test_tmpdir, ec);
+  const std::string outputbase =
+      std::string(FLAGS_test_tmpdir) + "/pdfrenderer_bilevel_test";
+  const std::string png = outputbase + ".png";
+  // A white page with a black bar.
+  Pix *pix = pixCreate(400, 200, 1);
+  pixRasterop(pix, 100, 90, 200, 20, PIX_SET, nullptr, 0, 0);
+  ASSERT_EQ(pixWrite(png.c_str(), pix, IFF_PNG), 0);
+
+  TessBaseAPI api;
+  ASSERT_EQ(api.Init(TESSDATA_DIR, "eng"), 0);
+  for (const std::string &name : {png, std::string("stdin")}) {
+    for (const int format : {IFF_PNG, IFF_UNKNOWN}) {
+      pixSetInputFormat(pix, format);
+      {
+        TessPDFRenderer renderer(outputbase.c_str(), FLAGS_test_tmpdir);
+        ASSERT_TRUE(renderer.BeginDocument("pdfrenderer_bilevel_test"));
+        ASSERT_TRUE(
+            api.ProcessPage(pix, 0, name.c_str(), nullptr, 0, &renderer));
+        ASSERT_TRUE(renderer.EndDocument());
+      }
+      std::ifstream input(outputbase + ".pdf", std::ios::in | std::ios::binary);
+      const std::string pdf(std::istreambuf_iterator<char>(input), {});
+      const auto pos = pdf.find("/Subtype /Image");
+      ASSERT_NE(pos, std::string::npos);
+      const std::string image =
+          pdf.substr(pos, pdf.find("stream\n", pos) - pos);
+      EXPECT_NE(image.find("/BitsPerComponent 1\n"), std::string::npos)
+          << image;
+      const bool is_raster = image.find("/FlateDecode") != std::string::npos;
+      const bool is_g4 = image.find("/CCITTFaxDecode") != std::string::npos;
+      EXPECT_NE(is_raster, is_g4) << image;
+      const bool has_decode = image.find("/Decode [1 0]") != std::string::npos;
+      EXPECT_EQ(has_decode, is_raster)
+          << name << ", input format " << format << "\n"
+          << image;
+    }
+  }
+  pixDestroy(&pix);
+}
+
 // Recognizes an image and writes it as a text-only PDF. Returns the
 // recognized text lines (without directional marks) and, for each text line
 // of the PDF, its characters in the order of the content stream. Fails if a
