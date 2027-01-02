@@ -54,6 +54,22 @@ TEST_F(ParamsTest, RestoresSavedValues) {
   EXPECT_EQ(2, static_cast<int32_t>(debug_param_));
 }
 
+// A value which is not a number leaves a numeric parameter unchanged.
+TEST_F(ParamsTest, SetParamIgnoresUnparsableNumbers) {
+  for (const char *value : {"abc", "T", "-", "99999999999"}) {
+    EXPECT_TRUE(ParamUtils::SetParam("test_int", value, SET_PARAM_CONSTRAINT_NONE, &vectors_));
+    EXPECT_EQ(7, static_cast<int32_t>(int_param_)) << value;
+  }
+  for (const char *value : {"abc", ".", "-"}) {
+    EXPECT_TRUE(ParamUtils::SetParam("test_double", value, SET_PARAM_CONSTRAINT_NONE, &vectors_));
+    EXPECT_EQ(0.123456789012345, static_cast<double>(double_param_)) << value;
+  }
+  EXPECT_TRUE(ParamUtils::SetParam("test_int", "-12", SET_PARAM_CONSTRAINT_NONE, &vectors_));
+  EXPECT_EQ(-12, static_cast<int32_t>(int_param_));
+  EXPECT_TRUE(ParamUtils::SetParam("test_double", "2.5", SET_PARAM_CONSTRAINT_NONE, &vectors_));
+  EXPECT_EQ(2.5, static_cast<double>(double_param_));
+}
+
 // Only the parameters which satisfy the constraint are saved and restored.
 TEST_F(ParamsTest, SavesOnlyParamsWhichSatisfyConstraint) {
   ParamsBackup backup;

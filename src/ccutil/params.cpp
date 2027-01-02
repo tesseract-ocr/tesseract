@@ -23,8 +23,6 @@
 #include "serialis.h" // for TFile
 #include "tprintf.h"
 
-#include <climits> // for INT_MIN, INT_MAX
-#include <cmath>   // for NAN, std::isnan
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -93,11 +91,10 @@ bool ParamUtils::SetParam(const char *name, const char *value, SetParamConstrain
   // Look for the parameter among int parameters.
   auto *ip = FindParam<IntParam>(name, GlobalParams()->int_params, member_params->int_params);
   if (ip && ip->constraint_ok(constraint)) {
-    int intval = INT_MIN;
+    int intval;
     std::stringstream stream(value);
     stream.imbue(std::locale::classic());
-    stream >> intval;
-    if (intval != INT_MIN) {
+    if (stream >> intval) {
       ip->set_value(intval);
     }
   }
@@ -116,11 +113,10 @@ bool ParamUtils::SetParam(const char *name, const char *value, SetParamConstrain
   auto *dp =
       FindParam<DoubleParam>(name, GlobalParams()->double_params, member_params->double_params);
   if (dp != nullptr && dp->constraint_ok(constraint)) {
-    double doubleval = NAN;
+    double doubleval;
     std::stringstream stream(value);
     stream.imbue(std::locale::classic());
-    stream >> doubleval;
-    if (!std::isnan(doubleval)) {
+    if (stream >> doubleval) {
       dp->set_value(doubleval);
     }
   }
