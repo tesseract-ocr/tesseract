@@ -72,6 +72,11 @@ TFloat DotProductVSX(const TFloat *u, const TFloat *v, int n);
 void RowDotProductsVSX(const float *w, int w_stride, int num_rows,
                        const float *u, int n, float *v);
 
+// Computes out[i * out_stride + j] = u[i] . v[j] for the num_u rows of u and
+// the num_v rows of v, which all have n elements and are stored without gaps.
+void CrossDotProductsVSX(const float *u, int num_u, const float *v, int num_v,
+                         int n, float *out, int out_stride);
+
 // Non-linearity functions and conversion to int8_t for n values with VSX
 // (src/arch/functionsvsx.cpp), see TanhVector, LogisticVector and
 // FloatToInt8Vector in simddetect.h.

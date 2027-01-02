@@ -1,6 +1,6 @@
 ///////////////////////////////////////////////////////////////////////
 // File:        dotproductvsx.cpp
-// Description: Dot product function for POWER (VSX).
+// Description: Dot product functions for POWER (VSX).
 //
 // Licensed under the Apache License, Version 2.0 (the "License");
 // you may not use this file except in compliance with the License.
@@ -137,6 +137,96 @@ void RowDotProductsVSX(const float *w, int w_stride, int num_rows,
   }
   for (; i < num_rows; i++) {
     v[i] = DotProductVSX(w + static_cast<size_t>(i) * w_stride, u, n);
+  }
+}
+
+// Computes out[i * out_stride + j] = u[i] . v[j] for the num_u rows of u and
+// the num_v rows of v, which all have n elements and are stored without gaps.
+// Four rows of u and four rows of v are handled per pass, so each of them is
+// loaded only once for 16 sums which are calculated at the same time.
+void CrossDotProductsVSX(const float *u, int num_u, const float *v, int num_v,
+                         int n, float *out, int out_stride) {
+  int i = 0;
+  for (; i + 4 <= num_u; i += 4) {
+    const float *u0 = u + static_cast<size_t>(i) * n;
+    const float *u1 = u0 + n;
+    const float *u2 = u1 + n;
+    const float *u3 = u2 + n;
+    float *out0 = out + static_cast<size_t>(i) * out_stride;
+    float *out1 = out0 + out_stride;
+    float *out2 = out1 + out_stride;
+    float *out3 = out2 + out_stride;
+    int j = 0;
+    for (; j + 4 <= num_v; j += 4) {
+      const float *v0 = v + static_cast<size_t>(j) * n;
+      const float *v1 = v0 + n;
+      const float *v2 = v1 + n;
+      const float *v3 = v2 + n;
+      FloatVector a0 = vec_splats(0.0f);
+      FloatVector a1 = a0, a2 = a0, a3 = a0;
+      FloatVector b0 = a0, b1 = a0, b2 = a0, b3 = a0;
+      FloatVector c0 = a0, c1 = a0, c2 = a0, c3 = a0;
+      FloatVector d0 = a0, d1 = a0, d2 = a0, d3 = a0;
+      int k = 0;
+      for (; k + 4 <= n; k += 4) {
+        const FloatVector y0 = vec_xl(0, v0 + k);
+        const FloatVector y1 = vec_xl(0, v1 + k);
+        const FloatVector y2 = vec_xl(0, v2 + k);
+        const FloatVector y3 = vec_xl(0, v3 + k);
+        FloatVector x = vec_xl(0, u0 + k);
+        a0 = vec_madd(x, y0, a0);
+        a1 = vec_madd(x, y1, a1);
+        a2 = vec_madd(x, y2, a2);
+        a3 = vec_madd(x, y3, a3);
+        x = vec_xl(0, u1 + k);
+        b0 = vec_madd(x, y0, b0);
+        b1 = vec_madd(x, y1, b1);
+        b2 = vec_madd(x, y2, b2);
+        b3 = vec_madd(x, y3, b3);
+        x = vec_xl(0, u2 + k);
+        c0 = vec_madd(x, y0, c0);
+        c1 = vec_madd(x, y1, c1);
+        c2 = vec_madd(x, y2, c2);
+        c3 = vec_madd(x, y3, c3);
+        x = vec_xl(0, u3 + k);
+        d0 = vec_madd(x, y0, d0);
+        d1 = vec_madd(x, y1, d1);
+        d2 = vec_madd(x, y2, d2);
+        d3 = vec_madd(x, y3, d3);
+      }
+      // Each vector of totals has the sums of one row of u with the four
+      // rows of v.
+      FloatVector total0 = HorizontalSums(a0, a1, a2, a3);
+      FloatVector total1 = HorizontalSums(b0, b1, b2, b3);
+      FloatVector total2 = HorizontalSums(c0, c1, c2, c3);
+      FloatVector total3 = HorizontalSums(d0, d1, d2, d3);
+      for (; k < n; k++) {
+        // The remaining elements, one column of the four rows of v at a time.
+        const FloatVector y = {v0[k], v1[k], v2[k], v3[k]};
+        total0 = vec_madd(vec_splats(u0[k]), y, total0);
+        total1 = vec_madd(vec_splats(u1[k]), y, total1);
+        total2 = vec_madd(vec_splats(u2[k]), y, total2);
+        total3 = vec_madd(vec_splats(u3[k]), y, total3);
+      }
+      vec_xst(total0, 0, out0 + j);
+      vec_xst(total1, 0, out1 + j);
+      vec_xst(total2, 0, out2 + j);
+      vec_xst(total3, 0, out3 + j);
+    }
+    for (; j < num_v; j++) {
+      // The remaining rows of v are single vectors for the four rows of u.
+      float last[4];
+      RowDotProductsVSX(u0, n, 4, v + static_cast<size_t>(j) * n, n, last);
+      out0[j] = last[0];
+      out1[j] = last[1];
+      out2[j] = last[2];
+      out3[j] = last[3];
+    }
+  }
+  // The remaining rows of u are single vectors for the rows of v.
+  for (; i < num_u; i++) {
+    RowDotProductsVSX(v, n, num_v, u + static_cast<size_t>(i) * n, n,
+                      out + static_cast<size_t>(i) * out_stride);
   }
 }
 
