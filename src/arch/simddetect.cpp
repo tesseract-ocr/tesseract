@@ -343,6 +343,7 @@ static void SetDotProduct(DotProductFunction f, const IntSimdMatrix *m = nullptr
 #if defined(FAST_FLOAT) && defined(HAVE_VSX)
   if (f == DotProductVSX) {
     rows = RowDotProductsVSX;
+    cross = CrossDotProductsVSX;
   }
 #endif
   DotProduct = f;
