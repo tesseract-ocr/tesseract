@@ -301,6 +301,7 @@ Section -Main SEC0000
   File ../doc/*.html
   CreateDirectory "$INSTDIR\tessdata"
   SetOutPath "$INSTDIR\tessdata"
+  File ${PREFIX}/share/tessdata/neural_lines.bin
   File ${PREFIX}/share/tessdata/pdf.ttf
   CreateDirectory "$INSTDIR\tessdata\configs"
   SetOutPath "$INSTDIR\tessdata\configs"

@@ -20,11 +20,13 @@
 #include "boxread.h"
 #include "imagedata.h" // for ImageData
 #include "lstmrecognizer.h"
+#include "neurallines.h"
 #include "pageres.h"
 #include "recodebeam.h"
 #include "tprintf.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace tesseract {
 
@@ -230,12 +232,115 @@ ImageData *Tesseract::GetRectImage(const TBOX &box, const BLOCK &block, int padd
   return new ImageData(vertical_text, box_pix);
 }
 
+// Margin in pixels around a line of the line detection network in the image
+// of the line, at its ends and above and below it. With wider margins, or
+// with the surroundings of the line painted white, fewer words were right
+// on 60 newspaper pages.
+const int kNeuralLineMarginX = 2;
+const int kNeuralLineMarginY = 2;
+
+// Returns the image of a line which the line detection network found. A line
+// which is not level is made level by moving the columns of the image up or
+// down, so that its image has no parts of the lines above and below it.
+ImageData *Tesseract::GetNeuralLineImage(Pix *pix, const NeuralLine &line,
+                                         TBOX *pixel_box) const {
+  const int width = pixGetWidth(pix);
+  const int height = pixGetHeight(pix);
+  const int left =
+      std::max(0, static_cast<int>(line.left) - kNeuralLineMarginX);
+  const int top = std::max(0, static_cast<int>(line.top) - kNeuralLineMarginY);
+  const int right =
+      std::min(width, static_cast<int>(line.right) + kNeuralLineMarginX);
+  const int bottom =
+      std::min(height, static_cast<int>(line.bottom) + kNeuralLineMarginY);
+  if (right - left < 6 || bottom - top < 6) {
+    return nullptr;
+  }
+  // y grows downwards in pixel_box: its bottom() is the upper edge.
+  *pixel_box = TBOX(left, top, right, bottom);
+  Box *clip_box = boxCreate(left, top, right - left, bottom - top);
+  Image box_pix = pixClipRectangle(pix, clip_box, nullptr);
+  boxDestroy(&clip_box);
+  if (box_pix == nullptr) {
+    return nullptr;
+  }
+  if (pixGetDepth(box_pix) != 8 || pixGetColormap(box_pix) != nullptr) {
+    Image grey = pixConvertTo8(box_pix, false);
+    box_pix.destroy();
+    box_pix = grey;
+    if (box_pix == nullptr) {
+      return nullptr;
+    }
+  }
+  // A straight line through the middle of the line. The first and the last
+  // point were moved outwards along the x axis and are left out if enough
+  // points remain.
+  const size_t num_points = line.x.size();
+  const size_t skip = num_points >= 4 ? 1 : 0;
+  const size_t n = num_points - 2 * skip;
+  double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+  for (size_t k = skip; k < num_points - skip; ++k) {
+    const double x = line.x[k];
+    const double y = 0.5 * (line.upper[k] + line.lower[k]);
+    sx += x;
+    sy += y;
+    sxx += x * x;
+    sxy += x * y;
+  }
+  const double denominator = n * sxx - sx * sx;
+  const double slope =
+      denominator > 0.0 ? (n * sxy - sx * sy) / denominator : 0.0;
+  const int box_width = pixGetWidth(box_pix);
+  const int box_height = pixGetHeight(box_pix);
+  if (std::fabs(slope) * box_width < 2.0) {
+    return new ImageData(false, box_pix);
+  }
+  // Extent of the line above and below the straight line.
+  double above = 0.0, below = 0.0;
+  for (size_t k = 0; k < num_points; ++k) {
+    const double y = sy / n + slope * (line.x[k] - sx / n);
+    above = std::max(above, y - line.upper[k]);
+    below = std::max(below, line.lower[k] - y);
+  }
+  const int level_top = static_cast<int>(above) + kNeuralLineMarginY;
+  const int level_height =
+      level_top + static_cast<int>(below) + kNeuralLineMarginY + 1;
+  if (level_height >= box_height) {
+    return new ImageData(false, box_pix);
+  }
+  Image level_pix = pixCreate(box_width, level_height, 8);
+  if (level_pix == nullptr) {
+    return new ImageData(false, box_pix);
+  }
+  pixSetAll(level_pix);
+  const int wpl = pixGetWpl(box_pix);
+  const int level_wpl = pixGetWpl(level_pix);
+  l_uint32 *data = pixGetData(box_pix);
+  l_uint32 *level_data = pixGetData(level_pix);
+  for (int x = 0; x < box_width; ++x) {
+    // Row of the box in which the straight line lies in this column.
+    const double px = left + x + 0.5;
+    const int line_y = IntCastRounded(sy / n + slope * (px - sx / n)) - top;
+    for (int y = 0; y < level_height; ++y) {
+      const int source_y = line_y - level_top + y;
+      if (source_y >= 0 && source_y < box_height) {
+        SET_DATA_BYTE(
+            level_data + static_cast<size_t>(y) * level_wpl, x,
+            GET_DATA_BYTE(data + static_cast<size_t>(source_y) * wpl, x));
+      }
+    }
+  }
+  box_pix.destroy();
+  return new ImageData(false, level_pix);
+}
+
 // Recognizes a word or group of words, converting to WERD_RES in *words.
 // Analogous to classify_word_pass1, but can handle a group of words as well.
 void Tesseract::LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
                                   PointerVector<WERD_RES> *words) {
   TBOX word_box = word->word->bounding_box();
-  {
+  const auto neural_line = neural_row_lines_.find(row);
+  if (neural_line == neural_row_lines_.end()) {
     // Rejected blobs (noise, diacritics) which lie far above or below the
     // good blobs would make the line image too tall, and the text in it too
     // small: keep only a margin of a quarter of the line height. The words of a
@@ -253,7 +358,10 @@ void Tesseract::LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
     }
   }
   // Get the word image - no frills.
-  if (tessedit_pageseg_mode == PSM_SINGLE_WORD || tessedit_pageseg_mode == PSM_RAW_LINE) {
+  if (neural_line != neural_row_lines_.end()) {
+    // The line detection network gave the shape of the line.
+  } else if (tessedit_pageseg_mode == PSM_SINGLE_WORD ||
+             tessedit_pageseg_mode == PSM_RAW_LINE) {
     // In single word mode, use the whole image without any other row/word
     // interpretation.
     word_box = TBOX(0, 0, ImageWidth(), ImageHeight());
@@ -266,7 +374,19 @@ void Tesseract::LSTMRecognizeWord(const BLOCK &block, ROW *row, WERD_RES *word,
       word_box.set_top(baseline + row->x_height() + row->ascenders());
     }
   }
-  ImageData *im_data = GetRectImage(word_box, block, kImagePadding, &word_box);
+  ImageData *im_data = nullptr;
+  if (neural_line != neural_row_lines_.end()) {
+    TBOX pixel_box;
+    im_data =
+        GetNeuralLineImage(neural_pix_ != nullptr ? neural_pix_ : BestPix(),
+                           neural_line->second, &pixel_box);
+    word_box = TBOX(pixel_box.left() - neural_origin_.x(),
+                    neural_origin_.y() - pixel_box.top(),
+                    pixel_box.right() - neural_origin_.x(),
+                    neural_origin_.y() - pixel_box.bottom());
+  } else {
+    im_data = GetRectImage(word_box, block, kImagePadding, &word_box);
+  }
   if (im_data == nullptr) {
     return;
   }

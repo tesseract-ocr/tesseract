@@ -1,6 +1,6 @@
 datadir = @datadir@/tessdata
 
-data_DATA = pdf.ttf
+data_DATA = neural_lines.bin pdf.ttf
 EXTRA_DIST = $(data_DATA)
 
 SUBDIRS = configs tessconfigs
