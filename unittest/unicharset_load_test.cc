@@ -134,6 +134,10 @@ TEST(UnicharsetLoadTest, IllegalUtf8InFragment) {
 // Such an ambiguity must be ignored. It got an invalid id, which was used as
 // an index for a write.
 TEST(UnicharsetLoadTest, IgnoresTooLongAmbiguity) {
+#ifdef DISABLED_LEGACY_ENGINE
+  // Skip test because UnicharAmbigs is missing.
+  GTEST_SKIP();
+#else
   const char *entries = "3\na 0 Latin\nb 0 Latin\n\U0001d400 0 Latin\n";
   UNICHARSET unicharset, encoder_set;
   ASSERT_TRUE(LoadUnicharset(entries, &unicharset));
@@ -153,6 +157,7 @@ TEST(UnicharsetLoadTest, IgnoresTooLongAmbiguity) {
   // Only the valid replacement was added.
   EXPECT_EQ(unicharset.size(), 4u);
   EXPECT_TRUE(unicharset.get_isngram(unicharset.unichar_to_id("aa")));
+#endif
 }
 
 } // namespace
