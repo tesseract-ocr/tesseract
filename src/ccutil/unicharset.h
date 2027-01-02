@@ -910,6 +910,10 @@ public:
   // and save the ID for relevant scripts for fast comparisons later.
   int get_script_id_from_name(const char *script_name) const;
 
+  // Returns true if the set has characters of a script whose letters carry
+  // dots as part of the glyph (Arabic, Syriac, Thaana).
+  bool HasDottedScript() const;
+
   // Return true if the given script is the null script
   bool is_null_script(const char *script) const {
     return script == null_script;

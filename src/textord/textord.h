@@ -102,6 +102,11 @@ public:
   void set_use_cjk_fp_model(bool flag) {
     use_cjk_fp_model_ = flag;
   }
+  // The letters of the loaded languages carry dots, which the row noise
+  // test would count as specks, so the rows are not rejected by default.
+  void set_dotted_script(bool flag) {
+    dotted_script_ = flag;
+  }
 
   // tospace.cpp ///////////////////////////////////////////
   void to_spacing(TO_BLOCK_LIST *blocks);
@@ -119,6 +124,7 @@ private:
   ICOORD page_tr_;
 
   bool use_cjk_fp_model_;
+  bool dotted_script_ = false;
 
   // makerow.cpp ///////////////////////////////////////////
   // Make the textlines inside each block.

@@ -429,6 +429,10 @@ void Textord::cleanup_blocks(bool clean_noise, BLOCK_LIST *blocks) {
   int num_rows_all = 0;
   int num_blocks = 0;
   int num_blocks_all = 0;
+  // Dots which belong to letters count as noise specks, so the rows of a
+  // dotted script are only rejected if the user asked for it.
+  const bool reject_rows =
+      textord_noise_rejrows && (!dotted_script_ || textord_noise_rejrows.is_set());
   for (block_it.mark_cycle_pt(); !block_it.cycled_list(); block_it.forward()) {
     BLOCK *block = block_it.data();
     if (block->pdblk.poly_block() != nullptr && !block->pdblk.poly_block()->IsText()) {
@@ -443,7 +447,7 @@ void Textord::cleanup_blocks(bool clean_noise, BLOCK_LIST *blocks) {
         ROW *row = row_it.data();
         ++num_rows_all;
         clean_small_noise_from_words(row);
-        if ((textord_noise_rejrows && !row->word_list()->empty() && clean_noise_from_row(row)) ||
+        if ((reject_rows && !row->word_list()->empty() && clean_noise_from_row(row)) ||
             row->word_list()->empty()) {
           delete row_it.extract(); // lose empty row.
         } else {

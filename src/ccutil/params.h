@@ -224,12 +224,19 @@ public:
   }
   void operator=(bool value) {
     value_ = value;
+    set_ = true;
+  }
+  // Returns true if the value was set explicitly, not only given by default.
+  bool is_set() const {
+    return set_;
   }
   void set_value(bool value) {
     value_ = value;
+    set_ = true;
   }
   void ResetToDefault() {
     value_ = default_;
+    set_ = false;
   }
   void ResetFrom(const ParamsVectors *vec) {
     for (auto *param : vec->bool_params) {
@@ -245,6 +252,7 @@ public:
 private:
   bool value_;
   bool default_;
+  bool set_ = false;
   // Pointer to the vector that contains this param (not owned by this class).
   std::vector<BoolParam *> *params_vec_;
 };
