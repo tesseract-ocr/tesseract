@@ -971,6 +971,12 @@ bool TessPDFRenderer::imageToPDFObj(Pix *pix, const char *filename, long int obj
   L_Compressed_Data *cid = nullptr;
   auto sad = l_generateCIDataForPdf(filename, pix, jpg_quality, &cid);
 
+  if (!sad && cid && cid->type == L_JPEG_ENCODE && cid->spp == 4 && pix) {
+    // The data of a CMYK JPEG cannot be used here, but Leptonica has converted pix to RGB.
+    l_CIDataDestroy(&cid);
+    sad = l_generateCIDataForPdf(nullptr, pix, jpg_quality, &cid);
+  }
+
   if (sad || !cid) {
     l_CIDataDestroy(&cid);
     return false;

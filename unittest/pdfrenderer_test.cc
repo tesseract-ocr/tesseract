@@ -502,4 +502,43 @@ TEST(PDFRendererTest, NumbersAfterArabicWords) {
   EXPECT_EQ(WordInLine(U"abc 50% x", 4, 4, true), U"50% ");
 }
 
+// Tests that the image of a CMYK JPEG is written. Its data cannot be copied to
+// the PDF like for other JPEG images.
+TEST(PDFRendererTest, CmykJpeg) {
+  REQUIRE_TRAINEDDATA(TESSDATA_DIR, "eng");
+  std::error_code ec;
+  std::filesystem::create_directories(FLAGS_test_tmpdir, ec);
+  const std::string outputbase = std::string(FLAGS_test_tmpdir) + "/pdfrenderer_cmyk_test";
+  // The renderer reads the format from the file. A header with four components
+  // is enough for that, because the pixels are set with SetImage.
+  const unsigned char kJpeg[] = {
+      0xFF, 0xD8,                                                // start of image
+      0xFF, 0xC0, 0, 20, 8, 0, 1, 0, 1, 4,                       // 1 x 1 pixel
+      1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0, 4, 0x11, 0,            // components
+      0xFF, 0xDA, 0, 14, 4, 1, 0, 2, 0, 3, 0, 4, 0, 0, 63, 0,    // start of scan
+      0xFF, 0xD9};                                               // end of image
+  const std::string cmyk = outputbase + ".jpg";
+  {
+    std::ofstream output(cmyk, std::ios::out | std::ios::binary);
+    output.write(reinterpret_cast<const char *>(kJpeg), sizeof(kJpeg));
+  }
+  TessBaseAPI api;
+  ASSERT_EQ(api.Init(TESSDATA_DIR, "eng"), 0);
+  Pix *src = pixRead((std::string(TESTING_DIR) + "/phototest.tif").c_str());
+  ASSERT_NE(src, nullptr);
+  const std::string width = "/Width " + std::to_string(pixGetWidth(src)) + "\n";
+  api.SetImage(src);
+  pixDestroy(&src);
+  api.SetInputName(cmyk.c_str());
+  {
+    TessPDFRenderer renderer(outputbase.c_str(), FLAGS_test_tmpdir);
+    ASSERT_TRUE(renderer.BeginDocument("pdfrenderer_cmyk_test"));
+    EXPECT_TRUE(renderer.AddImage(&api));
+    EXPECT_TRUE(renderer.EndDocument());
+  }
+  std::ifstream input(outputbase + ".pdf", std::ios::in | std::ios::binary);
+  const std::string pdf(std::istreambuf_iterator<char>(input), {});
+  EXPECT_NE(pdf.find(width), std::string::npos);
+}
+
 } // namespace tesseract
