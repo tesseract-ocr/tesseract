@@ -11,10 +11,13 @@
 // Tests for the output of tprintf and tesserr, which both write to stderr
 // or to the file which is named by the parameter debug_file.
 
+#include <atomic>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
+#include <vector>
 
 #ifdef _WIN32
 #  include <process.h> // for _getpid
@@ -74,6 +77,66 @@ protected:
   std::string file2_;
   std::string missing_;
 };
+
+// The debug file is opened once when several threads write their first
+// message at the same time, and it gets the messages of all of them.
+TEST_F(TprintfTest, ConcurrentFirstWrite) {
+  const int kNumThreads = 4;
+  const int kNumRounds = 50;
+  std::string expected;
+  for (int i = 0; i < kNumThreads; ++i) {
+    expected += "message\n";
+  }
+  for (int round = 0; round < kNumRounds; ++round) {
+    // The new file is not opened before the first output.
+    SetDebugFile(file1_);
+    std::atomic<int> waiting{0};
+    std::atomic<bool> start{false};
+    std::vector<std::thread> threads;
+    for (int i = 0; i < kNumThreads; ++i) {
+      threads.emplace_back([&waiting, &start] {
+        ++waiting;
+        while (!start) {
+          std::this_thread::yield();
+        }
+        tprintf("message\n");
+      });
+    }
+    while (waiting < kNumThreads) {
+      std::this_thread::yield();
+    }
+    start = true;
+    for (auto &thread : threads) {
+      thread.join();
+    }
+    SetDebugFile("");
+    get_debugfp();
+    ASSERT_EQ(expected, ReadFile(file1_)) << "round " << round;
+  }
+}
+
+// A debug file is closed and stderr is used again when the parameters
+// are reset to their default values.
+TEST_F(TprintfTest, ResetToDefaultsSwitchesToStderr) {
+  SetDebugFile(file1_);
+  tprintf("tprintf %d\n", 1);
+  ParamUtils::ResetToDefaults(nullptr);
+  testing::internal::CaptureStderr();
+  tprintf("tprintf %d\n", 2);
+  EXPECT_EQ("tprintf 2\n", testing::internal::GetCapturedStderr());
+  EXPECT_EQ("tprintf 1\n", ReadFile(file1_));
+}
+
+// Setting the name of the current debug file again does not truncate it.
+TEST_F(TprintfTest, SameNameKeepsFile) {
+  SetDebugFile(file1_);
+  tprintf("tprintf %d\n", 1);
+  SetDebugFile(file1_);
+  tprintf("tprintf %d\n", 2);
+  SetDebugFile("");
+  get_debugfp();
+  EXPECT_EQ("tprintf 1\ntprintf 2\n", ReadFile(file1_));
+}
 
 // A debug file which is set after the first output to stderr is used
 // by tprintf and by tesserr.
