@@ -122,7 +122,9 @@ public:
   static void SaveParams(SetParamConstraint constraint, const ParamsVectors *member_params,
                          ParamsBackup *backup);
 
-  // Restores the parameter values which were saved by SaveParams.
+  // Restores the parameter values saved by SaveParams. Setters are only
+  // called for changed values. Callers must still synchronize changes to
+  // global parameters, which are shared by all instances.
   static void RestoreParams(const ParamsBackup &backup);
 
   // Resets all parameters back to default values;
