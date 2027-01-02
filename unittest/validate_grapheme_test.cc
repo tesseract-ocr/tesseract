@@ -28,6 +28,17 @@ TEST(ValidateGraphemeTest, MultipleSyllablesAreNotASingleGrapheme) {
   EXPECT_EQ(glyphs[2], std::string("\u0c0e"));
 }
 
+// Decomposed (NFD) text has a base character and its combining marks as
+// separate codes, which make one grapheme.
+TEST(ValidateGraphemeTest, DecomposedLatin) {
+  std::string target_str = "é"; // e, combining acute accent
+  ExpectGraphemeModeResults("é", UnicodeNormMode::kNFD, 2, 2, 1, target_str);
+  // Same result if we started with the decomposed string.
+  ExpectGraphemeModeResults(target_str, UnicodeNormMode::kNFD, 2, 2, 1, target_str);
+  // NFC composes the codes again.
+  ExpectGraphemeModeResults(target_str, UnicodeNormMode::kNFC, 1, 1, 1, "é");
+}
+
 TEST(ValidateGraphemeTest, SingleConsonantOK) {
   std::string str = "\u0cb9"; // HA
   std::vector<std::string> glyphs;

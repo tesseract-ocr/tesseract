@@ -32,6 +32,10 @@ private:
   bool ConsumeConsonantTailIfValid();
   // Helper consumes/copies a vowel and optional modifiers.
   bool ConsumeVowelIfValid();
+  // Helper consumes/copies the codes which compose canonically with ch, the
+  // code before them: the remaining parts of a decomposed (NFD) vowel, for
+  // example U+0BBE after U+0BC6 (= U+0BCA). Returns true at the end of codes_.
+  bool ConsumeComposingCodes(char32 ch);
 
   // Some special unicodes used only for Indic processing.
   static const char32 kYayana = 0xdba; // Sinhala Ya
